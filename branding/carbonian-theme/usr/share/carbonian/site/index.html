@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="carbonian-crystal.svg" type="image/svg+xml">
+<title>Carbonian</title>
+<meta name="description" content="Carbonian: a Debian-based distribution whose desktop is the terminal. A Wayland compositor built around tmux, one palette for everything, every moment from boot to shutdown designed.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav><div class="wrap">
+  <a class="brand" href="./"><img src="carbonian-crystal.svg" alt="">Carbon<span>ian</span></a>
+  <div class="links">
+    <a href="#seamless">Boot to shutdown</a><a href="#see">See it</a><a href="#shell">Shell</a><a href="#palettes">Palettes</a><a href="#install">Install</a>
+    <a href="pi.html">Raspberry Pi 2</a>
+  </div>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <div class="intro">
+    <h1>The terminal is <em>the desktop</em>.</h1>
+    <p class="lead">Carbonian is a Debian-based distribution built around the command line. Its desktop is a
+      Wayland compositor made of tmux: panes are windows, sessions are panels, graphical programs dock into the pane
+      that started them. One palette colours everything, and every moment from boot to shutdown is designed.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install on a PC</a>
+      <a class="btn" href="#see">See it move</a>
+    </div>
+  </div>
+  <picture>
+    <source srcset="carbonian-desktop.webp" type="image/webp">
+    <img class="shot" src="carbonian-desktop.jpg" width="1920" height="1080"
+         alt="A Carbonian session in the Oliva palette: fastfetch, btop and neovim in tmux panes, quick settings open over them">
+  </picture>
+  <p class="shot-note">A session in Oliva: fastfetch, btop and neovim in tmux panes, quick settings open. Carbonian 13 on a PC.</p>
+</div></header>
+
+<section id="seamless"><div class="wrap">
+  <h2>Nothing in between</h2>
+  <p class="sub">A distribution usually shows a boot menu, scrolling kernel text, a splash, a display manager and a second
+    mode switch before the desktop appears. Carbonian takes those parts out or draws them itself, so from power-on to
+    power-off the screen goes through one continuous, designed picture.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Moment</th><th>Usually</th><th>In Carbonian</th></tr></thead>
+    <tbody>
+      <tr><td>Boot menu</td><td>GRUB menu, countdown</td><td>hidden; Shift or Esc brings it back</td></tr>
+      <tr><td>Kernel and services</td><td>scrolling messages, a blinking cursor</td><td>quiet, no cursor: the console stays in the palette</td></tr>
+      <tr><td>Splash</td><td>Plymouth, a separate theme</td><td>the shards: one per CPU core, lit by real boot progress</td></tr>
+      <tr><td>Login</td><td>a display manager (GDM, SDDM, LightDM) with its own toolkit</td><td>greetd and carbonian-greet, drawn by the same compositor as the desktop</td></tr>
+      <tr><td>Into the session</td><td>a black flash while the display is handed over</td><td>the login screen becomes the session, no flash</td></tr>
+      <tr><td>Logout, shutdown</td><td>the screen cuts to text</td><td>the session dissolves, the shards go out one by one</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Each piece can still be had the usual way: the GRUB menu on a key, the console with <code>carbonian-theme</code> removed.</p>
+</div></section>
+
+<section id="see"><div class="wrap">
+  <h2>From power-on to a session</h2>
+  <p class="sub">The shards light up with the boot, the login prints and checks in place, the session lays itself out, quick settings slide in. A PC, real time.</p>
+  <video class="demo" poster="palette-oliva.jpg" controls muted playsinline preload="metadata" width="960" height="540">
+    <source src="palette-oliva.webm" type="video/webm">
+    <source src="palette-oliva.mp4" type="video/mp4">
+  </video>
+  <ul class="looklist">
+    <li>Boot: the logo starts dim, one shard per core lights up with real progress</li>
+    <li>Login: greetd with carbonian-greet, the logo pulses while the password is checked, ACCESS DENIED / ACCESS GRANTED</li>
+    <li>Logout: the session dissolves, the login banner is printed back line by line</li>
+    <li>Shutdown and reboot: the shards go out one by one</li>
+  </ul>
+</div></section>
+
+<section id="shell"><div class="wrap">
+  <h2>The shell</h2>
+  <p class="sub">carbonian-shell is a Wayland compositor built around tmux. Panes, windows and floating panes are tmux's; the compositor frames them, gives their edges handles, docks a graphical program into the pane it was started from, and adds the panels around them.</p>
+  <div class="cards">
+    <div class="card"><span class="tag">tmux · control mode</span><h3>tmux is the window manager</h3>
+      <p>Split a pane from the pill at its edge, drag a border and it snaps to 1/2, 1/3 or 1/4, float a pane as a card with its own title. A browser or a game started in a pane lives in it, and follows it.</p></div>
+    <div class="card"><span class="tag">spaces · overview</span><h3>Spaces and the overview</h3>
+      <p>Spaces are tmux windows: Super+arrows or three fingers slide between them, and a program that goes full screen gets a space of its own. Super+Up shows every space live, and typing finds a program by name.</p></div>
+    <div class="card"><span class="tag">drawer · widgets · quick</span><h3>Panels are tmux sessions</h3>
+      <p>Notifications and the calendar, the widgets (btop, the clock, the weather, a bonsai), quick settings and an fzf launcher that also does sums and web searches: terminal programs, from the keyboard, a click or the touchpad.</p></div>
+    <div class="card"><span class="tag">carbonian-palette</span><h3>One palette for everything</h3>
+      <p>The console, the boot shards, the login screen, the compositor, the terminals, tmux, btop, neovim and GTK read one file. Switched live from quick settings.</p></div>
+    <div class="card"><span class="tag">carbonian-ctl</span><h3>Scriptable</h3>
+      <p>The compositor answers on a socket: <code>carbonian-ctl widgets</code>, <code>overview</code>, <code>palette</code>, <code>state</code>. The status line and the scripts use it; so can yours.</p></div>
+    <div class="card"><span class="tag">curated</span><h3>Terminal apps, themed</h3>
+      <p>zsh, neovim, tmux and the tools around them, kept recent and dressed in the same colours: fzf, bat, eza, btop, calcurse, fastfetch. Graphical apps are guests, not the point.</p></div>
+  </div>
+</div></section>
+
+<section id="palettes"><div class="wrap">
+  <h2>Palettes</h2>
+  <p class="sub">One file holds the colours of everything: the boot shards, the login screen, the compositor, the terminals, tmux, btop, neovim and GTK. Carbonian ships with <b>Oliva</b>, carbonado green: a green diamond on black. <code>carbonian-palette set forest</code>, or the Palette tile in quick settings, repaints what is running and every boot after it.</p>
+  <div class="palpick" role="group" aria-label="Palette">
+    <button type="button" data-pal="oliva" data-bg="#121511" aria-pressed="true"><i style="background:#9cc48a"></i>Oliva</button>
+    <button type="button" data-pal="forest" data-bg="#0c1310" aria-pressed="false"><i style="background:#4fbf8a"></i>Forest</button>
+    <button type="button" data-pal="ocean" data-bg="#0b111d" aria-pressed="false"><i style="background:#4f9dff"></i>Ocean</button>
+    <button type="button" data-pal="wine" data-bg="#160b10" aria-pressed="false"><i style="background:#d4567f"></i>Wine</button>
+    <button type="button" data-pal="lilac" data-bg="#120e18" aria-pressed="false"><i style="background:#b07cff"></i>Lilac</button>
+    <button type="button" data-pal="solarized" data-bg="#002b36" aria-pressed="false"><i style="background:#6c71c4"></i>Solarized</button>
+  </div>
+  <video id="palvideo" class="demo" poster="palette-oliva.jpg" controls muted playsinline preload="metadata" width="960" height="540">
+    <source src="palette-oliva.webm" type="video/webm">
+    <source src="palette-oliva.mp4" type="video/mp4">
+  </video>
+  <script>
+  (function () {
+    var v = document.getElementById('palvideo');
+    document.querySelectorAll('.palpick button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.dataset.pal;
+        document.querySelectorAll('.palpick button').forEach(function (o) { o.setAttribute('aria-pressed', o === b); });
+        v.poster = 'palette-' + k + '.jpg';
+        v.style.background = b.dataset.bg;
+        v.children[0].src = 'palette-' + k + '.webm';
+        v.children[1].src = 'palette-' + k + '.mp4';
+        v.load(); v.play().catch(function () {});
+      });
+    });
+  })();
+  </script>
+  <h3 class="demo-title">Look and feel</h3>
+  <div class="moments">
+    <figure><picture><source srcset="moment-boot.webp" type="image/webp"><img src="moment-boot.jpg" width="960" height="540" alt="The boot: four shards in the middle of a dark screen, one per CPU core"></picture>
+      <figcaption><b>Boot</b> one shard per core, lit by real progress</figcaption></figure>
+    <figure><picture><source srcset="moment-login.webp" type="image/webp"><img src="moment-login.jpg" width="960" height="540" alt="The login: the fastfetch banner and the login prompt, in Oliva"></picture>
+      <figcaption><b>Login</b> the banner, then the prompt, in place</figcaption></figure>
+    <figure><picture><source srcset="moment-session.webp" type="image/webp"><img src="moment-session.jpg" width="960" height="540" alt="The session: tmux panes with fastfetch, btop and neovim, quick settings open"></picture>
+      <figcaption><b>Session</b> the same colours, no flash in between</figcaption></figure>
+  </div>
+  <pre class="cmd prompt"><span class="m">you</span><span class="d">@</span><span class="m">carbonian</span> ~/src/project <span class="d">on</span> <span class="p">main</span> <span class="m">❯</span> make
+<span class="m">you</span><span class="d">@</span><span class="m">carbonian</span> ~/src/project <span class="d">on</span> <span class="p">main</span> <span class="r">2 ❯</span></pre>
+  <ul class="looklist">
+    <li>Quiet boot, one shard per core, straight to the login banner</li>
+    <li>16-colour console palette and Terminus Bold font</li>
+    <li>Prompt with git branch and exit status, no forks</li>
+    <li>ls, grep, nano, tmux and btop in the same colours</li>
+    <li>fastfetch at login, small logo on narrow terminals</li>
+  </ul>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <h2>Install on a PC</h2>
+  <p class="sub">On a PC Carbonian is a layer over stock Debian 13 (trixie, amd64): its own packages and a few patched ones, pinned above Debian. Start from a minimal Debian 13 install, add the source, install <code>carbonian-desktop</code>, reboot. A live ISO to try it without installing is on the way.</p>
+  <div class="steps">
+    <div class="step"><h3>Trust the archive key</h3>
+<pre class="cmd">curl -fsSL https://deb.carbonian.org/carbonian.gpg | sudo tee /usr/share/keyrings/carbonian-archive-keyring.gpg &gt;/dev/null</pre></div>
+    <div class="step"><h3>Add the repository</h3>
+<pre class="cmd">sudo tee /etc/apt/sources.list.d/carbonian.sources &gt;/dev/null &lt;&lt;'EOF'
+Types: deb deb-src
+URIs: https://deb.carbonian.org
+Suites: carbonian-x86
+Components: main
+Signed-By: /usr/share/keyrings/carbonian-archive-keyring.gpg
+EOF</pre></div>
+    <div class="step"><h3>Install the desktop and reboot</h3>
+<pre class="cmd">sudo apt update &amp;&amp; sudo apt install carbonian-desktop &amp;&amp; sudo reboot</pre></div>
+  </div>
+  <p class="note">Have a Raspberry Pi 2? The same experience, on a base rebuilt for its CPU: <a href="pi.html">Carbonian on the Raspberry Pi 2</a>.</p>
+</div></section>
+
+<footer><div class="wrap">
+  <span>Carbonian 13 · based on Debian 13 (trixie) · amd64 · <a href="pi.html">Raspberry Pi 2</a></span>
+  <span><a href="https://github.com/carbonian-org">GitHub</a> · <a href="https://deb.carbonian.org/">Repository</a></span>
+</div></footer>
+</body>
+</html>

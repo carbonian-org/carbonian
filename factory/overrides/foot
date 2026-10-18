@@ -1,0 +1,4 @@
+# patched source (+carbonian1): no extra +carbonian in the binary version
+NOAPPEND=1
+# PGO needs libgcov's atomic profilers, which the imported gcc-14 runtime lacks
+DBO="nocheck noautodbgsym nopgo"

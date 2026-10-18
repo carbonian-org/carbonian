@@ -1,0 +1,11 @@
+# the Carbonian experience (it pulls the rest: the shell, the login screen, the terminal, the curation)
+carbonian-desktop
+# a live system that boots and talks to the network
+live-boot
+live-config
+live-config-systemd
+user-setup
+sudo
+parted
+# https to deb.carbonian.org
+ca-certificates

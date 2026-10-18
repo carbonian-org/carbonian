@@ -1,0 +1,5 @@
+Types: deb deb-src
+URIs: https://deb.carbonian.org
+Suites: carbonian-pi2
+Components: main
+Signed-By: /usr/share/keyrings/carbonian-archive-keyring.gpg

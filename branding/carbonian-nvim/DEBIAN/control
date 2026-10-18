@@ -1,0 +1,14 @@
+Package: carbonian-nvim
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: neovim (>= 0.11), git, curl, ripgrep, fd-find
+Recommends: carbonian-theme
+Suggests: build-essential, nodejs, unzip, lazygit
+Section: editors
+Priority: optional
+Description: a modern Neovim setup for Carbonian, in its own NVIM_APPNAME
+ lazy.nvim, built-in LSP (nvim-lspconfig, Mason on demand), treesitter, blink.cmp,
+ snacks.nvim (picker, explorer, terminal, dashboard), which-key, conform, gitsigns, mini,
+ GitHub Copilot and Claude Code when node and claude exist. Started with carbonian-nvim; it
+ never touches ~/.config/nvim. Derived from a KISS Lua configuration (GPL-3.0).

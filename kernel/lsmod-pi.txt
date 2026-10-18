@@ -1,0 +1,46 @@
+Module                  Size  Used by
+binfmt_misc            16384  1
+bcm2835_codec          49152  0
+bcm2835_isp            28672  0
+bcm2835_v4l2           45056  0
+v4l2_mem2mem           40960  1 bcm2835_codec
+bcm2835_mmal_vchiq     36864  3 bcm2835_isp,bcm2835_codec,bcm2835_v4l2
+raspberrypi_hwmon      12288  0
+vc_sm_cma              24576  2 bcm2835_isp,bcm2835_mmal_vchiq
+videobuf2_dma_contig    16384  2 bcm2835_isp,bcm2835_codec
+videobuf2_vmalloc      12288  1 bcm2835_v4l2
+snd_bcm2835            24576  0
+videobuf2_memops       12288  2 videobuf2_dma_contig,videobuf2_vmalloc
+videobuf2_v4l2         28672  4 bcm2835_isp,bcm2835_codec,bcm2835_v4l2,v4l2_mem2mem
+snd_pcm               139264  1 snd_bcm2835
+videodev              294912  5 bcm2835_isp,bcm2835_codec,bcm2835_v4l2,v4l2_mem2mem,videobuf2_v4l2
+videobuf2_common       69632  8 bcm2835_isp,bcm2835_codec,videobuf2_dma_contig,videobuf2_vmalloc,videobuf2_memops,bcm2835_v4l2,v4l2_mem2mem,videobuf2_v4l2
+mc                     53248  6 bcm2835_isp,bcm2835_codec,videobuf2_common,videodev,v4l2_mem2mem,videobuf2_v4l2
+snd_timer              40960  1 snd_pcm
+raspberrypi_gpiomem    12288  0
+snd                   102400  3 snd_timer,snd_bcm2835,snd_pcm
+fixed                  12288  0
+cfg80211              925696  0
+rfkill                 28672  2 cfg80211
+sch_fq_codel           16384  2
+zram                   40960  1
+lz4_compress           24576  1 zram
+drm                   630784  0
+fuse                  184320  1
+drm_panel_orientation_quirks    12288  1 drm
+backlight              16384  1 drm
+nfnetlink              20480  2
+ipv6                  540672  0
+libsha1                28672  1 ipv6
+usb_storage 0 0
+uas 0 0
+loop 0 0
+vfat 0 0
+fat 0 0
+nls_cp437 0 0
+nls_iso8859_1 0 0
+nls_ascii 0 0
+hid_logitech_dj 0 0
+hid_logitech_hidpp 0 0
+hid_apple 0 0
+hid_microsoft 0 0

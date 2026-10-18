@@ -1,0 +1,13 @@
+#!/bin/sh
+# the live system: Carbonian's palette files made (carbonian-theme does it on configure; again, in
+# case the order left something out), and the live user in the groups the seat session uses
+set -e
+command -v carbonian-palette >/dev/null && carbonian-palette apply --quiet || true
+mkdir -p /etc/live/config.conf.d
+cat > /etc/live/config.conf.d/carbonian.conf <<'EOF'
+LIVE_USER_DEFAULT_GROUPS="audio cdrom dip floppy video plugdev netdev input render sudo"
+EOF
+# /etc/os-release is Debian's link to /usr/lib/os-release (which carbonian-release diverts); the
+# bootstrap left a plain copy of Debian's in its place
+rm -f /etc/os-release
+ln -s ../usr/lib/os-release /etc/os-release

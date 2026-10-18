@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""carbonian-palette: the colours of the whole system, from one palette.
+
+  carbonian-palette list           the palettes, the one in use marked
+  carbonian-palette current        the name of the one in use
+  carbonian-palette set NAME       use NAME everywhere (as root; anyone at the seat gets it done
+                                through carbonian-palette@NAME.service, which polkit allows)
+  carbonian-palette apply          make the files from the chosen palette again, and refresh what
+                                runs (the package scripts call it after an upgrade)
+
+A palette is a TOML file in /usr/share/carbonian/palettes (or /etc/carbonian/palettes, for your
+own). The choice is /etc/carbonian/palette (one line: the name). The files every program reads are
+made in /var/lib/carbonian/palette: the console (vtrgb, also the boot splash), the compositor and
+the login screen (palette), foot, tmux, btop, vim and neovim, the GTK theme. What runs is
+refreshed at once: the consoles, every terminal on a tmux session, the compositor; programs
+that read their colours at start (btop, GTK apps) take them the next time they start.
+"""
+import glob, socket
+import os
+import pwd
+import re
+import signal
+import subprocess
+import sys
+
+sys.path.insert(0, '/usr/lib/carbonian')
+import carbonianpalette as op   # noqa: E402
+
+DIRS = ['/etc/carbonian/palettes', '/usr/share/carbonian/palettes']
+CHOICE = '/etc/carbonian/palette'
+OUT = '/var/lib/carbonian/palette'
+DEFAULT = 'oliva'
+
+
+def palettes():
+    found = {}
+    for d in reversed(DIRS):   # /etc after /usr/share: yours wins
+        for f in glob.glob(f'{d}/*.toml'):
+            found[os.path.basename(f)[:-5]] = f
+    return found
+
+
+def current():
+    try:
+        name = open(CHOICE).read().split()[0]
+    except (OSError, IndexError):
+        name = DEFAULT
+    return name if name in palettes() else DEFAULT
+
+
+def write(path, text, mode=0o644):
+    tmp = path + '.new'
+    with open(tmp, 'w') as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def handles(pid, sig):
+    """Does process pid take sig? (an older compositor would die of it) The compositor reads its
+    signals through a signalfd: they are blocked, not caught."""
+    bit = 1 << (sig - 1)
+    try:
+        for line in open(f'/proc/{pid}/status'):
+            if line.startswith(('SigCgt:', 'SigBlk:')) and int(line.split()[1], 16) & bit:
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def refresh(pal):
+    # the consoles: one palette for all of them
+    if os.path.exists('/dev/tty1'):
+        subprocess.run(['setvtrgb', '-C', '/dev/tty1', f'{OUT}/vtrgb'], stderr=subprocess.DEVNULL)
+    osc = pal.osc().encode()
+    # every tmux server: its own colours again, and the terminals showing it recoloured
+    for sock in glob.glob('/tmp/tmux-*/*'):
+        try:
+            uid = os.stat(sock).st_uid
+            user = pwd.getpwuid(uid).pw_name
+        except (OSError, KeyError):
+            continue
+        run = ['runuser', '-u', user, '--', 'tmux', '-S', sock] if os.geteuid() == 0 else ['tmux', '-S', sock]
+        subprocess.run(run + ['source-file', f'{OUT}/tmux.conf'], stderr=subprocess.DEVNULL)
+        out = subprocess.run(run + ['list-clients', '-F', '#{client_tty} #{client_termname} #{client_control_mode}'],
+                             capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            tty, term, control = (line.split() + ['', '', ''])[:3]
+            if control == '1' or term == 'linux' or not tty.startswith('/dev/'):
+                continue   # control clients have no screen; the console took setvtrgb
+            try:
+                with open(tty, 'wb', buffering=0) as t:
+                    t.write(osc)
+            except OSError:
+                pass
+    # btop reads its theme again on SIGUSR2
+    subprocess.run(['pkill', '-USR2', '-x', 'btop'], stderr=subprocess.DEVNULL)
+    # neovim takes its scheme again on SIGUSR1 (carbonian-theme's site plugin)
+    subprocess.run(['pkill', '-USR1', '-x', 'nvim'], stderr=subprocess.DEVNULL)
+    # the compositors (and the login screen) read the palette again: "palette" on their control
+    # socket (carbonian-ctl); one from before the socket on SIGRTMIN+3, if it catches it (one from
+    # before palettes would die of it)
+    told = set()
+    for path in glob.glob('/run/user/*/carbonian-shell.sock'):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(2)
+                s.connect(path)
+                s.sendall(b'palette\n')
+                s.recv(64)
+            told.add(os.stat(path).st_uid)
+        except OSError:
+            pass
+    sig = signal.SIGRTMIN + 3
+    for d in glob.glob('/proc/[0-9]*'):
+        try:
+            if open(f'{d}/comm').read().strip() == 'carbonian-shell' and os.stat(d).st_uid not in told:
+                pid = int(os.path.basename(d))
+                if handles(pid, sig):
+                    os.kill(pid, sig)
+        except (OSError, ValueError):
+            pass
+
+
+def apply(quiet=False):
+    name = current()
+    pal = op.Palette(palettes()[name])
+    os.makedirs(OUT, exist_ok=True)
+    for fname, method in op.FILES.items():
+        write(f'{OUT}/{fname}', getattr(pal, method)())
+    refresh(pal)
+    if not quiet:
+        print(f'{pal.label}: applied')
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else 'list'
+    if cmd == 'list':
+        cur = current()
+        for name, path in sorted(palettes().items()):
+            label = op.Palette(path).label
+            print(f'{"*" if name == cur else " "} {name:<12} {label}')
+    elif cmd == 'current':
+        print(current())
+    elif cmd == 'set' and len(argv) == 3:
+        name = argv[2]
+        if not re.fullmatch(r'[a-z0-9-]+', name) or name not in palettes():
+            sys.exit(f'carbonian-palette: no palette "{name}" (carbonian-palette list)')
+        if os.geteuid() != 0:   # at the seat: polkit lets the service do it
+            r = subprocess.run(['systemctl', 'start', f'carbonian-palette@{name}.service'])
+            sys.exit(r.returncode)
+        os.makedirs(os.path.dirname(CHOICE), exist_ok=True)
+        write(CHOICE, name + '\n')
+        apply()
+    elif cmd == 'apply':
+        if os.geteuid() != 0:
+            sys.exit('carbonian-palette: apply needs root')
+        apply(quiet='--quiet' in argv)
+    else:
+        print(__doc__.strip())
+        sys.exit(0 if cmd in ('-h', '--help', 'help') else 2)
+
+
+if __name__ == '__main__':
+    main(sys.argv)

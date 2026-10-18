@@ -1,0 +1,40 @@
+# Lilac: obsidian black, lilac. The palette the distribution was first made with.
+#
+# A palette is the 16 ANSI colours and a few tones. Slot 5 (magenta) is the accent and slot 13
+# (bright magenta) its light form, whatever their hue: programs ask for "magenta" when they mean
+# Carbonian's colour. Slot 0 is the background of everything (console, terminals, compositor).
+
+name = "lilac"
+label = "Lilac"
+
+[ansi]
+black          = "#120e18"   # 0  the background
+red            = "#e0626e"   # 1
+green          = "#8fd694"   # 2
+yellow         = "#e8c46a"   # 3
+blue           = "#7aa2f7"   # 4
+magenta        = "#b07cff"   # 5  the accent
+cyan           = "#6fd3d0"   # 6
+white          = "#c8c0d8"   # 7  body text
+bright_black   = "#5a4d6e"   # 8  muted text, lines
+bright_red     = "#ff7a86"   # 9
+bright_green   = "#a8ecac"   # 10
+bright_yellow  = "#ffd98a"   # 11
+bright_blue    = "#9bbcff"   # 12
+bright_magenta = "#d2a8ff"   # 13 the accent, light: keys, highlights
+bright_cyan    = "#94ece9"   # 14
+bright_white   = "#f4f0fa"   # 15 titles, emphasis
+
+# Tones: surfaces between the background and the text, and two ramps for truecolor themes.
+# Any left out are mixed from the colours above.
+[tones]
+surface   = "#1a1522"   # raised: bars, menus, a frame's title
+surface_2 = "#2a2236"   # hovered, meter backgrounds
+line      = "#3a2d4e"   # dividers, selection
+idle_bg   = "#0d0a12"   # the panes that step back
+idle_fg   = "#8f86a0"
+ramp_1    = "#6e46b2"   # the accent, dark to light
+ramp_2    = "#8458cc"
+ramp_3    = "#9a6ae6"
+second_1  = "#2a4a5a"   # a second ramp (cyan), for cached, upload
+second_2  = "#4a8ea0"

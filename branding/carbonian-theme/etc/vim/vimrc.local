@@ -1,0 +1,7 @@
+" Carbonian defaults for vim (carbonian-theme). ~/.vimrc overrides any of it.
+syntax on
+filetype plugin indent on
+silent! colorscheme carbonian
+set number laststatus=2 showcmd wildmenu incsearch hlsearch scrolloff=3
+" status line: file, flags, then type and position on the right
+set statusline=\ %f\ %m%r%=%y\ \ %l:%c

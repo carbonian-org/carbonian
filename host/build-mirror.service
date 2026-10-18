@@ -1,0 +1,12 @@
+[Unit]
+Description=Local apt mirror for armhf builds (/srv/build/mirror)
+After=network.target
+RequiresMountsFor=/srv/build
+
+[Service]
+User=orian
+ExecStart=/usr/bin/python3 -m http.server 8088 --bind 127.0.0.1 --directory /srv/build/mirror
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

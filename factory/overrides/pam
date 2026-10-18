@@ -1,0 +1,2 @@
+# docs are built even in arch-only builds, but docbook is only in Build-Depends-Indep
+EXTRA_ARGS="--add-depends=docbook-xsl-ns,docbook5-xml"

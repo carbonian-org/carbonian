@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="carbonian-crystal.svg" type="image/svg+xml">
+<title>Carbonian on the Raspberry Pi 2</title>
+<meta name="description" content="The Carbonian experience on the Raspberry Pi 2, over a base rebuilt for its Cortex-A7 (ARMv7, NEON-VFPv4): the same desktop, a faster system.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav><div class="wrap">
+  <a class="brand" href="./"><img src="carbonian-crystal.svg" alt="">Carbon<span>ian</span></a>
+  <div class="links">
+    <a href="./">The experience</a><a href="#see">See it</a><a href="#built">Built for the CPU</a><a href="#bench">Numbers</a>
+    <a href="#install">Install</a><a href="#micro">Micro</a><a href="pi.html" aria-current="page">Raspberry Pi 2</a>
+  </div>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <div class="intro">
+    <p class="kicker">Carbonian on the Raspberry Pi 2</p>
+    <h1>The same experience, <em>built for the Pi 2</em>.</h1>
+    <p class="lead">On the Raspberry Pi 2 Carbonian brings the <a href="./">same desktop</a>, the same palette and the
+      same designed moments, over its own base: Raspberry Pi OS Lite (trixie) recompiled for the Pi 2's Cortex-A7
+      with <code>-mcpu=cortex-a7 -mfpu=neon-vfpv4</code> instead of the ARMv6 baseline. From a key or a click to a
+      panel moving takes 5 to 60 ms on a 1 GHz board.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Put Carbonian on a Pi 2</a>
+      <a class="btn" href="#bench">See the numbers</a>
+    </div>
+  </div>
+</div></header>
+
+<section id="see"><div class="wrap">
+  <h2>On the Pi 2, in real time</h2>
+  <p class="sub">The console from power-on to power-off, then a session: zsh, git, a script written in neovim, btop with two cores busy, logout and a reboot. Raspberry Pi 2, KMS display driver, real time.</p>
+  <video class="demo" poster="carbonian-console.jpg" controls muted playsinline preload="metadata" width="960" height="540">
+    <source src="carbonian-console.webm" type="video/webm">
+    <source src="carbonian-console.mp4" type="video/mp4">
+  </video>
+  <video class="demo" poster="carbonian-session.jpg" controls muted playsinline preload="metadata" width="960" height="540">
+    <source src="carbonian-session.webm" type="video/webm">
+    <source src="carbonian-session.mp4" type="video/mp4">
+  </video>
+</div></section>
+
+<section id="built"><div class="wrap">
+  <h2>Built for the real CPU</h2>
+  <p class="sub">Every armhf package on the reference Pi comes from Carbonian, read from the archive every time the factory publishes.</p>
+  <div class="stats">
+    <div class="stat"><b id="s-sources">–</b><span>source packages</span></div>
+    <div class="stat"><b id="s-rebuilt">–</b><span>binaries rebuilt for Cortex-A7</span></div>
+    <div class="stat"><b id="s-imported">–</b><span>imported unchanged (arch:all, gcc)</span></div>
+    <div class="stat"><b id="s-pool">–</b><span>MB in the pool</span></div>
+  </div>
+  <div class="stamp" id="s-updated">updated –</div>
+  <div class="cards" style="margin-top:28px">
+    <div class="card"><span class="tag">armv7-a · neon-vfpv4</span><h3>Thumb-2, VFPv4, NEON</h3>
+      <p>Raspberry Pi OS targets ARMv6 so one image fits a Pi 1. Carbonian compiles for the Pi 2's Cortex-A7, hardware integer division included, verified per binary with <code>readelf -A</code>.</p></div>
+    <div class="card"><span class="tag">glibc · systemd · openssl</span><h3>The whole base</h3>
+      <p>glibc, systemd, OpenSSL, zlib, OpenSSH, PAM, coreutils, bash, apt, Python 3.13 and PostgreSQL 17, all rebuilt; packages Raspberry Pi patches keep their patches.</p></div>
+    <div class="card"><span class="tag">gpiod · i2c · spi</span><h3>Hardware ready, lean</h3>
+      <p>gpiomem, I2C, SPI and PWM in the kernel; libgpiod, gpiozero, lgpio and smbus2 in the archive. No cloud-init or NetworkManager: 17 s to the login.</p></div>
+  </div>
+</div></section>
+
+<section id="bench"><div class="wrap">
+  <h2>Measured, not promised</h2>
+  <p class="sub">Same Pi, same data, Raspberry Pi OS (ARMv6) binaries against Carbonian (ARMv7). The gain depends on the workload: big on memory and string work, flat on pure integer logic.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Workload</th><th>Raspberry Pi OS</th><th>Carbonian</th><th>Difference</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL 17 · pgbench TPC-B</td><td class="num">658–667 tps</td><td class="num">771–778 tps</td><td class="gain">+16–18%</td></tr>
+      <tr><td>PostgreSQL 17 · read-only (warm)</td><td class="num">4 223 tps</td><td class="num">4 738 tps</td><td class="gain">+12%</td></tr>
+      <tr><td>SQLite · <code>LIKE '%abc%'</code> scan</td><td class="num">0.863 s</td><td class="num">0.726 s</td><td class="gain">+16%</td></tr>
+      <tr><td>SQLite · 300k-row insert</td><td class="num">10.78 s</td><td class="num">10.17 s</td><td class="gain">+5.7%</td></tr>
+      <tr><td>SQLite · full workload</td><td class="num">16.78 s</td><td class="num">16.14 s</td><td class="gain">+3.8%</td></tr>
+      <tr><td>glibc · memcpy / string search</td><td class="num">3 122 ms</td><td class="num">2 979 ms</td><td class="gain">+4.6%</td></tr>
+      <tr><td>SQLite · index, group by, join</td><td class="num">—</td><td class="num">—</td><td class="flat">within 1%</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Raspberry Pi 2 Model B v1.1, 4× Cortex-A7 @ 1.0 GHz, 1 GB. PostgreSQL: scale 10, 4 clients, 60 s, synchronous_commit=off.</p>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <h2>Put Carbonian on a Pi 2</h2>
+  <p class="sub">From Raspberry Pi OS Lite (trixie, 32-bit): Carbonian's packages win by pin priority, then the desktop goes on top.</p>
+  <div class="steps">
+    <div class="step"><h3>Trust the key and add the repository</h3>
+<pre class="cmd">curl -fsSL https://deb.carbonian.org/carbonian.gpg | sudo tee /usr/share/keyrings/carbonian-archive-keyring.gpg &gt;/dev/null
+sudo tee /etc/apt/sources.list.d/carbonian.sources &gt;/dev/null &lt;&lt;'EOF'
+Types: deb deb-src
+URIs: https://deb.carbonian.org
+Suites: carbonian-pi2
+Components: main
+Signed-By: /usr/share/keyrings/carbonian-archive-keyring.gpg
+EOF</pre></div>
+    <div class="step"><h3>Prefer Carbonian and upgrade</h3>
+<pre class="cmd">printf 'Package: *\nPin: release o=Carbonian\nPin-Priority: 700\n' | sudo tee /etc/apt/preferences.d/carbonian.pref
+sudo apt update &amp;&amp; sudo apt full-upgrade</pre></div>
+    <div class="step"><h3>Install the desktop and reboot</h3>
+<pre class="cmd">sudo apt install carbonian-desktop &amp;&amp; sudo reboot</pre></div>
+  </div>
+</div></section>
+
+<section id="micro"><div class="wrap micro">
+  <div>
+    <h2>Carbonian Micro</h2>
+    <p class="sub">The same kernel and CPU tuning as a 21 MB Buildroot image, for appliances: no package manager, the whole system is the image.</p>
+    <div class="cta"><a class="btn" href="micro/rpi2/carbonian-micro-rpi2-latest.img.xz">Download latest image</a>
+      <a class="btn" href="micro/rpi2/SHA256SUMS">SHA256SUMS</a></div>
+  </div>
+  <ul class="clean">
+    <li><b>Root</b> 30 MB, read-only; <b>/data</b> grows to fill the card on first boot</li>
+    <li><b>Boot</b> SSH answers about 7 s after power-on</li>
+    <li><b>Userland</b> BusyBox 1.37, glibc, dropbear with persistent host keys</li>
+    <li><b>Python</b> 3.14 with gpiod, gpiozero, RPi.GPIO, smbus2, spidev, pyserial</li>
+  </ul>
+</div></section>
+
+<section id="factory"><div class="wrap">
+  <h2>The factory</h2>
+  <p class="sub">Every package is built by scripts in git, signed with the Carbonian key and published with its sources.</p>
+  <div class="flow">
+    <div class="node"><b>Sources</b><span>Raspberry Pi OS and Debian, fetched by exact version</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>sbuild</b><span>clean armhf chroots, a native x86 cross gcc inside them</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>Audit</b><span>every binary checked for ARMv7 / NEON before publishing</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>reprepro</b><span>the signed carbonian-pi2 suite, binaries and sources</span></div>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <span>Carbonian 13 on the Raspberry Pi 2 · armhf · Cortex-A7 · <a href="./">the experience</a></span>
+  <span><a href="https://github.com/carbonian-org">GitHub</a> · <a href="https://deb.carbonian.org/">Repository</a></span>
+</div></footer>
+
+<script>
+  fetch('stats.json', { cache: 'no-store' }).then(r => r.json()).then(s => {
+    const fmt = n => n.toLocaleString('en-US');
+    document.getElementById('s-sources').textContent = fmt(s.sources);
+    document.getElementById('s-rebuilt').textContent = fmt(s.rebuilt);
+    document.getElementById('s-imported').textContent = fmt(s.imported);
+    document.getElementById('s-pool').textContent = fmt(s.pool_mb);
+    document.getElementById('s-updated').textContent = 'updated ' + new Date(s.updated).toLocaleString();
+  }).catch(() => { document.getElementById('s-updated').textContent = 'stats unavailable'; });
+</script>
+</body>
+</html>

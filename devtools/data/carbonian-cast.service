@@ -1,0 +1,13 @@
+[Unit]
+Description=Carbonian dev: stream/record the screen from early boot (carbonian-cast)
+Documentation=file:///usr/share/doc/carbonian-devtools/README
+DefaultDependencies=no
+# init-cast may have started it before systemd already (it leaves this marker)
+ConditionPathExists=!/run/carbonian-cast.early
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/carbonian-cast -s auto -b /run/carbonian-cast.buf -p 7979
+
+[Install]
+WantedBy=sysinit.target

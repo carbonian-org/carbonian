@@ -1,0 +1,4 @@
+# Carbonian first: any package available from Carbonian wins over Raspbian, even if Raspbian has a newer version.
+Package: *
+Pin: release o=Carbonian
+Pin-Priority: 700

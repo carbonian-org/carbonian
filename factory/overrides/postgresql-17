@@ -1,0 +1,3 @@
+# no JIT (no LLVM/clang build-deps; JIT is useless on a Pi 2)
+EXTRA_ARGS="--profiles=pkg.postgresql.nollvm,nocheck"
+JOBS=16

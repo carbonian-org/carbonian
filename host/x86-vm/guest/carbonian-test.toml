@@ -1,0 +1,7 @@
+# Carbonian x86 dev VM: the compositor login screen (carbonian-shell -g) on VT 7.
+[terminal]
+vt = 7
+
+[default_session]
+command = "/usr/bin/carbonian-greeter"
+user = "_greetd"

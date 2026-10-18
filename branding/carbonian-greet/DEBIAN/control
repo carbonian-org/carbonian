@@ -1,0 +1,16 @@
+Package: carbonian-greet
+Version: 13.0+carbonian19
+Architecture: armhf
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: libc6, greetd, carbonian-release, carbonian-splash (>= 13.0+carbonian13)
+Recommends: carbonian-shell (>= 0.7.0)
+Section: admin
+Priority: optional
+Description: Carbonian login on tty1 (greeters for greetd)
+ With carbonian-shell installed, greetd runs its login screen, drawn by the
+ compositor on the KMS display; without it, or without a display, the console
+ one in this package:
+ Draws the Carbonian login screen on tty1: the centred fastfetch banner with login and
+ password fields edited in place, palette fades in and out, and errors shown without
+ redrawing. greetd does the authentication and starts the session. Removing the
+ package gives tty1 back to getty.

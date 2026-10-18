@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Carbonian
+Comment=The terminal's look for GTK 3: the Carbonian palette, one monospace font, square and flat
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Carbonian

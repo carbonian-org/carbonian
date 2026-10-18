@@ -1,0 +1,4 @@
+#!/bin/sh
+# Carbonian: one line of live status at login (cheap: no dpkg queries)
+t=$(vcgencmd measure_temp 2>/dev/null | cut -d= -f2)
+printf ' %s | up %s | load %s%s\n\n' "$(uname -r)" "$(uptime -p | sed 's/^up //')" "$(cut -d' ' -f1-3 /proc/loadavg)" "${t:+ | $t}"

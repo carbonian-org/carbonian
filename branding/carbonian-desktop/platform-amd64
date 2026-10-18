@@ -1,0 +1,15 @@
+# What carbonian-desktop adds on a PC (carbonian-x86), one package per line: the quick settings'
+# backends and the PC-only extras. Read by branding/build-x86.sh.
+network-manager      # Wi-Fi and airplane mode (nmcli)
+rfkill
+pipewire             # sound (wpctl), with the PulseAudio and ALSA routes apps expect
+pipewire-pulse
+wireplumber
+pulsemixer           # the volume tile's terminal app
+brightnessctl        # a laptop's backlight
+power-profiles-daemon
+upower               # the battery
+podman               # containers, rootless and without a daemon (Carbonian installs no
+uidmap               #   recommends, so podman's helpers are listed outright)
+passt
+yad                  # dialogs for scripts (GTK 3, in the Carbonian theme)

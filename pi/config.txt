@@ -1,0 +1,44 @@
+# Raspberry Pi 2 Model B - CLI with Console Output
+# HDMI ligado para ver boot, sem interface gráfica
+
+# GPU memory minimo
+gpu_mem=32
+
+# Manter HDMI/console ativos
+hdmi_blanking=0
+disable_splash=1
+
+# Overclock
+arm_freq=1000
+core_freq=500
+sdram_freq=500
+over_voltage=2
+temp_limit=85
+initial_turbo=60
+force_turbo=0
+arm_boost=1
+
+# Desabilitar graficos pesados, manter console
+dtparam=audio=off
+camera_auto_detect=0
+display_auto_detect=0
+disable_fw_kms_setup=0  # KMS: take over the firmware mode (no modeset flicker)
+disable_overscan=1
+
+# Sem interfaces nao usadas
+#dtparam=i2c_arm=on
+#dtparam=spi=on
+#dtparam=i2s=on
+
+boot_delay=0
+[pi2]
+# Framebuffer simples para console text
+framebuffer_width=1920
+framebuffer_height=1080
+
+[all]
+# buses for HATs and sensors
+dtparam=i2c_arm=on
+dtparam=spi=on
+kernel=kernel7-carbonian-kms.img
+dtoverlay=vc4-kms-v3d

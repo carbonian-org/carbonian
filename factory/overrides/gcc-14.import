@@ -1,0 +1,2 @@
+SKIP=1
+REASON="imported as-is: C/C++-only rebuild lacks libgfortran5 and runtime libs were ARMv6 anyway"

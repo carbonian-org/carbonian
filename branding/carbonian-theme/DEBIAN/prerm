@@ -1,0 +1,25 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  systemctl disable carbonian-vtrgb.service >/dev/null 2>&1 || true
+  setvtrgb -C /dev/tty1 vga >/dev/null 2>&1 || true
+  CMD=/boot/firmware/cmdline.txt
+  [ -f $CMD.before-carbonian-theme ] && mv -f $CMD.before-carbonian-theme $CMD
+  CS=/etc/default/console-setup
+  if [ -f $CS.before-carbonian-theme ]; then
+    mv -f $CS.before-carbonian-theme $CS
+    setupcon --save-only >/dev/null 2>&1 || true
+  fi
+  sed -i '/# carbonian-theme/,+1d' /etc/bash.bashrc
+  [ -f /etc/nanorc ] && sed -i '/# carbonian-theme/,+1d' /etc/nanorc
+  [ -f /etc/gitconfig ] && sed -i '/# carbonian-theme/,+2d' /etc/gitconfig
+  systemctl reload ssh >/dev/null 2>&1 || true
+fi
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  if [ -f /usr/share/carbonian/grub/10_linux.debian ]; then
+    rm -f /etc/grub.d/10_linux
+    dpkg-divert --package carbonian-theme --remove --rename \
+      --divert /usr/share/carbonian/grub/10_linux.debian /etc/grub.d/10_linux >/dev/null
+  fi
+  if [ -f /etc/default/grub.d/carbonian.cfg ]; then rm -f /etc/default/grub.d/carbonian.cfg; update-grub >/dev/null 2>&1 || true; fi
+fi

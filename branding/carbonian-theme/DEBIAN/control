@@ -1,0 +1,15 @@
+Package: carbonian-theme
+Version: 13.0+carbonian32
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-release, kbd, console-setup, python3
+Suggests: tmux, btop
+Section: admin
+Priority: optional
+Description: Carbonian look and feel for the console and the shell
+ Quiet boot with the centred obsidian kernel logo, Carbonian 16-colour console
+ palette, Terminus Bold console font, bash prompt with git branch and exit
+ status, ls/grep colours, nano, tmux and btop themes, and Firefox defaults that
+ let the Carbonian shell frame it, the drawer's slots (notifications, calendar), and
+ a GTK 3 theme in the terminal's look (palette, monospace font, square and flat). Removing the
+ package restores the previous cmdline.txt, console font and shell setup.

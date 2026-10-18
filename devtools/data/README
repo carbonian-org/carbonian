@@ -1,0 +1,13 @@
+Carbonian developer tools
+
+carbonian-cast streams the screen to a PC: the Linux console framebuffer, and the compositor
+(wlr-screencopy) while an carbonian-shell session runs. Only changed tiles are sent.
+
+  On the Pi, from early boot (buffered in /run until a viewer connects):
+      systemctl enable carbonian-cast        (starts with systemd)
+      or init=/usr/lib/carbonian/init-cast    (cmdline.txt: starts before systemd)
+  On the PC (devtools/pc/cast-view.py in the Carbonian repository):
+      python cast-view.py --pi <the Pi's address> --out boot.mp4
+  Live view: http://<PC>:8090/ (works through Tailscale).
+
+No authentication: a development tool, not for production systems.

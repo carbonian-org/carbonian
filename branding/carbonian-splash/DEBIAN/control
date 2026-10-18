@@ -1,0 +1,11 @@
+Package: carbonian-splash
+Version: 13.0+carbonian20
+Architecture: armhf
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: libc6, carbonian-theme
+Section: admin
+Priority: optional
+Description: Carbonian boot animation: the kernel logo shards light up with boot progress
+ A tiny framebuffer program started first thing by systemd. It dims the obsidian
+ shards the kernel drew (one per CPU) and lights them one by one, calibrated by
+ the previous boot, the last one right before the login prompt.

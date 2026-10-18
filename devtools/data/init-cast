@@ -1,0 +1,7 @@
+#!/bin/sh
+# Carbonian dev: start carbonian-cast before systemd, so a recording covers everything after the
+# kernel. Boot with  init=/usr/lib/carbonian/init-cast  on the kernel command line (cmdline.txt).
+mountpoint -q /run || mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+touch /run/carbonian-cast.early
+/usr/bin/carbonian-cast -s auto -b /run/carbonian-cast.buf -p 7979 </dev/null >/dev/null 2>&1 &
+exec /sbin/init "$@"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# greetd's login screen on tty1: the one the compositor draws (carbonian-greeter, from
+# carbonian-shell) when it is installed, the console one (carbonian-greet) otherwise.
+# carbonian-greeter itself falls back to carbonian-greet without a KMS display.
+[ -x /usr/bin/carbonian-greeter ] && exec /usr/bin/carbonian-greeter
+exec /usr/lib/carbonian/carbonian-greet

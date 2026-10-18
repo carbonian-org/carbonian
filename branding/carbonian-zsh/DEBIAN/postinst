@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+if [ -f /etc/zsh/zshrc ] && ! grep -q '# carbonian-zsh' /etc/zsh/zshrc; then
+  printf '%s\n' '# carbonian-zsh: Carbonian defaults (remove carbonian-zsh to undo)' \
+    '[[ -r /usr/share/carbonian/zsh/carbonian.zsh ]] && . /usr/share/carbonian/zsh/carbonian.zsh' >> /etc/zsh/zshrc
+fi
+# zsh starts its new-user wizard when ~/.zshrc is missing: give users that use zsh one
+for h in /root /home/*; do
+  [ -d "$h" ] && [ ! -e "$h/.zshrc" ] || continue
+  cp /etc/skel/.zshrc "$h/.zshrc"
+  chown --reference="$h" "$h/.zshrc"
+done

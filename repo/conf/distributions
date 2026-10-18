@@ -1,0 +1,10 @@
+Origin: Carbonian
+Label: Carbonian
+Codename: carbonian
+Suite: carbonian
+Version: 13
+Architectures: armhf source
+Components: main
+UDebComponents: main
+Description: Carbonian - Raspbian trixie rebuilt for armv7-a / Cortex-A7 / NEON-VFPv4
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748

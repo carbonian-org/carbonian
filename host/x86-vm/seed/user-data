@@ -1,0 +1,12 @@
+#cloud-config
+hostname: carbonian-x86
+users:
+  - name: dev
+    groups: [sudo, video, render, input]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPQtA3VQrTdvZa7wn+uqs6JA/6uwbov2StxgsNIBhZ78 carbonian-x86-vm
+ssh_pwauth: false
+package_update: false

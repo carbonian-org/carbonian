@@ -1,0 +1,19 @@
+Package: carbonian-desktop
+Version: 13.0+carbonian9
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-release, carbonian-theme (>= 13.0+carbonian28), carbonian-zsh, carbonian-greet (>= 13.0+carbonian17),
+ carbonian-shell (>= 0.20.1), carbonian-gears, foot (>= 1.21.0-2+carbonian1), fonts-jetbrains-mono,
+ greetd, fastfetch, carbonian-rice, polkitd, libwlroots-0.18 (>= 0.18.2-3+carbonian2)
+Section: metapackages
+Priority: optional
+Description: the Carbonian experience
+ Installs the Carbonian login screen and session drawn by carbonian-shell (greetd on
+ tty1), the terminal (foot with ligatures) and its palette, the zsh setup, the
+ branding and the GL tools. On the Pi 2 it comes over the Carbonian rebuild; over stock
+ Debian, add the carbonian-x86 source, install this package, reboot.
+ .
+ The hardware's side (networking, sound, brightness, power on a PC; nothing more
+ on the Pi 2) is listed per platform in the source, branding/carbonian-desktop/platform-*.
+ .
+ It also makes apt lean: no recommends or suggests (apt.conf.d/99carbonian).

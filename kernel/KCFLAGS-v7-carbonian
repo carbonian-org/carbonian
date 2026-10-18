@@ -1,0 +1,1 @@
+KCFLAGS=-mtune=cortex-a7

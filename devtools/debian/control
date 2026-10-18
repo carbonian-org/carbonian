@@ -1,0 +1,16 @@
+Source: carbonian-devtools
+Section: devel
+Priority: optional
+Maintainer: Carbonian Build <carbonian@localhost>
+Build-Depends: debhelper-compat (= 13), meson, pkgconf, libwayland-dev, libwayland-bin
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: carbonian-devtools
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Carbonian developer tools
+ carbonian-cast streams the screen (Linux console framebuffer, or an carbonian-shell
+ session through wlr-screencopy) to a PC, sending only the tiles that changed;
+ the PC side (cast-view.py in the Carbonian repository) shows it live in a browser
+ and records it. Not part of the default system.

@@ -1,0 +1,89 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+
+# Quiet boot: only the kernel logo (centred), no blinking cursor, until the login banner
+# (/etc/issue from carbonian-release turns the cursor back on).
+CMD=/boot/firmware/cmdline.txt
+if [ -f $CMD ]; then
+  [ -f $CMD.before-carbonian-theme ] || cp -p $CMD $CMD.before-carbonian-theme
+  for t in quiet loglevel=3 fbcon=logo-pos:center vt.global_cursor_default=0; do
+    grep -q -- " $t\( \|\$\)" $CMD || sed -i "1s|\$| $t|" $CMD
+  done
+fi
+
+# The same on PCs (GRUB): a quiet boot, no kernel messages over the console and the login.
+if [ -d /etc/default/grub.d ] && command -v update-grub >/dev/null 2>&1; then
+  cat > /etc/default/grub.d/carbonian.cfg <<'GRUB'
+# carbonian-theme: a quiet boot (remove carbonian-theme to undo). No menu: straight to the system
+# (hold Shift or Esc while booting to get the menu); the kernel quiet, no cursor.
+GRUB_TIMEOUT=0
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 vt.global_cursor_default=0"
+GRUB
+  # Debian's 10_linux, diverted, run with quiet_boot on: no "Loading Linux ..." lines
+  if [ -f /etc/grub.d/10_linux ] && [ ! -f /usr/share/carbonian/grub/10_linux.debian ]; then
+    mkdir -p /usr/share/carbonian/grub
+    dpkg-divert --package carbonian-theme --add --rename \
+      --divert /usr/share/carbonian/grub/10_linux.debian /etc/grub.d/10_linux >/dev/null
+  fi
+  if [ -f /usr/share/carbonian/grub/10_linux.debian ]; then
+    cat > /etc/grub.d/10_linux <<'WRAP'
+#!/bin/sh
+# carbonian-theme: Debian's 10_linux (diverted to /usr/share/carbonian/grub/10_linux.debian, which
+# keeps getting Debian's updates) run with quiet_boot on: no "Loading Linux ..." and
+# "Loading initial ramdisk ..." lines at boot.
+sed 's/^quiet_boot="0"$/quiet_boot="1"/' /usr/share/carbonian/grub/10_linux.debian | sh -s -- "$@"
+WRAP
+    chmod 755 /etc/grub.d/10_linux
+  fi
+  update-grub >/dev/null 2>&1 || true
+  # the quiet fsck hook (usr/share/initramfs-tools/hooks/carbonian-quiet-fsck)
+  command -v update-initramfs >/dev/null 2>&1 && update-initramfs -u >/dev/null 2>&1 || true
+fi
+
+# Console font: Terminus Bold 16x32 by default; at boot console-font picks the size for the screen
+# (100 to 160 columns, 120 on the common ones: see /usr/lib/carbonian/console-font).
+CS=/etc/default/console-setup
+if [ -f $CS ]; then
+  [ -f $CS.before-carbonian-theme ] || cp -p $CS $CS.before-carbonian-theme
+  sed -i 's/^CODESET=.*/CODESET="Lat15"/; s/^FONTFACE=.*/FONTFACE="TerminusBold"/; s/^FONTSIZE=.*/FONTSIZE="16x32"/' $CS
+  setupcon --save-only >/dev/null 2>&1 || true
+fi
+
+# Shell prompt and colours.
+grep -q '# carbonian-theme' /etc/bash.bashrc || \
+  printf '%s\n' '# carbonian-theme: prompt and ls/grep colours (remove carbonian-theme to undo)' \
+    '[ -r /usr/share/carbonian/theme/prompt.sh ] && . /usr/share/carbonian/theme/prompt.sh' >> /etc/bash.bashrc
+
+# nano colours.
+if [ -f /etc/nanorc ] && ! grep -q '# carbonian-theme' /etc/nanorc; then
+  printf '%s\n' '# carbonian-theme' 'include "/usr/share/carbonian/theme/carbonian.nanorc"' >> /etc/nanorc
+fi
+
+# btop: default to the Carbonian theme for users without a btop config.
+for h in /etc/skel /root /home/*; do
+  [ -d "$h" ] || continue
+  f=$h/.config/btop/btop.conf
+  [ -e "$f" ] && continue
+  mkdir -p "$h/.config/btop"
+  echo 'color_theme = "carbonian"' > "$f"
+  [ "$h" = /etc/skel ] || chown --reference="$h" "$h/.config" "$h/.config/btop" "$f"
+done
+
+# git colours: include the generated file from the system gitconfig (~/.gitconfig wins)
+if ! grep -q '# carbonian-theme' /etc/gitconfig 2>/dev/null; then
+  printf '# carbonian-theme: Carbonian git colours (remove carbonian-theme to undo)\n[include]\n\tpath = /usr/share/carbonian/git/gitconfig\n' >> /etc/gitconfig
+fi
+
+# The palette: the files every program reads, from the one chosen (/etc/carbonian/palette; Carbonian's
+# own by default), made again on every upgrade (the palettes may have changed)
+carbonian-palette apply --quiet || true
+
+# enabled also in a chroot (live-build, images): enable needs no running systemd
+systemctl enable carbonian-vtrgb.service >/dev/null 2>&1 || true
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  systemctl restart carbonian-vtrgb.service || true
+  systemctl reload ssh >/dev/null 2>&1 || true
+fi

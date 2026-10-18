@@ -1,0 +1,26 @@
+From 93c7c0f892dc85b00d50e53b27c1ba5ea242f515 Mon Sep 17 00:00:00 2001
+From: Carbonian Build <carbonian@localhost>
+Date: Fri, 16 Oct 2026 03:09:59 -0300
+Subject: [PATCH 2/4] fbcon: show the boot logo even with quiet
+
+---
+ drivers/video/fbdev/core/fbcon.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/drivers/video/fbdev/core/fbcon.c b/drivers/video/fbdev/core/fbcon.c
+index 89e6f99f0..54186ba26 100644
+--- a/drivers/video/fbdev/core/fbcon.c
++++ b/drivers/video/fbdev/core/fbcon.c
+@@ -1048,8 +1048,7 @@ static void fbcon_init(struct vc_data *vc, bool init)
+ 
+ 	info = fbcon_info_from_console(vc->vc_num);
+ 
+-	if (logo_shown < 0 && console_loglevel <= CONSOLE_LOGLEVEL_QUIET)
+-		logo_shown = FBCON_LOGO_DONTSHOW;
++	/* Carbonian: keep the boot logo with "quiet"; it is the only thing on screen then. */
+ 
+ 	if (vc != svc || logo_shown == FBCON_LOGO_DONTSHOW ||
+ 	    (info->fix.type == FB_TYPE_TEXT))
+-- 
+2.47.3
+

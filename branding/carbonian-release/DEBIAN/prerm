@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  systemctl disable carbonian-console-fetch.service >/dev/null 2>&1 || true
+  rm -f /run/issue.d/50-carbonian-fetch.issue
+  for f in /usr/lib/os-release /etc/issue /etc/issue.net; do rm -f "$f"; dpkg-divert --package carbonian-release --remove --rename --divert "$f.raspbian" "$f" >/dev/null; done
+  dpkg-divert --package carbonian-release --remove --rename --divert /etc/issue.d/IP.issue.raspbian /etc/issue.d/IP.issue >/dev/null
+  [ -f /etc/login.defs.before-carbonian ] && mv -f /etc/login.defs.before-carbonian /etc/login.defs
+  [ -f /etc/pam.d/login.before-carbonian ] && mv -f /etc/pam.d/login.before-carbonian /etc/pam.d/login
+  rm -f /etc/carbonian/hushlogins
+  [ -f /etc/motd.raspbian ] && mv -f /etc/motd.raspbian /etc/motd || true
+fi

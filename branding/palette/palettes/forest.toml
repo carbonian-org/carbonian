@@ -1,0 +1,29 @@
+# Forest: a dark green night, jade for the accent.
+
+name = "forest"
+label = "Forest"
+
+[ansi]
+black          = "#0c1310"
+red            = "#e0716c"
+green          = "#93cf7e"
+yellow         = "#dcc37a"
+blue           = "#73a6c9"
+magenta        = "#4fbf8a"   # the accent: jade
+cyan           = "#6cc6b6"
+white          = "#c3d0c6"
+bright_black   = "#4d6357"
+bright_red     = "#f28d88"
+bright_green   = "#b0e39c"
+bright_yellow  = "#f0da98"
+bright_blue    = "#95c2e2"
+bright_magenta = "#86e0b2"
+bright_cyan    = "#93e4d6"
+bright_white   = "#edf5ef"
+
+[tones]
+surface   = "#141e19"
+surface_2 = "#1d2b24"
+line      = "#2a3d33"
+idle_bg   = "#09100c"
+idle_fg   = "#829686"

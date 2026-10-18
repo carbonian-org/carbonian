@@ -1,0 +1,8 @@
+Per-package build overrides, sourced by build-one*.sh. Variables:
+  EXTRA_ARGS  extra sbuild arguments (e.g. --add-depends=pkg)
+  NOAPPEND=1  binNMU without the +carbonian suffix (for packages that feed the Debian
+              version into PEP 440 / other strict version parsers); priority comes
+              from the Carbonian origin pin, not from the version string
+  SKIP=1      do not build (keep the upstream binary), with REASON
+  JOBS=n      parallel jobs for this package (default 4)
+  DBO="..."   DEB_BUILD_OPTIONS for this package

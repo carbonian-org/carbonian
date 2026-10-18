@@ -1,0 +1,29 @@
+# Ocean: deep navy, a clear blue for the accent.
+
+name = "ocean"
+label = "Ocean"
+
+[ansi]
+black          = "#0b111d"
+red            = "#e06c78"
+green          = "#8bcf96"
+yellow         = "#e3c378"
+blue           = "#7f8cf0"
+magenta        = "#4f9dff"   # the accent: blue
+cyan           = "#5fcfe0"
+white          = "#c2ccdd"
+bright_black   = "#4a5a76"
+bright_red     = "#f28b95"
+bright_green   = "#aae4b2"
+bright_yellow  = "#f5da98"
+bright_blue    = "#a3adff"
+bright_magenta = "#94c4ff"
+bright_cyan    = "#8ce4f0"
+bright_white   = "#eef3fb"
+
+[tones]
+surface   = "#131b2b"
+surface_2 = "#1c283e"
+line      = "#283a56"
+idle_bg   = "#080d17"
+idle_fg   = "#7f8ca3"

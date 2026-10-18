@@ -1,0 +1,12 @@
+# greetd configuration for the Carbonian login on tty1: the compositor login screen
+# (carbonian-greeter) when carbonian-shell is installed, the console one (carbonian-greet) otherwise.
+[terminal]
+vt = 1
+
+[general]
+# the session (carbonian-session, or "<shell> -l") reads /etc/profile itself
+source_profile = false
+
+[default_session]
+command = "/usr/lib/carbonian/login-screen"
+user = "_greetd"

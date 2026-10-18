@@ -1,0 +1,12 @@
+Package: carbonian-release
+Version: 13.0+carbonian30
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: base-files
+Recommends: fastfetch
+Priority: important
+Section: admin
+Description: Carbonian release identity (os-release, issue, motd, login fastfetch)
+ Takes over /usr/lib/os-release, /etc/issue and /etc/issue.net from base-files
+ through dpkg-divert, and installs the Carbonian login banner. Removing the
+ package restores the Raspbian files.

@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# Carbonian quick settings: the panel carbonian-quick shows over the status line's right end (Super+A,
+# Ctrl+Alt+A, a click on the system figures in the status line). Tiles toggle, sliders slide,
+# Enter on a tile with more (Wi-Fi, Bluetooth, sound) opens its own terminal app in this pane.
+# Each part asks the system through the usual tools and says so when one is missing:
+#   Wi-Fi, airplane      nmcli (NetworkManager), rfkill
+#   Bluetooth            bluetoothctl (BlueZ)
+#   volume               wpctl (PipeWire)
+#   brightness           brightnessctl
+#   power mode           powerprofilesctl (power-profiles-daemon)
+#   battery              /sys/class/power_supply
+#   status bar           tmux (top or bottom; kept in ~/.config/carbonian/bar-top)
+#   palette              carbonian-palette (the colours of everything; Enter takes the next one)
+# Keys: arrows or hjkl move, Enter or space act, Left/Right on a slider change it, q or Escape
+# closes the panel. The mouse works too.
+import curses, os, shutil, subprocess, time
+
+# rfkill and friends live in /usr/sbin, which a user's PATH may not have
+os.environ['PATH'] = os.environ.get('PATH', '') + ':/usr/sbin:/sbin'
+
+def run(*cmd, timeout=3):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+def have(tool):
+    return shutil.which(tool) is not None
+
+# ---- the system, read ----
+
+def wifi():
+    if not have('nmcli'):
+        return None
+    on = run('nmcli', 'radio', 'wifi') == 'enabled'
+    ssid = ''
+    out = run('nmcli', '-t', '-f', 'ACTIVE,SSID', 'dev', 'wifi') or ''
+    for line in out.splitlines():
+        if line.startswith('yes:'):
+            ssid = line[4:]
+    return {'on': on, 'detail': ssid or ('not connected' if on else '')}
+
+def bluetooth():
+    if not have('bluetoothctl'):
+        return None
+    out = run('bluetoothctl', 'show', timeout=2)
+    if not out:
+        return {'on': False, 'detail': 'no adapter', 'off_line': True}
+    on = 'Powered: yes' in out
+    dev = run('bluetoothctl', 'devices', 'Connected', timeout=2) or ''
+    names = [l.split(' ', 2)[2] for l in dev.splitlines() if l.count(' ') >= 2]
+    return {'on': on, 'detail': names[0] if names else ''}
+
+def airplane():
+    if not have('rfkill'):
+        return None
+    out = run('rfkill', '-n', '-o', 'SOFT') or ''
+    soft = out.split()
+    return {'on': bool(soft) and all(s == 'blocked' for s in soft), 'detail': ''}
+
+def power_mode():
+    if not have('powerprofilesctl'):
+        return None
+    mode = run('powerprofilesctl', 'get') or ''
+    return {'on': mode != 'balanced', 'detail': mode}
+
+BAR_FILE = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'bar-top')
+
+def bar():
+    pos = run('tmux', 'show', '-gv', 'status-position')
+    if pos is None:
+        return None
+    return {'on': pos == 'top', 'detail': pos}
+
+def palette():
+    if not have('carbonian-palette'):
+        return None
+    listing = (run('carbonian-palette', 'list') or '').splitlines()
+    names = [l[2:].split()[0] for l in listing if len(l) > 2]
+    labels = {l[2:].split()[0]: ' '.join(l[2:].split()[1:]) for l in listing if len(l) > 2}
+    cur = run('carbonian-palette', 'current')
+    if not cur or not names:
+        return None
+    return {'on': False, 'detail': labels.get(cur, cur), 'names': names, 'current': cur}
+
+def volume():
+    if not have('wpctl'):
+        return None
+    out = run('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@')
+    if not out:
+        return None
+    try:
+        v = float(out.split()[1])
+    except (IndexError, ValueError):
+        return None
+    return {'value': round(v * 100), 'muted': 'MUTED' in out}
+
+def brightness():
+    if not have('brightnessctl'):
+        return None
+    cur, top = run('brightnessctl', '-c', 'backlight', 'g'), run('brightnessctl', '-c', 'backlight', 'm')
+    if not cur or not top or int(top) == 0:
+        return None
+    return {'value': round(int(cur) * 100 / int(top)), 'muted': False}
+
+def battery():
+    base = '/sys/class/power_supply'
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return ''
+    for n in names:
+        if n.startswith('BAT'):
+            try:
+                cap = open(f'{base}/{n}/capacity').read().strip()
+                status = open(f'{base}/{n}/status').read().strip().lower()
+            except OSError:
+                continue
+            return f'{cap}% {status}'
+    return 'on mains power' if any(n.startswith(('AC', 'ADP')) for n in names) else ''
+
+# ---- the system, changed ----
+
+def toggle(name, state):
+    on = state and state.get('on')
+    if name == 'wifi':
+        run('nmcli', 'radio', 'wifi', 'off' if on else 'on')
+    elif name == 'bluetooth':
+        run('bluetoothctl', 'power', 'off' if on else 'on')
+    elif name == 'airplane':
+        run('rfkill', 'unblock' if on else 'block', 'all')
+    elif name == 'bar':   # the status line at the top or the bottom, and the next sessions too
+        top = not on
+        run('tmux', 'set', '-g', 'status-position', 'top' if top else 'bottom')
+        try:
+            if top:
+                os.makedirs(os.path.dirname(BAR_FILE), exist_ok=True)
+                open(BAR_FILE, 'w').close()
+            elif os.path.exists(BAR_FILE):
+                os.remove(BAR_FILE)
+        except OSError:
+            pass
+    elif name == 'palette' and state:   # the next palette, everywhere (polkit lets the seat do it)
+        names, cur = state['names'], state['current']
+        nxt = names[(names.index(cur) + 1) % len(names)] if cur in names else names[0]
+        run('carbonian-palette', 'set', nxt, timeout=15)
+    elif name == 'power':
+        modes = (run('powerprofilesctl', 'list') or '').replace('*', ' ')
+        order = [m for m in ('balanced', 'performance', 'power-saver') if m + ':' in modes]
+        cur = state.get('detail', 'balanced') if state else 'balanced'
+        if order:
+            nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else order[0]
+            run('powerprofilesctl', 'set', nxt)
+
+def slide(name, value):
+    value = max(0, min(100, value))
+    if name == 'volume':
+        run('wpctl', 'set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', f'{value}%')
+    elif name == 'brightness':
+        run('brightnessctl', '-c', 'backlight', 's', f'{max(value, 1)}%')
+
+def mute():
+    run('wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle')
+
+# the terminal app behind a tile, if it is installed: it runs in this pane, the panel after it
+MORE = {'wifi': ['nmtui-connect', 'nmtui'], 'bluetooth': ['bluetuith', 'bluetoothctl'],
+        'volume': ['wiremix', 'pulsemixer', 'alsamixer']}
+
+TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U000f00af', bluetooth),
+         ('airplane', 'Airplane', '\U000f001d', airplane), ('power', 'Power mode', '\U000f0425', power_mode),
+         ('bar', 'Status bar', '\U000f1513', bar), ('palette', 'Palette', '\U000f03d8', palette)]
+SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
+COLS = 3                # tiles per row
+ACTIONS = [('logout', 'log out'), ('reboot', 'restart'), ('poweroff', 'power off')]
+
+class Panel:
+    def __init__(self, scr):
+        self.scr = scr
+        self.focus = 0          # an index over tiles, then sliders, then actions
+        self.state = {}
+        self.read_at = 0
+        self.armed = None       # an action asked once: the second Enter does it
+        self.hits = []          # (y, x0, x1, kind, index) for the mouse
+
+    def read(self):
+        for key, _, _, fn in TILES + SLIDERS:
+            self.state[key] = fn()
+        self.state['battery'] = battery()
+        self.read_at = time.time()
+
+    def count(self):
+        return len(TILES) + len(SLIDERS) + len(ACTIONS)
+
+    def draw(self):
+        s = self.scr
+        s.erase()
+        h, w = s.getmaxyx()
+        self.hits = []
+        cols = COLS
+        tw = max(14, (w - 3) // cols - 1)
+        for i, (key, title, glyph, _) in enumerate(TILES):
+            st = self.state.get(key)
+            y, x = 1 + (i // cols) * 5, 1 + (i % cols) * (tw + 1)
+            if y + 4 > h:
+                break
+            focused = self.focus == i
+            on = bool(st and st.get('on'))
+            # a tile: a box in lines, lilac when it has the keyboard; its name lit when it is on
+            frame = curses.color_pair(2 if focused else 3) | (curses.A_BOLD if focused else 0)
+            s.addstr(y, x, '╭' + '─' * (tw - 2) + '╮', frame)
+            for dy in (1, 2):
+                s.addstr(y + dy, x, '│', frame)
+                s.addstr(y + dy, x + tw - 1, '│', frame)
+            s.addstr(y + 3, x, '╰' + '─' * (tw - 2) + '╯', frame)
+            body = curses.color_pair(1) | curses.A_BOLD if on else curses.color_pair(7)
+            if st is None:
+                body = curses.color_pair(4)
+            s.addstr(y + 1, x + 2, f'{glyph}  {title}'[:tw - 4], body)
+            if st is None:
+                detail = 'unavailable'
+            elif key in ('power', 'bar', 'palette'):
+                detail = st.get('detail', '')
+            else:
+                detail = ('on' if on else 'off') + (' · ' + st['detail'] if st.get('detail') else '')
+            s.addstr(y + 2, x + 2, detail[:tw - 4], curses.color_pair(4 if st is None or not on else 7))
+            if key in MORE and st is not None:
+                s.addstr(y + 1, x + tw - 3, '›', frame)
+            self.hits.append((y, y + 3, x, x + tw, 'tile', i))
+        y = 1 + ((len(TILES) + cols - 1) // cols) * 5
+        for j, (key, title, glyph, _) in enumerate(SLIDERS):
+            if y >= h - 2:
+                break
+            idx = len(TILES) + j
+            st = self.state.get(key)
+            focused = self.focus == idx
+            s.addstr(y, 1, f' {glyph} ', curses.color_pair(2 if focused else 3))
+            s.addstr(y, 5, f'{title:<11}', curses.color_pair(7) | (curses.A_BOLD if focused else 0))
+            bar = w - 24
+            if st is None:
+                s.addstr(y, 17, 'unavailable', curses.color_pair(4))
+            else:
+                fill = round(bar * st['value'] / 100)
+                s.addstr(y, 17, '━' * fill, curses.color_pair(1 if not st['muted'] else 4) | curses.A_BOLD)
+                s.addstr(y, 17 + fill, '─' * (bar - fill), curses.color_pair(3))
+                s.addstr(y, 18 + bar, f'{st["value"]:3d}%' + (' muted' if st['muted'] else ''), curses.color_pair(7))
+                self.hits.append((y, y, 17, 17 + bar, 'slider', j))
+            y += 2
+        y = h - 2
+        bat = self.state.get('battery') or ''
+        if bat:
+            s.addstr(y, 2, f'\U000f0079 {bat}'[:w // 2], curses.color_pair(7))
+        x = w - 1
+        for k in range(len(ACTIONS) - 1, -1, -1):
+            key, title = ACTIONS[k]
+            idx = len(TILES) + len(SLIDERS) + k
+            text = f' {"sure? " if self.armed == key else ""}{title} '
+            x -= len(text) + 1
+            attr = curses.color_pair(2) | curses.A_REVERSE if self.focus == idx else curses.color_pair(3)
+            if self.armed == key:
+                attr = curses.color_pair(8) | curses.A_REVERSE
+            if x > 1:
+                s.addstr(y, x, text, attr)
+                self.hits.append((y, y, x, x + len(text), 'action', k))
+        s.refresh()
+
+    def act(self, idx):
+        if idx < len(TILES):
+            key = TILES[idx][0]
+            if self.state.get(key) is not None:
+                toggle(key, self.state.get(key))
+        elif idx < len(TILES) + len(SLIDERS):
+            if SLIDERS[idx - len(TILES)][0] == 'volume':
+                mute()
+        else:
+            key = ACTIONS[idx - len(TILES) - len(SLIDERS)][0]
+            if self.armed != key:   # once to arm it, again to do it
+                self.armed = key
+                return
+            self.armed = None
+            if key == 'logout':
+                sid = os.environ.get('XDG_SESSION_ID')
+                run('loginctl', 'terminate-session', sid) if sid else run('loginctl', 'terminate-user', str(os.getuid()))
+            elif key == 'reboot':
+                run('systemctl', 'reboot')
+            elif key == 'poweroff':
+                run('systemctl', 'poweroff')
+        self.read()
+
+    def more(self, idx):
+        key = TILES[idx][0] if idx < len(TILES) else (SLIDERS[idx - len(TILES)][0] if idx < len(TILES) + len(SLIDERS) else None)
+        for prog in MORE.get(key, []):
+            if have(prog):
+                curses.endwin()
+                subprocess.run([prog])
+                self.scr.refresh()
+                self.read()
+                return True
+        return False
+
+    def nudge(self, idx, d):
+        j = idx - len(TILES)
+        if 0 <= j < len(SLIDERS):
+            key = SLIDERS[j][0]
+            st = self.state.get(key)
+            if st is not None:
+                slide(key, st['value'] + d)
+                self.read()
+
+    def move(self, dy, dx):
+        n = len(TILES)
+        if self.focus < n:
+            if dx:
+                self.focus = max(0, min(n - 1, self.focus + dx))
+            elif dy > 0:
+                self.focus = self.focus + COLS if self.focus + COLS < n else n
+            elif dy < 0:
+                self.focus = max(0, self.focus - COLS)
+        elif self.focus < n + len(SLIDERS):
+            if dy > 0:
+                self.focus += 1
+            elif dy < 0:
+                self.focus = self.focus - 1 if self.focus > n else n - 1
+            elif dx:
+                self.nudge(self.focus, 5 * dx)
+        else:
+            if dx:
+                self.focus = max(n + len(SLIDERS), min(self.count() - 1, self.focus + dx))
+            elif dy < 0:
+                self.focus = n + len(SLIDERS) - 1
+        if self.focus >= n + len(SLIDERS) and self.armed and ACTIONS[self.focus - n - len(SLIDERS)][0] != self.armed:
+            self.armed = None
+
+    def click(self, y, x, button):
+        for y0, y1, x0, x1, kind, i in self.hits:
+            if y0 <= y <= y1 and x0 <= x < x1:
+                if kind == 'tile':
+                    self.focus = i
+                    if button & curses.BUTTON3_PRESSED and self.more(i):
+                        return
+                    self.act(i)
+                elif kind == 'slider':
+                    self.focus = len(TILES) + i
+                    key = SLIDERS[i][0]
+                    slide(key, round((x - x0) * 100 / max(1, x1 - x0)))
+                    self.read()
+                else:
+                    self.focus = len(TILES) + len(SLIDERS) + i
+                    self.act(self.focus)
+                return
+
+def main(scr):
+    curses.curs_set(0)
+    curses.use_default_colors()
+    for n, (fg, bg) in enumerate([(13, -1), (5, -1), (8, -1), (8, -1), (-1, 0), (-1, -1), (7, -1), (1, -1)], 1):
+        curses.init_pair(n, fg, bg)
+    curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
+    scr.timeout(500)
+    panel = Panel(scr)
+    panel.read()
+    while True:
+        if time.time() - panel.read_at > 2:
+            panel.read()
+        try:
+            panel.draw()
+        except curses.error:
+            pass
+        k = scr.getch()
+        if k in (ord('q'), 27):
+            subprocess.run(['carbonian-quick', 'toggle'])
+        elif k in (curses.KEY_UP, ord('k')):
+            panel.move(-1, 0)
+        elif k in (curses.KEY_DOWN, ord('j')):
+            panel.move(1, 0)
+        elif k in (curses.KEY_LEFT, ord('h')):
+            panel.move(0, -1)
+        elif k in (curses.KEY_RIGHT, ord('l')):
+            panel.move(0, 1)
+        elif k in (10, 13, ord(' ')):
+            panel.act(panel.focus)
+        elif k == ord('o'):
+            panel.more(panel.focus)
+        elif k == curses.KEY_MOUSE:
+            try:
+                _, x, y, _, b = curses.getmouse()
+            except curses.error:
+                continue
+            if b & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED | curses.BUTTON3_PRESSED):
+                panel.click(y, x, b)
+            elif b & curses.BUTTON4_PRESSED:
+                panel.nudge(panel.focus, 5)
+            elif b & getattr(curses, 'BUTTON5_PRESSED', 0x200000):
+                panel.nudge(panel.focus, -5)
+
+curses.wrapper(main)

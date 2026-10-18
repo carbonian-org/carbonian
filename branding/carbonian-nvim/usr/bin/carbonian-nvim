@@ -1,0 +1,36 @@
+#!/bin/sh
+# Neovim with the Carbonian configuration. It runs in its own NVIM_APPNAME ("carbonian-nvim": config,
+# data and state apart from ~/.config/nvim), so trying it changes nothing of yours.
+#   carbonian-nvim [files]       start it (first run links the config and installs the plugins)
+#   carbonian-nvim --make-default   make it your ~/.config/nvim (refuses when you have one)
+set -e
+src=/usr/share/carbonian/nvim
+
+if [ "$1" = --make-default ]; then
+  dest=${XDG_CONFIG_HOME:-$HOME/.config}/nvim
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    echo "carbonian-nvim: $dest already exists; move it away first" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$dest")"
+  ln -s "$src" "$dest"
+  seed=${XDG_STATE_HOME:-$HOME/.local/state}/nvim
+  mkdir -p "$seed"
+  [ -e "$seed/lazy-lock.json" ] || cp "$src/lazy-lock.json" "$seed/" 2>/dev/null || true
+  echo "carbonian-nvim: $dest -> $src (plain \`nvim\` now uses it)"
+  exit 0
+fi
+
+export NVIM_APPNAME=carbonian-nvim
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/$NVIM_APPNAME
+state=${XDG_STATE_HOME:-$HOME/.local/state}/$NVIM_APPNAME
+if [ ! -e "$cfg" ] && [ ! -L "$cfg" ]; then
+  mkdir -p "$(dirname "$cfg")"
+  ln -s "$src" "$cfg"
+fi
+# the plugin versions Carbonian tested; :Lazy update moves them on from there
+if [ ! -e "$state/lazy-lock.json" ] && [ -r "$src/lazy-lock.json" ]; then
+  mkdir -p "$state"
+  cp "$src/lazy-lock.json" "$state/"
+fi
+exec nvim "$@"

@@ -1,0 +1,7 @@
+[Unit]
+Description=Carbonian palette: %i
+Documentation=man:carbonian-palette(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/carbonian-palette set %i

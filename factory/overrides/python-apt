@@ -1,0 +1,2 @@
+# setup.py feeds the Debian version to packaging.version: "+carbonian+b1" is not PEP 440
+NOAPPEND=1

@@ -1,0 +1,61 @@
+#!/bin/bash
+# Render the console login banner: fastfetch centred on tty1, written to
+# /run/carbonian/console-banner, plus the "row col" where the login prompt goes (under the
+# info column) in /run/carbonian/console-prompt. The login screens (carbonian-shell -g,
+# carbonian-greet) redraw when the banner changes.
+# It renders at once, so the login screen never waits for the network; without an IPv4
+# address yet, it waits (up to 20 s) for one and renders again with the IP line filled in.
+set -e
+mkdir -p /run/carbonian
+command -v fastfetch >/dev/null || exit 0
+
+render() {
+  local e=$'\e' rows cols out h x w pad top f=/run/carbonian/console-banner
+  # the grid console-font chose for this screen (the login screen draws on the same one)
+  if [ -r /run/carbonian/console-grid ]; then read -r rows cols < /run/carbonian/console-grid
+  else read -r rows cols < <(stty -F /dev/tty1 size 2>/dev/null || echo "33 120"); fi
+  # the big logo, the small one if that does not fit the console, then none
+  for logo in /usr/share/carbonian/logo.txt /usr/share/carbonian/logo-small.txt none; do
+    out=$(HOME=/root TERM=linux fastfetch -c /usr/share/carbonian/fastfetch-console.jsonc \
+          --logo "$logo" $( [ "$logo" = none ] || echo --logo-type file ) --pipe false 2>/dev/null)
+    out=$(printf '%s\n' "$out" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')   # drop trailing blank lines
+    # fastfetch prints the logo, moves up (ESC[<h>A) and prints each info line at ESC[<x>C;
+    # without a logo it prints the lines as they are
+    h=$(grep -ao "${e}\[[0-9]*A" <<<"$out" | head -1 | tr -dc 0-9)
+    x=$(grep -ao "${e}\[[0-9]*C" <<<"$out" | head -1 | tr -dc 0-9)
+    if [ -n "$x" ]; then
+      w=$(grep -a "${e}\[${x}C" <<<"$out" | sed "s/${e}\[[0-9;?]*[A-Za-z]//g" | awk -v x="$x" '
+        { if (length > m) m = length } END { print x + m }')
+    else
+      x=0; h=$(printf '%s\n' "$out" | wc -l)
+      w=$(printf '%s\n' "$out" | sed "s/${e}\[[0-9;?]*[A-Za-z]//g" | awk '{ if (length > m) m = length } END { print m }')
+    fi
+    [ -n "$h" ] || h=$(printf '%s\n' "$out" | wc -l)
+    [ "$w" -le "$cols" ] && [ $((h + 4)) -le "$rows" ] && break
+  done
+  pad=$(( (cols - w) / 2 )); [ $pad -gt 0 ] || pad=0
+  top=$(( (rows - h - 4) / 2 )); [ $top -gt 0 ] || top=0
+
+  {
+    printf '%*s' $top '' | tr ' ' '\n'
+    if [ $pad -gt 0 ]; then
+      printf '%s\n' "$out" | sed -e "s/^/${e}[${pad}C/" -e "s/${e}\[1G/${e}[$((pad + 1))G/"
+    else
+      printf '%s\n' "$out"
+    fi
+  } > $f.tmp
+  echo "$((top + h + 2)) $((pad + x + 1))" > /run/carbonian/console-prompt
+  mv $f.tmp $f
+}
+
+has_ip() { ip -4 -o addr show scope global | grep -q inet; }
+
+# tty1 is back in text mode now (the splash held it in graphics mode when console-font first ran)
+[ -x /usr/lib/carbonian/console-font ] && /usr/lib/carbonian/console-font >/dev/null 2>&1 || true
+render
+rm -f /run/issue.d/50-carbonian-fetch.issue
+has_ip && exit 0
+for _ in $(seq 20); do
+  sleep 1
+  if has_ip; then render; exit 0; fi
+done

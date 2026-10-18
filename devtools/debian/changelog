@@ -1,0 +1,52 @@
+carbonian-devtools (0.4.2) carbonian; urgency=medium
+
+  * carbonian-cast: XBGR8888 screencopy buffers (the GLES2 renderer) keep their
+    colours (red and blue were swapped).
+
+ -- Carbonian Build <carbonian@localhost>  Sat, 17 Oct 2026 00:20:00 -0300
+
+carbonian-devtools (0.4.1) carbonian; urgency=medium
+
+  * carbonian-cast: auto mode follows the compositor of the active session on
+    seat0 (/run/systemd/seats/seat0), the login screen's included: its user
+    (_greetd) is a system one, outside the uid range it scanned.
+
+ -- Carbonian Build <carbonian@localhost>  Sat, 17 Oct 2026 00:10:00 -0300
+
+carbonian-devtools (0.4.0) carbonian; urgency=medium
+
+  * carbonian-cast: the boot buffer in /run is capped at 32 MB and dropped once a
+    viewer has it; viewers resync with a full frame.
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 16 Oct 2026 21:10:00 -0300
+
+carbonian-devtools (0.3.2) carbonian; urgency=medium
+
+  * carbonian-cast.service can be restarted (init-cast leaves its own marker).
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 16 Oct 2026 20:45:00 -0300
+
+carbonian-devtools (0.3.1) carbonian; urgency=medium
+
+  * Remote keyboard: repeat held keys after 600 ms (network latency made taps repeat).
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 16 Oct 2026 20:40:00 -0300
+
+carbonian-devtools (0.3.0) carbonian; urgency=medium
+
+  * carbonian-cast: remote keyboard through uinput (key events from the viewer).
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 16 Oct 2026 20:20:00 -0300
+
+carbonian-devtools (0.2.0) carbonian; urgency=medium
+
+  * carbonian-cast: auto source (framebuffer, then the session compositor and back),
+    buffer from early boot replayed to the viewer; carbonian-cast.service and init-cast.
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 16 Oct 2026 19:50:00 -0300
+
+carbonian-devtools (0.1.0) carbonian; urgency=medium
+
+  * carbonian-cast: stream the console or an carbonian-shell session to a PC.
+
+ -- Carbonian Build <carbonian@localhost>  Fri, 16 Oct 2026 19:30:00 -0300

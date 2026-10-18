@@ -1,0 +1,40 @@
+# artifacts and secrets never go here
+*.tar
+*.tar.*
+*.deb
+*.img
+gnupg/
+build-*/
+# debhelper output of a local dpkg-buildpackage
+*/debian/.debhelper/
+*/debian/debhelper-build-stamp
+*/debian/files
+*/debian/*.substvars
+*/debian/carbonian-*/
+*/obj-*/
+*.buildinfo
+*.changes
+# live-build's working tree and its output
+live/.build/
+live/cache/
+live/chroot/
+live/binary/
+live/build.log
+live/*.iso
+live/*.contents
+live/*.files
+live/*.packages
+live/*.zsync
+live/chroot.*
+live/binary.*
+live/config/binary
+live/config/bootstrap
+live/config/chroot
+live/config/common
+live/config/source
+live/config/archives/carbonian.key.*
+live/config/archives/carbonian.list.*
+__pycache__/
+live/local.env
+live/local.auth
+live/config/includes.chroot/etc/apt/auth.conf.d/

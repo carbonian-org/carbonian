@@ -1,0 +1,13 @@
+[Unit]
+Description=Carbonian boot logo animation: light the last shard before the login prompt
+After=systemd-user-sessions.service network.target carbonian-splash.service
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/carbonian/carbonian-splash finish
+# console-setup could not set the font while tty1 was in graphics mode
+ExecStartPost=-/bin/sh /etc/console-setup/cached_setup_font.sh
+
+[Install]
+WantedBy=multi-user.target

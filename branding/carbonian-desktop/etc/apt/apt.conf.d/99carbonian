@@ -1,0 +1,6 @@
+// Carbonian: a lean system. apt installs what is asked for and what it depends on, not what
+// packages merely recommend or suggest; autoremove also clears what only a recommendation
+// kept. To get a package's recommendations once: apt install --install-recommends <pkg>
+APT::Install-Recommends "false";
+APT::Install-Suggests "false";
+APT::AutoRemove::RecommendsImportant "false";

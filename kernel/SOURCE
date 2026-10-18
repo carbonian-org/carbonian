@@ -1,0 +1,14 @@
+repo=https://github.com/raspberrypi/linux
+branch=rpi-6.18.y
+commit=cff533aec2fa601846766b32ff57204e0a61bed7
+upstream_v6.18.50=7cfc41f8e80f11ffa8382ed1a505154ceffb79c7
+# Local commit on top: drivers/video/logo/logo_linux_clut224.ppm replaced with
+# logo/logo_carbonian_clut224.ppm (regenerate with: python3 logo/mk-logo.py out.ppm)
+# Active kernel: 6.18.50-carbonian = config-v7-carbonian (v7-tuned + LOCALVERSION=-carbonian,
+# no LOCALVERSION_AUTO), built with LOCALVERSION= to drop the "+", image kernel7-carbonian.img
+# KMS test kernel: 6.18.50-carbonian-kms = config-v7-carbonian-kms (DRM + vc4 built in, fbdev
+# emulation) + patch 0004 (vc4 fbdev in XRGB8888 instead of RGB565, so carbonian-splash, the
+# greeter dissolve and fbrec keep 32 bpp). config.txt: dtoverlay=vc4-kms-v3d,
+# disable_fw_kms_setup=0 (KMS takes over the firmware mode); rollback: ~/kms-rollback.sh.
+# DEFAULT since 2026-10-16: kernel7-carbonian-kms.img (6.18.50-carbonian-kms, config-v7-carbonian-kms,
+# patches 0001-0004 + uinput). The firmware-framebuffer kernel7-carbonian.img stays as fallback.

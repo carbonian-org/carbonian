@@ -1,0 +1,31 @@
+# Solarized: Ethan Schoonover's dark palette, violet for the accent. Its sixteen are mapped to
+# Carbonian's slots by role (slot 8 muted, 13 the light accent), not by Solarized's own terminal
+# order, which puts its greys in the bright slots.
+
+name = "solarized"
+label = "Solarized"
+
+[ansi]
+black          = "#002b36"   # base03
+red            = "#dc322f"
+green          = "#859900"
+yellow         = "#b58900"
+blue           = "#268bd2"
+magenta        = "#6c71c4"   # the accent: violet
+cyan           = "#2aa198"
+white          = "#93a1a1"   # base1
+bright_black   = "#586e75"   # base01
+bright_red     = "#cb4b16"   # orange
+bright_green   = "#a3b636"
+bright_yellow  = "#d9a71c"
+bright_blue    = "#56a6e0"
+bright_magenta = "#9a9ee6"
+bright_cyan    = "#45c4ba"
+bright_white   = "#eee8d5"   # base2
+
+[tones]
+surface   = "#073642"   # base02
+surface_2 = "#0d4351"
+line      = "#18505e"
+idle_bg   = "#00232c"
+idle_fg   = "#839496"   # base0

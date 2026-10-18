@@ -1,0 +1,13 @@
+#!/bin/sh
+# Pull newly published Carbonian packages (apt pin gives Carbonian priority 700 over Raspbian 500).
+# The Pi has no RTC: wait (up to 2 min) for NTP, or apt rejects the InRelease signature
+# as "not live yet".
+export DEBIAN_FRONTEND=noninteractive
+L=/var/log/carbonian-sync.log
+i=0; until [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] || [ $i -ge 24 ]; do sleep 5; i=$((i+1)); done
+{
+  echo "== $(date -Is) (ntp: $(timedatectl show -p NTPSynchronized --value))"
+  apt-get update -q -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/carbonian.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+  apt-get -q -y -o Dpkg::Options::=--force-confold upgrade
+  echo "carbonian instalados: $(dpkg-query -W -f='${Version}\n' | grep -c carbonian)"
+} >> $L 2>&1

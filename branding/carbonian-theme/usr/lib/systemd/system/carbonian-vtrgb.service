@@ -1,0 +1,14 @@
+[Unit]
+Description=Carbonian console font (by screen size) and colour palette
+After=console-setup.service
+Before=getty@tty1.service carbonian-console-fetch.service
+ConditionPathExists=/dev/tty1
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/lib/carbonian/console-font
+ExecStart=/bin/sh -c 'f=/var/lib/carbonian/palette/vtrgb; [ -r $f ] || f=/usr/share/carbonian/theme/vtrgb; exec /usr/bin/setvtrgb -C /dev/tty1 $f'
+
+[Install]
+WantedBy=multi-user.target

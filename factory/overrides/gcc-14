@@ -1,0 +1,7 @@
+# C/C++ only (nolang= disables; lang= only force-enables), no 3-stage bootstrap (chroot has the same 14.2.0).
+# Emulated: the new ARM gcc links libgcc_s with ld from PATH, and the native x86 ld cannot load
+# the freshly built ARM liblto_plugin.so. (old note follows)
+#
+# already has the same gcc 14.2.0, and without Ada the native cross toolchain can build it.
+DBO="nocheck noautodbgsym nostrap nolang=ada,go,d,fortran,objc,obj-c++,m2,rust"
+JOBS=20

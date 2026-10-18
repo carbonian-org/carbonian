@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  # all of it also in a chroot (live-build, images): none of it needs a running systemd
+  [ -d /run/systemd/system ] && systemctl daemon-reload
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/carbonian-greet.conf || true
+  # the lights-out after logout draws on the framebuffer
+  adduser --quiet _greetd video || true
+  systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+  systemctl enable greetd.service >/dev/null 2>&1 || true
+  # greetd only installs as display-manager.service (graphical.target); the Pi boots multi-user
+  systemctl add-wants multi-user.target greetd.service >/dev/null 2>&1 || true
+  # the login screen needs no user service manager: masking it saves ~2 s at boot on a Pi 2,
+  # right on the way to the login screen
+  systemctl mask "user@$(id -u _greetd).service" >/dev/null 2>&1 || true
+fi

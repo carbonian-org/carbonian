@@ -1,0 +1,20 @@
+Package: carbonian-rice
+Version: 13.0+carbonian6
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-theme, carbonian-zsh, zsh, git, neovim, tmux, btop, htop, fzf, ripgrep,
+ fd-find, eza, bat, ncdu, curl, fastfetch, cmatrix, tty-clock, cbonsai, pipes-sh, calcurse,
+ carbonian-notify, carbonian-tray, fonts-carbonian-symbols, python3, qalc, wl-clipboard, xdg-utils
+Section: metapackages
+Priority: optional
+Description: the Carbonian curation of terminal programs
+ The programs Carbonian picks for the terminal, themed by its palette (git, neovim,
+ tmux, btop, htop, bat, fzf, eza, ncdu): editing, versions, monitors, search
+ (ripgrep, fd), and some fun for the screen (cmatrix, tty-clock, cbonsai,
+ pipes.sh), and the drawer's slots: carbonian-notify
+ (notifications) and calcurse (the calendar), and the tray
+ (carbonian-tray, with the Nerd Font symbols); qalc for the launcher's sums,
+ wl-clipboard and xdg-utils for what it copies and opens.
+ .
+ The same on every platform. What depends on the hardware (networking, sound,
+ brightness, power) comes with carbonian-desktop, which is built per platform.

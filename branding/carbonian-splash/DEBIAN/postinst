@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  # enabled also in a chroot (live-build, images): enable needs no running systemd
+  [ -d /run/systemd/system ] && systemctl daemon-reload
+  systemctl enable carbonian-splash.service carbonian-splash-finish.service carbonian-splash-shutdown.service >/dev/null 2>&1 || true
+fi

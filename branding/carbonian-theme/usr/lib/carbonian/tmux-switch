@@ -1,0 +1,11 @@
+#!/bin/sh
+# Window switcher for the Carbonian tmux (Alt+s, in a popup): every window of every session,
+# fuzzy-filtered with fzf, a preview of what is on it; Enter goes there.
+command -v fzf >/dev/null 2>&1 || { tmux choose-tree -Zw; exit 0; }
+target=$(tmux list-windows -a -F '#{session_name}:#{window_index}	#{session_name}  #{window_index} #{window_name}	#{pane_current_path}' |
+  fzf --delimiter='	' --with-nth=2,3 --reverse --no-info --no-separator --prompt='› ' --pointer='◆' \
+      --preview='tmux capture-pane -ep -t {1}' --preview-window='right,60%,border-left' \
+      --color='bg:-1,bg+:-1,fg:7,fg+:15,hl:5,hl+:13,prompt:5,pointer:5,border:8,gutter:-1' |
+  cut -f1)
+[ -n "$target" ] && tmux switch-client -t "$target"
+exit 0

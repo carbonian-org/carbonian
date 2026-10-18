@@ -1,0 +1,9 @@
+// carbonian-theme: whoever sits at the machine may change the palette (carbonian-palette set NAME,
+// which starts carbonian-palette@NAME.service), as they may turn it off.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        /^carbonian-palette@[a-z0-9-]+\.service$/.test(action.lookup("unit")) &&
+        action.lookup("verb") == "start" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

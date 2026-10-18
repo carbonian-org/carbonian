@@ -1,0 +1,3 @@
+# no PGO: the profile run executes the test suite under emulation (6+ h); LTO kept
+DBO="nocheck noautodbgsym nopgo"
+JOBS=20

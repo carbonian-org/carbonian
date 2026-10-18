@@ -1,0 +1,4 @@
+# What carbonian-desktop adds on the Raspberry Pi 2 (carbonian-pi2). Read by branding/build.sh.
+# Nothing, on purpose: the Pi 2 has wired Ethernet under systemd-networkd, sound only over
+# HDMI (no mixer), no radios, no backlight, no battery, 1 GB of memory. The quick settings
+# leave out the tiles whose backend is not installed.

@@ -1,0 +1,79 @@
+#!/bin/sh
+# The right side of the Carbonian tmux status bar: git branch of the active pane, cpu, memory,
+# temperature, network rate, pending updates and battery. Run by tmux every status-interval;
+# an item with no source on this machine is left out. Rates come from the previous call.
+# Two processes per call, this shell and awk: everything else is read from files (git's HEAD
+# too), since each program started costs a Raspberry Pi 2 ~10 ms, every few seconds.
+dir=${1:-$PWD}
+if [ -n "$XDG_RUNTIME_DIR" ]; then
+  state="$XDG_RUNTIME_DIR/carbonian-tmux-status"
+else
+  state="/tmp/carbonian-tmux-status.$(id -u)"
+fi
+[ -e "$state" ] || : > "$state"
+
+# the repository the pane is in: its HEAD (a worktree's .git is a file naming its git dir)
+head=
+d=$dir
+while [ -n "$d" ]; do
+  if [ -f "$d/.git/HEAD" ]; then head="$d/.git/HEAD"; break; fi
+  if [ -f "$d/.git" ]; then
+    read -r gd < "$d/.git"; gd=${gd#gitdir: }
+    case $gd in /*) ;; *) gd="$d/$gd" ;; esac
+    [ -f "$gd/HEAD" ] && head="$gd/HEAD"; break
+  fi
+  [ "$d" = / ] && break
+  d=${d%/*}; [ -n "$d" ] || d=/
+done
+bat=
+for b in /sys/class/power_supply/BAT*; do
+  [ -r "$b/capacity" ] && { bat=$b; break; }
+done
+
+awk -v state="$state" -v head="$head" -v bat="$bat" '
+function human(b) {   # always six columns, unit included: the bar never shifts
+  if (b < 999.95 * 1024) return sprintf("%5.1fk", b / 1024)
+  return sprintf("%5.1fM", b / 1048576)
+}
+function item(label, value, colour) {
+  out = out sep "#[fg=brightblack]" label " #[fg=" colour "]" value
+  sep = "#[fg=brightblack]  "
+}
+function first(file,   line) {   # the first line of a file, or nothing
+  line = ""
+  if ((getline line < file) <= 0) line = ""
+  close(file)
+  return line
+}
+FILENAME == "/proc/stat" && $1 == "cpu" { idle = $5 + $6; for (i = 2; i <= NF; i++) total += $i }
+FILENAME == "/proc/meminfo" && $1 == "MemTotal:" { mt = $2 }
+FILENAME == "/proc/meminfo" && $1 == "MemAvailable:" { ma = $2 }
+FILENAME == "/proc/net/dev" && FNR > 2 {
+  sub(/^ +/, ""); split($0, f, /[: ]+/)
+  if (f[1] != "lo") { rx += f[2]; tx += f[10] }
+}
+FILENAME == state { p[$1] = $2 }
+END {
+  now = systime()
+  if (head != "") {
+    ref = first(head)
+    if (ref ~ /^ref: refs\/heads\//) { sub(/^ref: refs\/heads\//, "", ref); item("git", ref, "magenta") }
+  }
+  cpu = (p["total"] != "" && total > p["total"]) ? 100 * (1 - (idle - p["idle"]) / (total - p["total"])) : 0
+  item("cpu", sprintf("%3d%%", cpu), cpu >= 80 ? "red" : "white")
+  mem = mt ? 100 * (mt - ma) / mt : 0
+  item("mem", sprintf("%3d%%", mem), mem >= 85 ? "yellow" : "white")
+  temp = first("/sys/class/thermal/thermal_zone0/temp")
+  if (temp != "") { t = temp / 1000; item("temp", sprintf("%3d°C", t), t >= 70 ? "red" : "white") }
+  dt = now - p["time"]
+  if (p["rx"] != "" && dt > 0 && rx >= p["rx"])
+    item("net", "↓" human((rx - p["rx"]) / dt) " ↑" human((tx - p["tx"]) / dt), "white")
+  upd = first("/var/lib/carbonian/updates")
+  if (upd + 0 > 0) item("apt", upd, "yellow")
+  if (bat != "") {
+    cap = first(bat "/capacity"); st = first(bat "/status")
+    item(st == "Charging" ? "bat ↑" : "bat", sprintf("%3d%%", cap), cap + 0 <= 20 ? "red" : "white")
+  }
+  printf "%s", out
+  printf "time %.0f\nidle %.0f\ntotal %.0f\nrx %.0f\ntx %.0f\n", now, idle, total, rx, tx > state
+}' /proc/stat /proc/meminfo /proc/net/dev "$state" 2>/dev/null

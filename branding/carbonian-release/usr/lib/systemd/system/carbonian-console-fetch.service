@@ -1,0 +1,12 @@
+[Unit]
+Description=Carbonian fastfetch banner for the console login
+# after the splash: it re-applies the console font, which sets the size we centre on
+After=systemd-networkd.service carbonian-splash-finish.service
+
+[Service]
+# exec: do not hold multi-user.target while waiting for the network
+Type=exec
+ExecStart=/usr/lib/carbonian/console-fetch
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,52 @@
+#!/bin/bash
+# Carbonian console login screen. agetty runs this with --skip-login (-n -l): it draws the
+# banner rendered by console-fetch, asks for the user name at a fixed spot (Enter on an
+# empty line just puts the prompt back), then hands over to login(1) for the password.
+# login.defs LOGIN_RETRIES=1 makes a wrong password end in a fresh screen here, which
+# then says "login incorrect" (btmp is newer than our hand-over mark).
+B=/run/carbonian/console-banner   # raw banner, already centred for this console
+P=/run/carbonian/console-prompt   # "row col" of the prompt
+mkdir -p /run/carbonian
+T=$(basename "$(tty)")         # tty2...: the banner's TTY line says this console, not tty1
+M=/run/carbonian/login-$T
+e=$'\e'
+stty sane 2>/dev/null
+
+failed=
+[ -e "$M" ] && [ /var/log/btmp -nt "$M" ] && failed=1
+rm -f "$M"
+
+draw() {
+  printf '%s[H%s[2J%s[?25h' "$e" "$e" "$e"
+  if [ -r "$B" ] && [ -r "$P" ]; then
+    read -r row col < "$P"
+    sed "s/tty1$/$T/" "$B"   # the TTY line ends with it
+    stamp=$(stat -c %Y "$B")
+  else
+    read -r rows cols < <(stty size)
+    row=$((rows / 2)); col=$((cols / 2 - 6)); stamp=
+  fi
+  [ -n "$failed" ] && printf '%s[%d;%dH%s[1;31mlogin incorrect%s[0m' "$e" $((row + 2)) $((col + 2)) "$e" "$e"
+}
+
+prompt() {
+  printf '%s[%d;%dH%s[J%s[1;35m»%s[0m login: ' "$e" "$row" "$col" "$e" "$e" "$e"
+  [ -n "$failed" ] && printf '%s[s%s[%d;%dH%s[1;31mlogin incorrect%s[0m%s[u' "$e" "$e" $((row + 2)) $((col + 2)) "$e" "$e" "$e"
+}
+
+draw; prompt
+while :; do
+  if read -r -t 2 user; then
+    [ -n "$user" ] && break
+    failed=; prompt                      # Enter alone: the prompt goes back in place
+  elif [ $? -le 128 ]; then
+    exit 0                               # EOF (Ctrl-D): getty starts a new screen
+  else
+    # banner (re)rendered since we drew it, e.g. the IP arrived: redraw
+    [ -r "$B" ] && [ "$(stat -c %Y "$B")" != "$stamp" ] && { draw; prompt; }
+  fi
+done
+
+printf '%s[%d;%dH%s[J' "$e" $((row + 1)) $((col + 2)) "$e"   # "Password: " under the name
+: > "$M"
+exec /bin/login -- "$user"

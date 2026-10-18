@@ -1,0 +1,12 @@
+PRETTY_NAME="Carbonian 13"
+NAME="Carbonian"
+VERSION_ID="13"
+VERSION="13"
+VERSION_CODENAME=trixie
+ID=carbonian
+ID_LIKE="raspbian debian"
+VARIANT="Cortex-A7 / NEON-VFPv4 rebuild"
+VARIANT_ID=armv7-a7
+HOME_URL="https://carbonian.org/"
+SUPPORT_URL="https://github.com/orianbsilva/carbonian"
+BUG_REPORT_URL="https://github.com/orianbsilva/carbonian/issues"

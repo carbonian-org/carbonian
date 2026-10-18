@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  systemctl disable greetd.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/multi-user.target.wants/greetd.service
+  systemctl enable getty@tty1.service >/dev/null 2>&1 || true
+  systemctl unmask "user@$(id -u _greetd 2>/dev/null).service" >/dev/null 2>&1 || true
+fi

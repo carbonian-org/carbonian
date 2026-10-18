@@ -1,0 +1,6 @@
+#!/bin/sh
+# The drawer's calendar: calcurse, seeded with the Carbonian palette the first time.
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/calcurse
+[ -e "$conf/conf" ] || { mkdir -p "$conf" && cp /usr/share/carbonian/calcurse/conf "$conf/conf"; }
+command -v calcurse >/dev/null 2>&1 || { printf 'calcurse is not installed.\n'; exec sleep infinity; }
+exec calcurse "$@"

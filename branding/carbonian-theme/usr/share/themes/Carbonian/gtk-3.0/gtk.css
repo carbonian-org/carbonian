@@ -1,0 +1,182 @@
+/* Carbonian for GTK 3: the terminal's look on a toolkit's widgets. Adwaita dark underneath for
+ * everything not named here; on top, the chosen Carbonian palette (carbonian-palette), one monospace font,
+ * square corners, 1 px lines, no gradients or shadows: a dialog should read like a tmux popup. */
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
+
+/* the palette: Carbonian's own first (colors.css), then the one chosen with carbonian-palette */
+@import url("colors.css");
+@import url("file:///var/lib/carbonian/palette/gtk-colors.css");
+
+/* the names apps and GTK itself look up */
+@define-color theme_bg_color @carbonian_bg;
+@define-color theme_fg_color @carbonian_fg;
+@define-color theme_base_color @carbonian_deep;
+@define-color theme_text_color @carbonian_fg;
+@define-color theme_selected_bg_color @carbonian_accent;
+@define-color theme_selected_fg_color @carbonian_bg;
+@define-color insensitive_fg_color @carbonian_edge;
+@define-color borders @carbonian_edge;
+@define-color accent_color @carbonian_accent;
+
+* {
+	font-family: "JetBrains Mono", monospace;
+	border-radius: 0;
+	box-shadow: none;
+	text-shadow: none;
+	-gtk-icon-shadow: none;
+	outline-color: alpha(@carbonian_accent, 0.6);
+	outline-style: dotted;
+	outline-width: 1px;
+	outline-offset: -2px;
+}
+
+window, dialog, .background, messagedialog, messagedialog .dialog-action-area,
+.dialog-vbox, box, grid, viewport, notebook > stack, stack {
+	background-color: @carbonian_bg;
+	color: @carbonian_fg;
+}
+
+label { color: @carbonian_fg; }
+label:disabled { color: @carbonian_edge; }
+.dim-label, label.dim-label { color: @carbonian_edge; opacity: 1; }
+messagedialog .titlebar, messagedialog label.title { color: @carbonian_bright; font-weight: bold; }
+
+/* the frame is the compositor's: a client's own bar, if it draws one, stays plain */
+headerbar, .titlebar, headerbar:backdrop, .titlebar:backdrop {
+	background: @carbonian_raised;
+	border: none;
+	color: @carbonian_fg;
+	min-height: 0;
+	padding: 2px 6px;
+}
+headerbar .title { color: @carbonian_bright; font-weight: bold; }
+
+/* buttons: a box drawn in lines, like a tmux menu's entries; lilac when it is the one */
+button, button.flat, button.text-button, button.image-button {
+	background: transparent;
+	border: 1px solid @carbonian_edge;
+	color: @carbonian_fg;
+	padding: 3px 12px;
+	min-height: 0;
+	transition: none;
+}
+button:hover {
+	background: @carbonian_hover;
+	border-color: @carbonian_accent;
+	color: @carbonian_bright;
+}
+button:active, button:checked {
+	background: @carbonian_accent;
+	border-color: @carbonian_accent;
+	color: @carbonian_bg;
+}
+button:disabled { border-color: alpha(@carbonian_edge, 0.5); color: @carbonian_edge; }
+button:focus { border-color: @carbonian_accent; }
+button.suggested-action, button.default {
+	border-color: @carbonian_accent;
+	color: @carbonian_accent;
+	font-weight: bold;
+}
+button.suggested-action:hover, button.default:hover { background: @carbonian_accent; color: @carbonian_bg; }
+button.destructive-action { border-color: @carbonian_red; color: @carbonian_red; }
+button.destructive-action:hover { background: @carbonian_red; color: @carbonian_bg; }
+.dialog-action-area button, .dialog-action-box button { margin-left: 6px; }
+
+/* fields: where one types, a step down, the caret lilac */
+entry, spinbutton, textview text, .view, treeview, iconview, list, listbox,
+scrolledwindow viewport, calendar {
+	background-color: @carbonian_deep;
+	color: @carbonian_bright;
+	caret-color: @carbonian_accent;
+}
+entry, spinbutton, calendar {
+	border: 1px solid @carbonian_edge;
+	padding: 3px 6px;
+	min-height: 0;
+}
+entry:focus, spinbutton:focus { border-color: @carbonian_accent; }
+entry placeholder, entry .placeholder { color: @carbonian_edge; }
+entry image { color: @carbonian_edge; }
+
+/* selection: the terminal's, lilac under dark text */
+selection, *:selected, *:selected:focus, treeview:selected, row:selected,
+.view:selected, iconview:selected, calendar:selected {
+	background-color: @carbonian_accent;
+	color: @carbonian_bg;
+}
+row:hover { background-color: @carbonian_hover; }
+treeview header button {
+	border: none;
+	border-bottom: 1px solid @carbonian_edge;
+	color: @carbonian_accent;
+	font-weight: bold;
+	background: @carbonian_raised;
+}
+
+/* checks and radios: square boxes, filled lilac when on */
+check, radio {
+	background: @carbonian_deep;
+	border: 1px solid @carbonian_edge;
+	color: @carbonian_bg;
+	min-width: 12px;
+	min-height: 12px;
+	-gtk-icon-source: none;
+}
+check:checked, radio:checked, check:indeterminate {
+	background: @carbonian_accent;
+	border-color: @carbonian_accent;
+}
+check:hover, radio:hover { border-color: @carbonian_accent; }
+
+switch { background: @carbonian_deep; border: 1px solid @carbonian_edge; }
+switch:checked { background: @carbonian_accent; border-color: @carbonian_accent; }
+switch slider { background: @carbonian_fg; border: none; min-width: 14px; min-height: 14px; }
+
+/* bars: a run of block characters' worth of colour */
+progressbar trough, scale trough, levelbar trough {
+	background: @carbonian_deep;
+	border: 1px solid @carbonian_edge;
+	min-height: 6px;
+}
+progressbar progress, scale highlight, levelbar block.filled {
+	background: @carbonian_accent;
+	border: none;
+	min-height: 6px;
+}
+scale slider { background: @carbonian_fg; border: 1px solid @carbonian_accent; min-width: 10px; min-height: 10px; }
+
+scrollbar, scrollbar trough { background: transparent; border: none; }
+scrollbar slider {
+	background: @carbonian_edge;
+	border: none;
+	min-width: 4px;
+	min-height: 4px;
+}
+scrollbar slider:hover, scrollbar slider:active { background: @carbonian_accent; }
+
+/* menus, popovers, tooltips: raised, lined, like tmux's own menus */
+menu, .menu, .context-menu, popover, popover.background, tooltip, tooltip.background {
+	background-color: @carbonian_raised;
+	border: 1px solid @carbonian_edge;
+	color: @carbonian_fg;
+}
+menuitem { padding: 3px 10px; }
+menuitem:hover, modelbutton:hover { background: @carbonian_accent; color: @carbonian_bg; }
+tooltip * { color: @carbonian_bright; }
+separator { background: @carbonian_edge; min-width: 1px; min-height: 1px; }
+
+notebook header { background: @carbonian_raised; border: none; }
+notebook tab { border: none; color: @carbonian_edge; padding: 3px 10px; }
+notebook tab:checked { color: @carbonian_accent; box-shadow: inset 0 -2px @carbonian_accent; }
+
+frame > border, .frame { border: 1px solid @carbonian_edge; }
+infobar { background: @carbonian_raised; border-left: 3px solid @carbonian_accent; }
+infobar.error { border-left-color: @carbonian_red; }
+infobar.warning { border-left-color: @carbonian_yellow; }
+
+/* icons the dialogs show: a step quieter */
+image { color: @carbonian_accent; }
+
+/* room to breathe: a window's content off its frame, as the terminal's text off its edge */
+window.background > box, dialog .dialog-vbox { padding: 12px 16px; }
+.dialog-action-area, .dialog-action-box { padding-top: 8px; }

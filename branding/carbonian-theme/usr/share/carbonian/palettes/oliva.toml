@@ -1,0 +1,31 @@
+# Oliva: carbonado green, the palette Carbonian ships with. Graphite with a green cast for the
+# ground, a green diamond's sage for the accent. Slot 5 (magenta) is the accent and slot 13
+# (bright magenta) its light form: programs ask for "magenta" when they mean Carbonian's colour.
+
+name = "oliva"
+label = "Oliva"
+
+[ansi]
+black          = "#121511"
+red            = "#e0626e"
+green          = "#7fd6a6"
+yellow         = "#e8c46a"
+blue           = "#7aa2f7"
+magenta        = "#9cc48a"   # the accent
+cyan           = "#6fd3d0"
+white          = "#c9d0c8"
+bright_black   = "#5a6358"
+bright_red     = "#ff7a86"
+bright_green   = "#a6ecc6"
+bright_yellow  = "#ffd98a"
+bright_blue    = "#9bbcff"
+bright_magenta = "#cde6bd"
+bright_cyan    = "#94ece9"
+bright_white   = "#f4f7f3"
+
+[tones]
+surface   = "#1a1e19"
+surface_2 = "#242a23"
+line      = "#3a4338"
+idle_bg   = "#0d0f0d"
+idle_fg   = "#90988e"

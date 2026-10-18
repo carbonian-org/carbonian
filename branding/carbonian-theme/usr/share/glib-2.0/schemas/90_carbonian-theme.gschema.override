@@ -1,0 +1,12 @@
+# Carbonian: GTK apps look like the terminal (carbonian-theme)
+[org.gnome.desktop.interface]
+gtk-theme='Carbonian'
+color-scheme='prefer-dark'
+font-name='JetBrains Mono 11'
+monospace-font-name='JetBrains Mono 11'
+document-font-name='JetBrains Mono 11'
+icon-theme='Adwaita'
+enable-animations=false
+
+[org.gnome.desktop.wm.preferences]
+button-layout=''

@@ -1,0 +1,36 @@
+#!/bin/sh
+# console-font: the console font from the screen's size, no scaling. The largest Terminus Bold
+# that leaves 100 to 160 columns and at least 30 rows (about 120 on the common screens):
+#   800x600 8x16 (100x37)   1366x768 12x24 (113x32)   1920x1080 16x32 (120x33)   2560x1440 16x32 (160x45)
+# Wider than 16x32 can fill (4K: 240x67) keeps 16x32: Terminus has nothing larger.
+# The choice goes into /etc/default/console-setup (FONTSIZE), which every console uses when it
+# opens (console-setup's udev rule), and is applied at once to the consoles in text mode; the grid
+# it gives is written to /run/carbonian/console-grid ("rows cols") for the login banner and the
+# login screen, which size their text to it.
+#   console-font            choose and apply      console-font --dry-run   only say
+set -e
+D=/usr/share/consolefonts
+CS=/etc/default/console-setup
+size=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || true)
+W=${size%,*}; H=${size#*,}
+[ -n "$W" ] && [ -n "$H" ] && [ "$W" -gt 0 ] 2>/dev/null || exit 0   # no framebuffer: leave it
+
+pick=""
+for f in 32x16:16:32 28x14:14:28 24x12:12:24 22x11:11:22 20x10:10:20 16:8:16; do
+	name=${f%%:*}; rest=${f#*:}; cw=${rest%%:*}; ch=${rest#*:}
+	cols=$((W / cw)); rows=$((H / ch))
+	if [ $cols -ge 100 ] && [ $cols -le 160 ] && [ $rows -ge 30 ]; then pick=$name; break; fi
+	if [ $cols -gt 160 ] && [ "$name" = 32x16 ]; then pick=$name; break; fi   # wider: the largest
+done
+[ -n "$pick" ] || { pick=16; cols=$((W / 8)); rows=$((H / 16)); }   # very small screens: the smallest
+echo "console-font: ${W}x${H} -> TerminusBold $pick ($cols x $rows)"
+[ "$1" = --dry-run ] && exit 0
+
+mkdir -p /run/carbonian
+echo "$rows $cols" > /run/carbonian/console-grid
+if [ -f $CS ] && ! grep -q "^FONTSIZE=\"$pick\"$" $CS; then
+	sed -i "s/^FONTSIZE=.*/FONTSIZE=\"$pick\"/" $CS
+fi
+for t in 1 2 3 4 5 6; do
+	[ -e /dev/tty$t ] && setfont -C /dev/tty$t $D/Lat15-TerminusBold$pick.psf.gz 2>/dev/null || true
+done

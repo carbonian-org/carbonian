@@ -1,0 +1,13 @@
+[Unit]
+Description=Carbonian shutdown animation: the shards go out
+DefaultDependencies=no
+# after the login screen faded out and greetd let the display go (stop jobs: After= waits)
+After=greetd.service
+ConditionPathExists=/dev/fb0
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/carbonian/carbonian-splash shutdown
+
+[Install]
+WantedBy=halt.target poweroff.target reboot.target

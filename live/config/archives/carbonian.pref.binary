@@ -1,0 +1,4 @@
+# Carbonian first: a package available from Carbonian wins over Debian
+Package: *
+Pin: release o=Carbonian
+Pin-Priority: 700

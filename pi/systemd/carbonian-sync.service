@@ -1,0 +1,7 @@
+[Unit]
+Description=Install newly published Carbonian packages
+After=network-online.target time-sync.target
+Wants=time-sync.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/carbonian-sync

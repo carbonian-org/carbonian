@@ -1,0 +1,29 @@
+# Wine: burgundy dark, rose for the accent.
+
+name = "wine"
+label = "Wine"
+
+[ansi]
+black          = "#160b10"
+red            = "#e5686a"
+green          = "#a3c98c"
+yellow         = "#e5b96e"
+blue           = "#8c9fe6"
+magenta        = "#d4567f"   # the accent: rose wine
+cyan           = "#71c2b5"
+white          = "#dcc9d0"
+bright_black   = "#6b4655"
+bright_red     = "#f58a8b"
+bright_green   = "#bfe0aa"
+bright_yellow  = "#f4d293"
+bright_blue    = "#adbcf5"
+bright_magenta = "#f191b0"
+bright_cyan    = "#97dccf"
+bright_white   = "#f8eef2"
+
+[tones]
+surface   = "#221219"
+surface_2 = "#321a25"
+line      = "#4a2636"
+idle_bg   = "#10070b"
+idle_fg   = "#a08690"

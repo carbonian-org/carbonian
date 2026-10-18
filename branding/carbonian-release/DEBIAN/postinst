@@ -1,0 +1,42 @@
+#!/bin/sh
+set -e
+for f in /usr/lib/os-release /etc/issue /etc/issue.net; do
+  dpkg-divert --package carbonian-release --add --rename --divert "$f.raspbian" "$f" >/dev/null
+  cp /usr/share/carbonian/$(basename $f) "$f"
+done
+# The Pi build is a rebuild for its CPU; on other architectures Carbonian is a layer over Debian.
+arch=$(dpkg --print-architecture)
+if [ "$arch" != armhf ]; then
+  sed -i -e "s|^VARIANT=.*|VARIANT=\"Debian $arch + the Carbonian layer\"|" \
+         -e "s|^VARIANT_ID=.*|VARIANT_ID=$arch-layer|" -e 's|^ID_LIKE=.*|ID_LIKE=debian|' /usr/lib/os-release
+fi
+# Raspbian's IP.issue prints "::ffff:127.0.1.1"; fastfetch shows the address instead.
+# A diverted name without the .issue suffix is ignored by agetty.
+dpkg-divert --package carbonian-release --add --rename --divert /etc/issue.d/IP.issue.raspbian /etc/issue.d/IP.issue >/dev/null
+# One password attempt per screen: login(1) exits on failure and carbonian-login shows it.
+if [ -f /etc/login.defs ] && ! grep -q '^LOGIN_RETRIES[[:space:]]*1$' /etc/login.defs; then
+  [ -f /etc/login.defs.before-carbonian ] || cp -p /etc/login.defs /etc/login.defs.before-carbonian
+  sed -i 's/^LOGIN_RETRIES.*/LOGIN_RETRIES		1/' /etc/login.defs
+fi
+# Console logins are quiet: the login screen showed the banner, the shell greets in one
+# line. Hush login(1) (no "Last login") for every shell, and drop pam_motd from the console
+# PAM stack only; ssh keeps its motd.
+if [ -f /etc/login.defs ]; then
+  mkdir -p /etc/carbonian
+  grep '^/' /etc/shells > /etc/carbonian/hushlogins
+  sed -i 's|^HUSHLOGIN_FILE.*|HUSHLOGIN_FILE	/etc/carbonian/hushlogins|' /etc/login.defs
+fi
+if [ -f /etc/pam.d/login ]; then
+  [ -f /etc/pam.d/login.before-carbonian ] || cp -p /etc/pam.d/login /etc/pam.d/login.before-carbonian
+  sed -i 's|^session[[:space:]]*optional[[:space:]]*pam_motd[.]so.*|#carbonian: &|' /etc/pam.d/login
+fi
+[ -f /etc/motd ] && [ ! -f /etc/motd.raspbian ] && cp -p /etc/motd /etc/motd.raspbian
+cp /usr/share/carbonian/motd /etc/motd
+# enabled also in a chroot (live-build, images): enable needs no running systemd
+systemctl enable carbonian-console-fetch.service >/dev/null 2>&1 || true
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  systemctl start carbonian-console-fetch.service || true
+fi
+# the boot entry without graphics (/etc/grub.d/42_carbonian-text)
+command -v update-grub >/dev/null 2>&1 && [ -d /boot/grub ] && update-grub >/dev/null 2>&1 || true

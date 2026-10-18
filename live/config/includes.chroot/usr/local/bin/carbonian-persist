@@ -1,0 +1,59 @@
+#!/bin/sh
+# carbonian-persist: keep what the live system changes on the USB stick it booted from.
+# The stick holds the ISO (read only) and free space after it; this makes a partition there,
+# ext4 labelled "persistence" with "/ union" in persistence.conf. Carbonian live boots with
+# live-boot's "persistence": at the next boot that partition takes every change (packages,
+# files, settings), and without it the system runs in RAM as before.
+#   sudo carbonian-persist          asks before it writes anything
+set -e
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'carbonian-persist: %s\n' "$*" >&2; exit 1; }
+
+if grep -qw persistence /proc/cmdline && [ -n "$(blkid -L persistence 2>/dev/null)" ]; then
+	part=$(blkid -L persistence)
+	if findmnt -rno TARGET "$part" >/dev/null 2>&1; then
+		say "Already persistent: changes are kept on $part."
+		exit 0
+	fi
+fi
+
+medium=$(findmnt -rno SOURCE /run/live/medium 2>/dev/null) || die "not running from an Carbonian live medium"
+disk=/dev/$(lsblk -no PKNAME "$medium" 2>/dev/null | head -1)
+[ "$disk" != /dev/ ] || die "booted from $medium: a CD or an image, nothing to write to"
+tran=$(lsblk -dno TRAN "$disk"); rm=$(lsblk -dno RM "$disk")
+size=$(lsblk -bdno SIZE "$disk")
+# where the last partition ends, in sectors
+end=$(sfdisk -d "$disk" | awk -F'[=,]' '/start=/ { s = $2 + 0; z = $4 + 0; if (s + z > e) e = s + z } END { print e }')
+sectors=$(( size / 512 ))
+start=$(( (end + 2047) / 2048 * 2048 ))   # 1 MiB aligned
+free_mb=$(( (sectors - start) * 512 / 1048576 ))
+[ "$free_mb" -ge 256 ] || die "only ${free_mb} MiB free after the system on $disk"
+
+say "The live system runs from $disk ($(lsblk -dno MODEL "$disk" | sed 's/ *$//'), ${tran:-?}, $(( size / 1000000000 )) GB)."
+say "A partition of ${free_mb} MiB will be made after it, ext4 labelled \"persistence\": what you change"
+say "is kept there from the next boot on. Nothing else on $disk is touched."
+[ "$tran" = usb ] || [ "$rm" = 1 ] || say "Note: $disk does not say it is a USB or removable disk."
+printf 'Type yes to go on: '
+read -r answer
+[ "$answer" = yes ] || die "nothing written"
+
+printf 'start=%s, type=83\n' "$start" | sfdisk --append --no-reread --no-tell-kernel "$disk" >/dev/null 2>&1
+# the partition made here is the one that starts at $start: never "the last one" (a hybrid ISO
+# already has a second, the EFI image), and never one that holds a file system
+part=$(sfdisk -d "$disk" | awk -v s="$start" -F'[ :,=]+' '$0 ~ "start= *"s"," {print $1; exit}')
+[ -n "$part" ] || die "the new partition is not in the table; nothing was formatted"
+nr=$(printf '%s' "$part" | sed 's/.*[^0-9]//')
+# the disk is in use (the live system runs from it): add just this partition to the kernel
+partx --add --nr "$nr" "$disk" 2>/dev/null || partx --update --nr "$nr" "$disk" 2>/dev/null || true
+udevadm settle
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -b "$part" ] && break; sleep 0.5; done
+[ -b "$part" ] || die "$part did not show up; reboot and run me again (nothing was formatted)"
+[ -z "$(blkid -p -o value -s TYPE "$part" 2>/dev/null)" ] || die "$part already holds a file system; not touching it"
+mkfs.ext4 -q -L persistence "$part"
+m=$(mktemp -d)
+mount "$part" "$m"
+echo "/ union" > "$m/persistence.conf"
+umount "$m"; rmdir "$m"
+say "Done: $part. Reboot (sudo reboot) and Carbonian keeps what you change on it."

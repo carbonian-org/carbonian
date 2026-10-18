@@ -1,0 +1,27 @@
+#!/bin/sh
+# Build the Carbonian live ISO here (root): fetch the archive key, then lb clean / config / build.
+#   local.env  (untracked) CARBONIAN_ARCHIVE: where the build itself gets packages, e.g. the LAN
+#   local.auth (untracked) an apt auth.conf line for deb.carbonian.org while the archive is private;
+#              it goes into the image as /etc/apt/auth.conf.d/carbonian.conf (root, 600)
+# The image always points at https://deb.carbonian.org, so it upgrades from anywhere.
+set -e
+cd "$(dirname "$0")"
+[ -f local.env ] && . ./local.env
+PUBLIC=https://deb.carbonian.org
+URL=${CARBONIAN_ARCHIVE:-$PUBLIC}
+curl -fsSL "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
+cp config/archives/carbonian.key.chroot config/archives/carbonian.key.binary
+echo "deb $URL carbonian-x86 main" > config/archives/carbonian.list.chroot
+echo "deb $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
+A=config/includes.chroot/etc/apt/auth.conf.d/carbonian.conf
+if [ -f local.auth ]; then
+	install -D -m600 -o root -g root local.auth "$A"
+else
+	rm -f "$A"
+fi
+lb clean
+lb config
+lb build
+iso=$(ls -t *.iso | head -1)
+mv "$iso" carbonian-live-amd64.iso
+ls -la carbonian-live-amd64.iso

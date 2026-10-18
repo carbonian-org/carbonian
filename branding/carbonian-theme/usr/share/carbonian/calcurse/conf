@@ -1,0 +1,17 @@
+# calcurse in the Carbonian palette (seeded by /usr/lib/carbonian/drawer-calendar the first time;
+# yours to change afterwards in ~/.config/calcurse/conf)
+appearance.calendarview=monthly
+appearance.compactpanels=yes
+appearance.defaultpanel=calendar
+appearance.layout=4
+appearance.notifybar=yes
+appearance.sidebarwidth=0
+appearance.theme=magenta on default
+appearance.todoview=hide-completed
+appearance.headingpos=right-justified
+format.inputdate=4
+format.notifydate=%a %d %b
+format.notifytime=%H:%M
+general.firstdayofweek=monday
+general.autosave=yes
+general.confirmquit=no

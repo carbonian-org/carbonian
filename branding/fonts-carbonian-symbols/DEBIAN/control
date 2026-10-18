@@ -1,0 +1,11 @@
+Package: fonts-carbonian-symbols
+Version: 3.4.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: fonts
+Priority: optional
+Description: Nerd Font symbols for the Carbonian terminal (icons only)
+ The "Symbols Only" face of Nerd Fonts 3.4.0 (MIT): the icons alone, used by
+ foot as a fallback after the text font, so the tray and the status line can
+ draw glyphs while the text keeps its own face. Fetched by fetch.sh, pinned by
+ its sha256.

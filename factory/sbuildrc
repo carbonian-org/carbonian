@@ -1,0 +1,28 @@
+# Carbonian sbuild config: unshare backend, baked chroot (~/.cache/sbuild/trixie-armhf.tar ->
+# raspbian-trixie-armhf-baked.tar: local mirror, Cortex-A7 buildflags, native x86 cross gcc).
+$chroot_mode = 'unshare';
+$unshare_tmpdir_template = '/srv/build/tmp/sbuild.XXXXXXXXXX';
+$build_dir = '/srv/build/work';
+$log_dir = '/srv/build/logs/sbuild';
+$distribution = 'trixie';
+$build_arch = 'armhf';
+$host_arch = 'armhf';
+$run_lintian = 0;
+$run_autopkgtest = 0;
+$run_piuparts = 0;
+$apt_update = 1;
+$apt_upgrade = 0;
+$build_arch_all = 0;
+$build_source = 0;
+$purge_build_directory = 'successful';
+$enable_network = 0;
+# CCACHE_DISABLE: some builds (neovim) pick up ccache from the chroot; it has no writable cache there
+$build_environment = { 'DEB_BUILD_OPTIONS' => ($ENV{CARBONIAN_DBO} // 'nocheck noautodbgsym'), 'CCACHE_DISABLE' => '1' };
+$external_commands = { 'chroot-setup-commands' => [
+  'command -v gcc',
+  'dpkg-buildflags --get CFLAGS',
+]};
+
+$maintainer_name = 'Carbonian Build <carbonian@localhost>';
+$resolve_alternatives = 1;
+1;
