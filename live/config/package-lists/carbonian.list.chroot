@@ -9,3 +9,4 @@ sudo
 parted
 # https to deb.carbonian.org
 ca-certificates
+carbonian-dev-tools
