@@ -1,0 +1,4 @@
+# patched source (+carbonian1): no extra +carbonian in the binary version
+NOAPPEND=1
+# no tests (they need Xvfb), no docs, no installer udeb (X11 only)
+EXTRA_ARGS="--profiles=nocheck,nodoc,noudeb"
