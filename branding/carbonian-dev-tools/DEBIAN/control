@@ -1,11 +1,11 @@
 Package: carbonian-dev-tools
-Version: 13.0+carbonian4
+Version: 13.0+carbonian5
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-survey, grim, wl-clipboard, swaylock, wlrctl, wayland-utils, wev, libinput-tools, evtest,
- python3-evdev, pciutils, usbutils, lshw, dmidecode, mesa-utils, alsa-utils,
+ python3-evdev, pciutils, usbutils, lshw, dmidecode, alsa-utils,
  rfkill, iw, smartmontools, strace, lsof, tcpdump, carbonian-devtools
-Recommends: vulkan-tools, mesa-vulkan-drivers, nvme-cli, pipewire-bin, openssh-server, stress-ng, sysstat,
+Recommends: mesa-utils, vulkan-tools, mesa-vulkan-drivers, nvme-cli, pipewire-bin, openssh-server, stress-ng, sysstat,
  ffmpeg, vainfo, intel-media-va-driver
 Section: devel
 Priority: optional
