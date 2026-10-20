@@ -70,7 +70,7 @@ def draw():
     today = datetime.date.today()
     plan = planned()
     marked = {d.day for d in plan if (d.year, d.month) == (today.year, today.month)}
-    lines = []
+    lines = [""]   # a line of air under the title, and 2 columns on the left, as the other widgets
     title = today.strftime("%B %Y")
     pad = lambda s, w: " " * max(0, (cols - w) // 2) + s
     lines.append(pad(f"{A}{B}{title}{R}", len(title)))
@@ -91,7 +91,7 @@ def draw():
         wk = week[0].isocalendar()[1]
         lines.append(pad(f"{D}{wk:2d}{R}  " + " ".join(cells), 23))
     lines.append("")
-    lines.append(f" {D}next {DAYS} days{R}")
+    lines.append(f"  {D}next {DAYS} days{R}")
     room = max(0, rows - len(lines) - 1)
     shown = 0
     for d in sorted(plan):
@@ -101,11 +101,11 @@ def draw():
             if shown >= room:
                 break
             name = "today" if d == today else "tomorrow" if d == today + datetime.timedelta(days=1) else d.strftime("%a %d")
-            text = f" {A}{name:<9}{R}{D}{when:<8}{R}{B}{what}{R}"
+            text = f"  {A}{name:<9}{R}{D}{when:<8}{R}{B}{what}{R}"
             lines.append(text)
             shown += 1
     if shown == 0:
-        lines.append(f" {D}nothing planned (calcurse){R}")
+        lines.append(f"  {D}nothing planned (calcurse){R}")
     paint(lines, full=resized[0])
     resized[0] = False
 

@@ -84,7 +84,6 @@ def draw(cur):
         bar = max(8, w - 14)
         fill = min(bar, int(bar * pos / length)) if length else 0
         out.append(f"  {D}{fmt(pos):>5}{R} {A}{'━' * fill}{R}{D}{'─' * (bar - fill)}{R} {D}{fmt(length)}{R}")
-    out.append("")
     out.append(f"  {D}space play/pause  ·  n next  ·  p previous{R}")
     paint(out[:rows], full=resized[0])
     resized[0] = False

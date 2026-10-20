@@ -87,10 +87,10 @@ def bar(frac, width, colour=A):
 
 def draw():
     cols, rows = shutil.get_terminal_size((50, 8))
-    w = max(8, min(28, cols - 34))
+    w = max(8, min(28, cols - 36))
     lines = [""]
     def row(label, frac, text, colour=A):
-        lines.append(f" {D}{label:<9}{R}{bar(frac, w, colour)}  {text}")
+        lines.append(f"  {D}{label:<9}{R}{bar(frac, w, colour)}  {text}")
     b = battery()
     if b:
         cap, status, left = b
@@ -104,7 +104,7 @@ def draw():
     row("memory", used / total if total else 0, f"{B}{used:.1f}{R} {D}/ {total:.1f} GiB{R}")
     du = shutil.disk_usage("/")
     row("disk", du.used / du.total, f"{B}{du.used / 2**30:.0f}{R} {D}/ {du.total / 2**30:.0f} GiB{R}")
-    lines.append(f" {D}{'uptime':<9}{R}{uptime()}   {D}load{R} {os.getloadavg()[0]:.2f}")
+    lines.append(f"  {D}{'uptime':<9}{R}{uptime()}   {D}load{R} {os.getloadavg()[0]:.2f}")
     paint(lines[:rows], full=resized[0])
     resized[0] = False
 

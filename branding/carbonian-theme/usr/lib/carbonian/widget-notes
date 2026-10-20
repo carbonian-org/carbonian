@@ -6,4 +6,4 @@ mkdir -p "$(dirname "$f")"
 [ -e "$f" ] || printf '# Notes\n\n' > "$f"
 ed=nvim
 command -v nvim >/dev/null 2>&1 || ed=${EDITOR:-nano}
-exec $ed "$f"
+case $ed in nvim) exec nvim -c "set foldcolumn=2 nonumber norelativenumber" "$f" ;; *) exec $ed "$f" ;; esac
