@@ -1,0 +1,50 @@
+# Configuration: one convention
+
+Everything of the rice is meant to be edited by whoever uses it. So that a user who learned one file can
+read all the others, they follow one convention. A new setting follows it too.
+
+## The rules
+
+1. **Where.** `/etc/carbonian/<thing>.conf` is the system's default; `~/.config/carbonian/<thing>.conf`
+   is the user's, and wins. The name is the name of the thing it configures (`widgets.conf` configures
+   the widgets). The package never writes in the user's directory except to seed a copy that is the
+   user's from then on (`monitor/btop/btop.conf`).
+2. **Syntax.** One setting per line, `key value`; `#` starts a comment, blank lines are ignored.
+   `key=value` is also read (older files had it) but is not written any more.
+3. **Units are in the value.** A share of the screen is `80%`; a time is `280ms` or `1.5s`; a size is
+   written with its unit. A bare number means the unit the file's header says.
+4. **Order inside a file is always the same: when, what, how it looks.** The trigger first (which
+   corner, which key), then what it shows or runs, then its looks (size, glow, colours). Settings that
+   do not apply come in the same order, so two files read alike.
+5. **The program is `program`**, in every file where something runs (`program cbonsai -l`, and
+   `program auto|btop|htop|top` in sysmon.conf). A line of a slot (`widgets.conf`, `drawer.conf`) is
+   `name height command`.
+6. **Defaults are written down, commented.** The shipped file shows every setting with its default as a
+   comment (`#size 80%`), so the file is the documentation. A bad value is ignored, never fatal.
+7. **A change takes effect without a restart when it can**: `carbonian-ctl <thing> reload`, or
+   `tmux kill-session -t <session>` for what is a tmux session. The header says which.
+
+## The files
+
+| File | Configures | Keys, in order |
+|---|---|---|
+| `widgets.conf` | the widgets screen | `column <width%>`, then slots `name height% command` |
+| `drawer.conf` | the drawer | slots `name height% command`, `width <%>` |
+| `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |
+| `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
+| `monitor/btop/btop.conf` | btop in the monitor panel | btop's own format (seeded from `/etc/carbonian/monitor/btop.conf`) |
+| `palettes/*.toml`, `palette` | the colours of everything | `carbonian-palette` |
+| `tmux.conf` | the status line and tmux | tmux's own; `~/.tmux.conf` after it |
+| `~/.taskrc`, `~/.vit/` | the TODO widget | Taskwarrior's and VIT's own |
+| `~/.local/share/carbonian/notes.md` | the notes widget | a text file |
+
+The widgets themselves are programs in `/usr/lib/carbonian/`: to change what one does, copy it, edit the
+copy and point `widgets.conf` at it.
+
+State the user changes from the quick settings (`key-hints`, `dnd`, `animations`, ...) is not
+configuration: one word in `~/.config/carbonian/<name>`, written by the shell.
+
+## Not configurable yet
+
+The quick settings' tiles, the key hints' list, the widgets' refresh rates, the keys of the compositor.
+Each one that becomes a setting follows the rules above.

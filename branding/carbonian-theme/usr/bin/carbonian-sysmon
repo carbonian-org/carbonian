@@ -5,14 +5,14 @@
 #   carbonian-sysmon [widget]   in the widgets pane
 #   carbonian-sysmon monitor    in the hardware monitor (carbonian-monitor), with its own
 #                               configuration in ~/.config/carbonian/monitor
-# The program: "program=auto|btop|htop|top" in ~/.config/carbonian/sysmon.conf or
+# The program: "program auto|btop|htop|top" ("program=auto" works too) in ~/.config/carbonian/sysmon.conf or
 # /etc/carbonian/sysmon.conf. auto is btop, and htop when the machine has less than 2 GiB of memory.
 set -u
 mode=${1:-widget}
 program=auto
 for f in /etc/carbonian/sysmon.conf "${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/sysmon.conf"; do
 	[ -r "$f" ] || continue
-	v=$(sed -n 's/^[[:space:]]*program[[:space:]]*=[[:space:]]*\([a-z]*\).*/\1/p' "$f" | tail -1)
+	v=$(sed -n 's/^[[:space:]]*program[[:space:]=][[:space:]]*\([a-z]*\).*/\1/p' "$f" | tail -1)
 	[ -n "$v" ] && program=$v
 done
 if [ "$program" = auto ]; then
