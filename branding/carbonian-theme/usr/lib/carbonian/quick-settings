@@ -255,7 +255,7 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('display', 'Screens', '\U000f0379', display),
          ('hints', 'Key hints', '\U000f030c', hints),
          ('animations', 'Animations', '\U000f0d1b', animations),
-         ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Do not disturb', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night)]
+         ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night)]
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
 COLS = 3                # tiles per row
 ACTIONS = [('logout', 'log out'), ('reboot', 'restart'), ('poweroff', 'power off')]
@@ -284,59 +284,66 @@ class Panel:
         h, w = s.getmaxyx()
         self.hits = []
         cols = COLS
-        tw = max(14, (w - 3) // cols - 1)
+        # one margin for everything: the tiles fill the width, a column between them, and what is
+        # left over is split on both sides (the grid sat to the left, with a wide gap on the right)
+        usable = w - 2
+        tw = max(14, (usable - (cols - 1)) // cols)
+        lm = max(1, 1 + (usable - (cols * tw + cols - 1)) // 2)
+        def fit(text, n):   # cut with an ellipsis, not in the middle of a word
+            return text if len(text) <= n else text[:max(0, n - 1)] + '…'
         for i, (key, title, glyph, _) in enumerate(TILES):
             st = self.state.get(key)
-            y, x = 1 + (i // cols) * 5, 1 + (i % cols) * (tw + 1)
-            if y + 4 > h:
+            y, x = 1 + (i // cols) * 4, lm + (i % cols) * (tw + 1)
+            if y + 3 > h:
                 break
             focused = self.focus == i
             on = bool(st and st.get('on'))
-            # a tile: a box in lines, lilac when it has the keyboard; its name lit when it is on
+            # a tile of three lines: the name sits in the top border (lit when it is on), the state
+            # under it; the border is lilac when the tile has the keyboard
             frame = curses.color_pair(2 if focused else 3) | (curses.A_BOLD if focused else 0)
-            s.addstr(y, x, '╭' + '─' * (tw - 2) + '╮', frame)
-            for dy in (1, 2):
-                s.addstr(y + dy, x, '│', frame)
-                s.addstr(y + dy, x + tw - 1, '│', frame)
-            s.addstr(y + 3, x, '╰' + '─' * (tw - 2) + '╯', frame)
+            s.addstr(y, x, '\u256d' + '\u2500' * (tw - 2) + '\u256e', frame)
+            s.addstr(y + 1, x, '\u2502', frame)
+            s.addstr(y + 1, x + tw - 1, '\u2502', frame)
+            s.addstr(y + 2, x, '\u2570' + '\u2500' * (tw - 2) + '\u256f', frame)
             body = curses.color_pair(1) | curses.A_BOLD if on else curses.color_pair(7)
             if st is None:
                 body = curses.color_pair(4)
-            s.addstr(y + 1, x + 2, f'{glyph}  {title}'[:tw - 4], body)
+            s.addstr(y, x + 1, fit(f' {glyph}  {title} ', tw - 2), body)
             if st is None:
                 detail = 'unavailable'
             elif key in ('power', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night'):
                 detail = st.get('detail', '')
             else:
-                detail = ('on' if on else 'off') + (' · ' + st['detail'] if st.get('detail') else '')
-            s.addstr(y + 2, x + 2, detail[:tw - 4], curses.color_pair(4 if st is None or not on else 7))
+                detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')
+            s.addstr(y + 1, x + 2, fit(detail, tw - 4), curses.color_pair(4 if st is None or not on else 7))
             if key in MORE and st is not None:
-                s.addstr(y + 1, x + tw - 3, '›', frame)
-            self.hits.append((y, y + 3, x, x + tw, 'tile', i))
-        y = 1 + ((len(TILES) + cols - 1) // cols) * 5
+                s.addstr(y, x + tw - 3, '\u203a', frame)
+            self.hits.append((y, y + 2, x, x + tw, 'tile', i))
+        y = 1 + ((len(TILES) + cols - 1) // cols) * 4
         for j, (key, title, glyph, _) in enumerate(SLIDERS):
             if y >= h - 2:
                 break
             idx = len(TILES) + j
             st = self.state.get(key)
             focused = self.focus == idx
-            s.addstr(y, 1, f' {glyph} ', curses.color_pair(2 if focused else 3))
-            s.addstr(y, 5, f'{title:<11}', curses.color_pair(7) | (curses.A_BOLD if focused else 0))
-            bar = w - 24
+            s.addstr(y, lm, f' {glyph} ', curses.color_pair(2 if focused else 3))
+            s.addstr(y, lm + 4, f'{title:<11}', curses.color_pair(7) | (curses.A_BOLD if focused else 0))
+            bx = lm + 16                  # the bar runs from here to the same right margin as the tiles
+            bar = max(4, w - lm - 6 - bx)
             if st is None:
-                s.addstr(y, 17, 'unavailable', curses.color_pair(4))
+                s.addstr(y, bx, 'unavailable', curses.color_pair(4))
             else:
                 fill = round(bar * st['value'] / 100)
-                s.addstr(y, 17, '━' * fill, curses.color_pair(1 if not st['muted'] else 4) | curses.A_BOLD)
-                s.addstr(y, 17 + fill, '─' * (bar - fill), curses.color_pair(3))
-                s.addstr(y, 18 + bar, f'{st["value"]:3d}%' + (' muted' if st['muted'] else ''), curses.color_pair(7))
-                self.hits.append((y, y, 17, 17 + bar, 'slider', j))
+                s.addstr(y, bx, '━' * fill, curses.color_pair(1 if not st['muted'] else 4) | curses.A_BOLD)
+                s.addstr(y, bx + fill, '─' * (bar - fill), curses.color_pair(3))
+                s.addstr(y, bx + bar + 1, 'mute' if st['muted'] else f'{st["value"]:3d}%', curses.color_pair(7))
+                self.hits.append((y, y, bx, bx + bar, 'slider', j))
             y += 2
         y = h - 2
         bat = self.state.get('battery') or ''
         if bat:
-            s.addstr(y, 2, f'\U000f0079 {bat}'[:w // 2], curses.color_pair(7))
-        x = w - 1
+            s.addstr(y, lm + 1, f'\U000f0079 {bat}'[:w // 2], curses.color_pair(7))
+        x = w - lm
         for k in range(len(ACTIONS) - 1, -1, -1):
             key, title = ACTIONS[k]
             idx = len(TILES) + len(SLIDERS) + k
