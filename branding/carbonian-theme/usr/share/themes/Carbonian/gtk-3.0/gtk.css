@@ -17,6 +17,14 @@
 @define-color insensitive_fg_color @carbonian_edge;
 @define-color borders @carbonian_edge;
 @define-color accent_color @carbonian_accent;
+/* the blue Adwaita puts under selections, links, progress bars and tab marks: the accent instead */
+@define-color accent_bg_color @carbonian_accent;
+@define-color accent_fg_color @carbonian_bg;
+@define-color theme_unfocused_selected_bg_color @carbonian_edge;
+@define-color theme_unfocused_selected_fg_color @carbonian_bg;
+@define-color link_color @carbonian_accent_hi;
+@define-color link_visited_color @carbonian_accent;
+@define-color content_view_bg @carbonian_deep;
 
 * {
 	font-family: "JetBrains Mono", monospace;
@@ -180,3 +188,46 @@ image { color: @carbonian_accent; }
 /* room to breathe: a window's content off its frame, as the terminal's text off its edge */
 window.background > box, dialog .dialog-vbox { padding: 12px 16px; }
 .dialog-action-area, .dialog-action-box { padding-top: 8px; }
+
+/* Adwaita's own rules spell its blue out (#15539e, #3584e4, #1b6acb): put the accent over each of
+ * them, the same selectors so that these, coming later, win */
+label selection, entry selection, textview selection, spinbutton selection {
+	background-color: @carbonian_accent;
+	color: @carbonian_bg;
+}
+spinbutton:focus:not(.vertical), entry:focus { box-shadow: none; border-color: @carbonian_accent; }
+spinbutton:not(.vertical) progress, entry progress { border-color: @carbonian_accent; }
+spinbutton:not(.vertical) image:active, entry image:active { color: @carbonian_accent; }
+notebook > header.top > tabs > tab:checked { box-shadow: inset 0 -2px @carbonian_accent; }
+notebook > header.bottom > tabs > tab:checked { box-shadow: inset 0 2px @carbonian_accent; }
+notebook > header.left > tabs > tab:checked { box-shadow: inset -2px 0 @carbonian_accent; }
+notebook > header.right > tabs > tab:checked { box-shadow: inset 2px 0 @carbonian_accent; }
+button:link > label, button:visited > label, button:link, button:visited, *:link,
+button:link > label:active, button:visited > label:active, button:active:link, button:active:visited, *:link:active {
+	color: @carbonian_accent_hi;
+}
+check:checked, radio:checked, check:indeterminate, radio:indeterminate,
+check:checked:hover, radio:checked:hover, check:indeterminate:hover, radio:indeterminate:hover {
+	background-image: none;
+	background-color: @carbonian_accent;
+	border-color: @carbonian_accent;
+	color: @carbonian_bg;
+}
+check:checked:disabled, radio:checked:disabled, check:indeterminate:disabled, radio:indeterminate:disabled {
+	background-color: @carbonian_edge;
+	border-color: @carbonian_edge;
+}
+progressbar progress, scale highlight { border-radius: 0; background-color: @carbonian_accent; }
+menu menuitem:hover, .menu menuitem:hover, .context-menu menuitem:hover, menubar > menuitem:hover, .menubar > menuitem:hover {
+	background-color: @carbonian_accent;
+	color: @carbonian_bg;
+	box-shadow: none;
+}
+button.suggested-action, button.suggested-action:hover {
+	background-image: none;
+	background-color: transparent;
+	border-color: @carbonian_accent;
+	color: @carbonian_accent;
+	text-shadow: none;
+	box-shadow: none;
+}
