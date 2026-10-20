@@ -13,7 +13,7 @@
 #   palette              carbonian-palette (the colours of everything; Enter takes the next one)
 # Keys: arrows or hjkl move, Enter or space act, Left/Right on a slider change it, q or Escape
 # closes the panel. The mouse works too.
-import curses, os, shutil, subprocess, time
+import curses, glob, os, shutil, socket, subprocess, time
 
 # rfkill and friends live in /usr/sbin, which a user's PATH may not have
 os.environ['PATH'] = os.environ.get('PATH', '') + ':/usr/sbin:/sbin'
@@ -28,6 +28,53 @@ def run(*cmd, timeout=3):
 def have(tool):
     return shutil.which(tool) is not None
 
+def ctl(*args, timeout=2):
+    """carbonian-ctl without the process: a line on the compositor's control socket; its answer when it is "ok ..."""
+    path = os.environ.get('CARBONIAN_SHELL_SOCK') or os.path.join(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}', 'carbonian-shell.sock')
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(path)
+            s.sendall((' '.join(args) + '\n').encode())
+            out = b''
+            while True:
+                chunk = s.recv(512)
+                if not chunk:
+                    break
+                out += chunk
+    except OSError:
+        return None
+    out = out.decode(errors='replace').strip()
+    return out if out.startswith('ok') else None
+
+def sysfs(path):
+    try:
+        return open(path).read().strip()
+    except OSError:
+        return None
+
+def rfkill_soft(kind=None):
+    """the soft-block of every radio (of one kind: wlan, bluetooth), from /sys/class/rfkill: True blocked"""
+    out = []
+    for d in sorted(glob.glob('/sys/class/rfkill/rfkill*')):
+        if kind is None or sysfs(d + '/type') == kind:
+            v = sysfs(d + '/soft')
+            if v is not None:
+                out.append(v == '1')
+    return out
+
+_slow = {}   # what changes only when the user (or a daemon) changes it, asked again every so many seconds
+
+def slow(key, seconds, fn):
+    t = time.time()
+    if key not in _slow or t - _slow[key][0] > seconds:
+        _slow[key] = (t, fn())
+    return _slow[key][1]
+
+def forget(*keys):   # after a change made here: ask again at once
+    for k in keys:
+        _slow.pop(k, None)
+
 # ---- the system, read ----
 
 _wifi_last = {'at': 0, 'v': None}   # the last answer that said "connected"
@@ -35,11 +82,25 @@ _wifi_last = {'at': 0, 'v': None}   # the last answer that said "connected"
 def wifi():
     if not have('nmcli'):
         return None
-    # the device's state, not the list of networks in range: that list is empty for a moment
-    # whenever a scan runs, which showed "not connected" on a connected machine
-    dev = run('nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device')
-    radio = run('nmcli', 'radio', 'wifi')
-    if dev is None or radio is None:   # NetworkManager busy or slow: what was known a moment ago
+    # the radio and the link are read from /sys (no process); the connection's name is nmcli's, asked again only
+    # when the link changes or every 30 s. The device's state, not the list of networks in range: that list is
+    # empty for a moment whenever a scan runs, which showed "not connected" on a connected machine
+    soft = rfkill_soft('wlan')
+    radio = 'disabled' if soft and all(soft) else 'enabled'
+    links = [sysfs(d + '/operstate') for d in sorted(glob.glob('/sys/class/net/wl*'))]
+    ask = lambda: run('nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device')
+    if radio == 'disabled':
+        dev = ''
+    elif 'up' in links:   # connected: the name does not change under us, ask again every 30 s (or after a change here)
+        if _slow.get('wifi_links') != links:
+            _slow.pop('wifi_name', None)
+        _slow['wifi_links'] = links
+        dev = slow('wifi_name', 30, ask)
+    elif 'dormant' in links:   # connecting
+        dev = ask()
+    else:
+        dev = ''   # on, with no link
+    if dev is None:   # NetworkManager busy or slow: what was known a moment ago
         if _wifi_last['v'] is not None and time.time() - _wifi_last['at'] < 10:
             return _wifi_last['v']
         return {'on': radio == 'enabled', 'detail': ''}
@@ -72,45 +133,54 @@ def bluetooth():
     return {'on': on, 'detail': names[0] if names else ''}
 
 def airplane():
-    if not have('rfkill'):
+    if not os.path.isdir('/sys/class/rfkill'):
         return None
-    out = run('rfkill', '-n', '-o', 'SOFT') or ''
-    soft = out.split()
-    return {'on': bool(soft) and all(s == 'blocked' for s in soft), 'detail': ''}
+    soft = rfkill_soft()
+    return {'on': bool(soft) and all(soft), 'detail': ''}
 
 def power_mode():
     if not have('powerprofilesctl'):
         return None
-    mode = run('powerprofilesctl', 'get') or ''
+    # the kernel's platform profile where there is one (no process); else the daemon's, asked every 30 s
+    raw = sysfs('/sys/firmware/acpi/platform_profile')
+    if raw is not None:
+        mode = {'low-power': 'power-saver', 'quiet': 'power-saver'}.get(raw, raw)
+    else:
+        mode = slow('power_mode', 30, lambda: run('powerprofilesctl', 'get') or '')
     return {'on': mode != 'balanced', 'detail': mode}
 
 BAR_FILE = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'bar-top')
 
 def bar():
-    pos = run('tmux', 'show', '-gv', 'status-position')
-    if pos is None:
-        return None
+    pos = 'top' if os.path.exists(BAR_FILE) else 'bottom'   # the file is the choice, and tmux.conf follows it
     return {'on': pos == 'top', 'detail': pos}
 
 def palette():
-    if not have('carbonian-palette'):
+    # the palettes are files (/usr/share/carbonian/palettes, /etc/carbonian/palettes: yours wins) and the choice is
+    # one line in /etc/carbonian/palette: nothing to ask carbonian-palette about
+    found = {}
+    for d in ('/usr/share/carbonian/palettes', '/etc/carbonian/palettes'):
+        for f in glob.glob(d + '/*.toml'):
+            found[os.path.basename(f)[:-5]] = f
+    if not found:
         return None
-    # lines look like "  forest   Forest" and "* wine   Wine" (the one in use is starred); run() strips
-    # the output, so the first line has lost its two leading spaces: go by words, not by columns
-    rows = [l.replace('*', ' ', 1).split() for l in (run('carbonian-palette', 'list') or '').splitlines()]
-    rows = [r for r in rows if r]
-    names = [r[0] for r in rows]
-    labels = {r[0]: ' '.join(r[1:]) for r in rows}
-    cur = run('carbonian-palette', 'current')
-    if not cur or not names:
-        return None
+    labels = {}
+    for n, f in found.items():
+        label = n.capitalize()
+        for line in (sysfs(f) or '').splitlines():
+            if line.startswith('label') and '=' in line:
+                label = line.split('=', 1)[1].strip().strip('"\'') or label
+                break
+        labels[n] = label
+    names = sorted(found)
+    cur = sysfs('/etc/carbonian/palette') or 'oliva'
     return {'on': False, 'detail': labels.get(cur, cur), 'names': names, 'current': cur}
 
 DISPLAY_LABELS = {'extend': 'extended', 'mirror': 'mirrored', 'internal': 'laptop only',
                   'external': 'external only'}
 
 def display():   # the screens' mode (carbonian-shell; Super+P too)
-    out = run('carbonian-ctl', 'display') if have('carbonian-ctl') else None
+    out = ctl('display')
     if not out or not out.startswith('ok '):
         return None
     words = out.split()
@@ -120,7 +190,7 @@ def display():   # the screens' mode (carbonian-shell; Super+P too)
     return {'on': True, 'detail': DISPLAY_LABELS.get(words[1], words[1])}
 
 def hints():   # hold Super alone: the Super shortcuts show (carbonian-shell)
-    out = run('carbonian-ctl', 'hints') if have('carbonian-ctl') else None
+    out = ctl('hints')
     if not out or not out.startswith('ok '):
         return None
     on = out.split()[1] == 'on'
@@ -129,21 +199,21 @@ def hints():   # hold Super alone: the Super shortcuts show (carbonian-shell)
 ANIM_LABELS = {'normal': 'normal', 'fast': 'fast', 'off': 'off'}
 
 def animations():   # the shell's slides and fades: normal, fast, reduced (fades in place), off
-    out = run('carbonian-ctl', 'animations') if have('carbonian-ctl') else None
+    out = ctl('animations')
     if not out or not out.startswith('ok '):
         return None
     mode = out.split()[1]
     return {'on': mode != 'off', 'detail': ANIM_LABELS.get(mode, mode)}
 
 def toasts():   # where notifications show for a moment, and how: top/bottom, pile/queue
-    out = run('carbonian-ctl', 'toasts') if have('carbonian-ctl') else None
+    out = ctl('toasts')
     if not out or not out.startswith('ok '):
         return None
     w = out.split()
     return {'on': True, 'detail': f'{w[1]} {w[2]}' if len(w) > 2 else w[1]}
 
 def night():   # night light: off, on, auto (from 20:00 to 06:30), warmer colours on the screens
-    out = run('carbonian-ctl', 'night') if have('carbonian-ctl') else None
+    out = ctl('night')
     if not out or not out.startswith('ok '):
         return None
     f = out.split()
@@ -152,28 +222,28 @@ def night():   # night light: off, on, auto (from 20:00 to 06:30), warmer colour
     return {'on': mode != 'off', 'detail': detail}
 
 def filt():   # colour filter over the whole screen: off, grayscale, eink, sepia, invert
-    out = run('carbonian-ctl', 'filter') if have('carbonian-ctl') else None
+    out = ctl('filter')
     if not out or not out.startswith('ok '):
         return None   # a wlroots without Carbonian's colour filter: the tile says unavailable
     mode = out.split()[1]
     return {'on': mode != 'off', 'detail': mode}
 
 def scale():   # the scale of the screen in use (fractional), round the ones that fit its mode
-    out = run('carbonian-ctl', 'scale') if have('carbonian-ctl') else None
+    out = ctl('scale')
     if not out or not out.startswith('ok '):
         return None
     v = out.split()[2]
     return {'on': v != '1', 'detail': f"{float(v) * 100:.0f}%"}
 
 def awake():   # stay awake: idle never comes (no lock, the screens stay on)
-    out = run('carbonian-ctl', 'idle') if have('carbonian-ctl') else None
+    out = ctl('idle')
     if not out or not out.startswith('ok '):
         return None
     on = out.split()[1] == 'off'
     return {'on': on, 'detail': 'on' if on else 'off'}
 
 def dnd():   # do not disturb: no toasts but critical ones (carbonian-shell)
-    out = run('carbonian-ctl', 'dnd') if have('carbonian-ctl') else None
+    out = ctl('dnd')
     if not out or not out.startswith('ok '):
         return None
     on = out.split()[1] == 'on'
@@ -192,9 +262,11 @@ def volume():
     return {'value': round(v * 100), 'muted': 'MUTED' in out}
 
 def brightness():
-    if not have('brightnessctl'):
+    # the first backlight in /sys/class/backlight (what brightnessctl -c backlight reads); the change still uses it
+    dirs = sorted(glob.glob('/sys/class/backlight/*'))
+    if not dirs or not have('brightnessctl'):
         return None
-    cur, top = run('brightnessctl', '-c', 'backlight', 'g'), run('brightnessctl', '-c', 'backlight', 'm')
+    cur, top = sysfs(dirs[0] + '/brightness'), sysfs(dirs[0] + '/max_brightness')
     if not cur or not top or int(top) == 0:
         return None
     return {'value': round(int(cur) * 100 / int(top)), 'muted': False}
@@ -218,6 +290,7 @@ def battery():
 # ---- the system, changed ----
 
 def toggle(name, state):
+    forget('power_mode', 'wifi_name')
     on = state and state.get('on')
     if name == 'wifi':
         run('nmcli', 'radio', 'wifi', 'off' if on else 'on')
