@@ -581,6 +581,10 @@ class Panel:
                     self.act(self.focus)
                 return
 
+def panel_shown():
+    state = ctl('state')
+    return state is None or 'quick=1' in state   # no answer: act as if it were shown
+
 def main(scr):
     curses.curs_set(0)
     curses.use_default_colors()
@@ -590,14 +594,22 @@ def main(scr):
     scr.timeout(500)
     panel = Panel(scr)
     panel.read()
+    was_shown = True
     while True:
-        if time.time() - panel.read_at > 2:
-            panel.read()
-        try:
-            panel.draw()
-        except curses.error:
-            pass
+        # Read and draw only while the panel is on screen: the compositor says so on its control socket (a line, no
+        # process). Hidden, it only wakes twice a second to ask; the moment it is opened it reads at once.
+        shown = panel_shown()
+        if shown:
+            if not was_shown or time.time() - panel.read_at > 2:
+                panel.read()
+            try:
+                panel.draw()
+            except curses.error:
+                pass
+        was_shown = shown
         k = scr.getch()
+        if not shown:
+            continue   # nothing is for a panel nobody sees (a key that comes anyway is dropped)
         if k in (ord('q'), 27):
             subprocess.run(['carbonian-quick', 'toggle'])
         elif k in (curses.KEY_UP, ord('k')):
