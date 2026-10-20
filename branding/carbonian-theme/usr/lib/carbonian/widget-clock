@@ -1,7 +1,22 @@
-#!/bin/sh
-# An Carbonian widget: tmux's own big clock in this pane, back on whenever a key leaves it.
-[ -n "${TMUX_PANE:-}" ] || { date; exit 0; }
-while :; do
-	[ "$(tmux display -p -t "$TMUX_PANE" '#{pane_mode}')" = clock-mode ] || tmux clock-mode -t "$TMUX_PANE"
-	sleep 5
-done
+#!/usr/bin/python3
+# A Carbonian widget: tmux's own big clock in this pane, back on whenever a key leaves it. It looks only while the
+# widgets are on screen (panelstate), and a look is two tmux commands.
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import panelstate  # noqa: E402
+
+pane = os.environ.get("TMUX_PANE")
+if not pane:
+    print(time.strftime("%a %b %d %H:%M:%S %Z %Y"))
+    sys.exit(0)
+while True:
+    shown = panelstate.shown("widgets")
+    if shown:
+        mode = subprocess.run(["tmux", "display", "-p", "-t", pane, "#{pane_mode}"], capture_output=True, text=True).stdout.strip()
+        if mode != "clock-mode":
+            subprocess.run(["tmux", "clock-mode", "-t", pane])
+    time.sleep(5 if shown else 1)

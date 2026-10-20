@@ -6,6 +6,8 @@
 #   D  delete (asks)       v  the full VIT, if installed     r  refresh
 # Taskwarrior asks to create ~/.taskrc the first time: it is made quietly, with the 16-colour theme.
 import datetime, json, os, select, shutil, signal, subprocess, sys, termios, threading, tty
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import panelstate  # noqa: E402
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
 REV, WARN, BAD = "\033[7;35m", "\033[33m", "\033[31m"
@@ -135,6 +137,9 @@ def main():
             if once:
                 draw()
                 return
+            if not panelstate.shown('widgets'):   # nobody sees it: no task export, a look again in a second
+                select.select([sys.stdin], [], [], 1.0)
+                continue
             draw()
             r, _, _ = select.select([sys.stdin], [], [], 5.0)
             if not r:

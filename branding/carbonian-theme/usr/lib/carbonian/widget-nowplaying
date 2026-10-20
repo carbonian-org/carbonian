@@ -3,6 +3,8 @@
 # the keys: space play/pause, n next, p previous (when the pane has the keyboard). Only the
 # terminal's ANSI colours, so the palette decides them.   widget-nowplaying [--once]
 import json, os, select, shutil, signal, subprocess, sys, termios, threading, tty
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import panelstate  # noqa: E402
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"
 IFACE = "org.mpris.MediaPlayer2.Player"
@@ -104,6 +106,9 @@ def main():
     sys.stdout.write("\033[?25l")
     try:
         while True:
+            if not panelstate.shown('widgets'):   # nobody sees it: no D-Bus questions, a look again in a second
+                select.select([sys.stdin], [], [], 1.0)
+                continue
             cur = pick()
             draw(cur)
             r, _, _ = select.select([sys.stdin], [], [], 1.0)
