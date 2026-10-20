@@ -41,3 +41,5 @@ live/config/includes.chroot/etc/apt/auth.conf.d/
 live/config/includes.chroot_before_packages/etc/apt/auth.conf.d/
 live/SHA256SUMS
 live/*.manifest
+live/config/archives/*.auth.chroot
+live/config/archives/*.auth.binary

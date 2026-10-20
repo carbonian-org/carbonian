@@ -15,6 +15,30 @@ curl -fsSL $AUTH "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
 cp config/archives/carbonian.key.chroot config/archives/carbonian.key.binary
 echo "deb $URL carbonian-x86 main" > config/archives/carbonian.list.chroot
 echo "deb $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
+# live-build's own apt auth (config/archives): *.auth.chroot while it builds, *.auth.binary in the
+# image (/etc/apt/auth.conf.d/carbonian.conf, 600). Copied into the chroot by live-build itself at
+# every archives step: carbonian-release adds the private source, and the installer stage runs
+# apt update again on the binary sources (an includes.* copy was gone by then: 401).
+for f in config/archives/carbonian.auth.chroot config/archives/carbonian.auth.binary; do
+	if [ -f local.auth ]; then install -m600 -o root -g root local.auth "$f"; else rm -f "$f"; fi
+done
+rm -f config/includes.chroot/etc/apt/auth.conf.d/carbonian.conf config/includes.chroot_before_packages/etc/apt/auth.conf.d/carbonian.conf
+lb clean / config / build.
+#   local.env  (untracked) CARBONIAN_ARCHIVE: where the build itself gets packages, e.g. the LAN
+#   local.auth (untracked) an apt auth.conf line for deb.carbonian.org while the archive is private;
+#              it goes into the image as /etc/apt/auth.conf.d/carbonian.conf (root, 600)
+# The image always points at https://deb.carbonian.org, so it upgrades from anywhere.
+set -e
+cd "$(dirname "$0")"
+[ -f local.env ] && . ./local.env
+PUBLIC=https://deb.carbonian.org
+URL=${CARBONIAN_ARCHIVE:-$PUBLIC}
+# the archive is private while it is: the key is fetched with the same login (local.auth is in netrc form)
+if [ -f local.auth ]; then AUTH="--netrc-file local.auth"; else AUTH=; fi
+curl -fsSL $AUTH "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
+cp config/archives/carbonian.key.chroot config/archives/carbonian.key.binary
+echo "deb $URL carbonian-x86 main" > config/archives/carbonian.list.chroot
+echo "deb $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
 # before the packages: carbonian-release adds the deb.carbonian.org source, and the apt update after
 # it needs the login already (includes.chroot is copied only after the packages: 401)
 A=config/includes.chroot_before_packages/etc/apt/auth.conf.d/carbonian.conf
