@@ -34,7 +34,7 @@ def write(rel, text):
     path = BR / rel if not isinstance(rel, pathlib.Path) else rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
-    print('wrote', path.relative_to(BR.parent))
+    print('wrote', path)
 
 
 # 1. the palettes and the code that renders them, for carbonian-palette on the installed system
@@ -93,7 +93,12 @@ for sec, kv in gc.items():
 write('carbonian-theme/usr/share/carbonian/git/gitconfig', text)
 
 # 4. the compositor's built-in palette, for a system where carbonian-palette has not run yet
-write(BR.parent / 'shell' / 'src' / 'carbonian-palette.h', default.c_header())
+# the shell is its own repository since the split: next to this one in a workspace (shell/shell/src),
+# or not at all (then there is nothing to update here)
+for src in (BR.parent.parent / 'shell' / 'shell' / 'src', BR.parent / 'shell' / 'src'):
+    if src.is_dir():
+        write(src / 'carbonian-palette.h', default.c_header())
+        break
 
 # 5. foot defaults for the Carbonian session: the colours are the chosen palette's
 write('carbonian-theme/usr/share/carbonian/foot/foot.ini', f"""# Carbonian foot defaults. {HEADER}
