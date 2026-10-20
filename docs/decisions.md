@@ -125,10 +125,11 @@ negotiates, never by which app it is (principle 8):
 | The client negotiates | The shell draws |
 |---|---|
 | server-side (xdg-decoration or KDE server-decoration), or no decoration protocol at all | the full frame: title, console, float, space, zoom, close |
-| client-side: it draws its own bar | a minimal frame: the thin border in the pane colour and a small handle with only the shell's own buttons (console, float, space) |
+| client-side: it draws its own bar | a minimal frame: the thin border in the pane colour and a small handle with the shell's own buttons (console, float, space) and, since 0.24.22, also maximize and close |
 
-With a minimal frame nothing is duplicated: the app's own buttons are mapped through xdg-shell
-to the tmux model:
+With a minimal frame the app's own buttons are mapped through xdg-shell to the tmux model (and since
+0.24.22 the pill also has maximize and close: the theme empties the button layout of GTK and Chromium, so the app
+often has none of its own; it may then show both):
 - **maximize** (`request_maximize`) zooms the pane (tmux zoom);
 - **minimize** (`request_minimize`) goes back to the pane's console: the app hides and the
   terminal in its pane shows, the same toggle as the console button and Super+`;
