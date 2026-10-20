@@ -2,7 +2,8 @@
 # carbonian-sync: what the factory published reaches this machine by itself. Every 15 minutes
 # (carbonian-sync.timer) the Carbonian archive is refreshed (only that source: Debian's own
 # updates keep their usual timers) and the packages upgraded, new dependencies included (a new
-# kernel), nothing removed. The factory builds from carbonian-org (factory/sync.sh).
+# kernel), nothing removed, and a version the archive moved down followed (the Pi pins it at
+# 1001). The factory builds from carbonian-org (factory/sync.sh).
 # Log: /var/log/carbonian-sync.log
 export DEBIAN_FRONTEND=noninteractive
 L=/var/log/carbonian-sync.log
@@ -17,5 +18,5 @@ until [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] || 
 {
 	echo "== $(date -Is) ($src)"
 	apt-get update -q -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
-	apt-get -q -y -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs
+	apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs
 } >> $L 2>&1
