@@ -1,9 +1,9 @@
 Package: carbonian-theme
-Version: 13.0+carbonian48
+Version: 13.0+carbonian49
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-release, kbd, console-setup, python3
-Recommends: xdg-desktop-portal-gtk, xdg-desktop-portal-wlr
+Recommends: xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, taskwarrior, vit
 Suggests: tmux, btop
 Section: admin
 Priority: optional

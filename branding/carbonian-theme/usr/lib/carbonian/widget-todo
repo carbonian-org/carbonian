@@ -1,0 +1,16 @@
+#!/bin/sh
+# A Carbonian widget: the user's tasks (Taskwarrior) in VIT, in a theme made of the palette's colours.
+# Taskwarrior asks to create ~/.taskrc the first time: it is made quietly, with the 16-colour theme
+# (the palette decides those). VIT reads ~/.vit when there is one (the user's own configuration and
+# theme), else /etc/carbonian/vit (ours).
+command -v vit >/dev/null 2>&1 || {
+	printf '\n  vit and taskwarrior are not installed:\n\n  sudo apt install vit taskwarrior\n'
+	exec sleep infinity
+}
+rc=${TASKRC:-$HOME/.taskrc}
+if [ ! -e "$rc" ]; then
+	echo yes | task version >/dev/null 2>&1
+	printf '\n# colours of the tasks: 16 colours, so the palette decides them\ninclude /usr/share/taskwarrior/dark-16.theme\n' >> "$rc"
+fi
+[ -e "$HOME/.vit" ] || export VIT_DIR=${VIT_DIR:-/etc/carbonian/vit}
+exec vit
