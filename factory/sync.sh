@@ -1,0 +1,100 @@
+#!/bin/bash
+# factory/sync.sh: the factory follows carbonian-org (pull model, nothing inbound).
+#
+# Every ~10 minutes (Windows task "Carbonian factory sync"): pull the four repositories in
+# ~/src, then build and publish whatever is not in the archive yet, for both archives:
+#   shell repo   carbonian-shell, -notify, -tray, -gears: the version in debian/changelog
+#   carbonian    branding (theme, splash, release, desktop...): build.sh and build-x86.sh, which
+#                skip what is published
+#   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by
+#                apply-patches.sh, for the Pi (queue-one.sh) and x86 (build-amd64.sh)
+# A run with nothing new takes seconds. A failure is remembered with its version and not tried
+# again until the version changes. Status: /srv/build/sync/status.txt, also published next to the
+# archive (deb.carbonian.org/status.txt). Log: /srv/build/logs/sync.log
+set -uo pipefail
+B=/srv/build; R=$B/carbonian/repo; S=$B/sync; mkdir -p $S
+export GNUPGHOME=$B/carbonian/gnupg
+exec 9> $S/.lock; flock -n 9 || exit 0
+exec >> $B/logs/sync.log 2>&1
+mountpoint -q $B/chroots/tools/src || sudo mount --bind $B/src $B/chroots/tools/src
+pgrep -x sbuild >/dev/null && { echo "$(date -Is) an sbuild is running (another session?): next time"; exit 0; }
+
+st=$S/status.new; : > $st
+say() { echo "$*"; echo "$*" >> $st; }
+failed() { [ "$(cat $S/failed.$1 2>/dev/null)" = "$2" ]; }
+fail() { echo "$2" > $S/failed.$1; say "FAIL $1 $2 ($3)"; }
+listv() { reprepro -b $R --list-format '${version}\n' list "$1" "$2" | head -1; }
+srcv() { reprepro -b $R --list-format '${version}\n' -T dsc list "$1" "$2" | head -1; }
+did=0
+
+for r in carbonian shell packaging website; do
+	git -C ~/src/$r pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
+done
+heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C ~/src/$r log --format=%h -1)"; done)"
+
+stage_src() {   # stage_src <source> <dsc dir>: the new source in the factory, the old ones aside
+	local d=$B/src/$1; mkdir -p $d/old
+	mv $d/*.dsc $d/*.tar.* $d/*.diff.gz $d/*.debian.tar.* $d/old/ 2>/dev/null || true
+	cp $2/$1_*.dsc $2/$1_*.tar.* $d/ 2>/dev/null; rmdir $B/locks/$1 2>/dev/null || true
+}
+build_both() {   # build_both <source> <version>: armhf (factory) and amd64 (WSL), then publish
+	local s=$1 v=$2 dsc
+	dsc=$(ls $B/src/$s/*.dsc | head -1)
+	if [ "$(srcv carbonian-pi2 $s)" != "$v" ]; then
+		$B/mirror-add-bd.sh "$dsc" >/dev/null 2>&1
+		if $B/queue-one.sh $s; then $B/publish.sh; say "built $s $v for pi2"; did=1
+		else fail $s-pi2 $v "armhf build: $B/logs/$s.log"; fi
+	fi
+	if [ -z "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s), \$Version (% $v*)" | head -1)" ]; then
+		dsc=$(ls $B/src/$s/*.dsc | head -1)
+		if $B/build-amd64.sh "$dsc" >/dev/null; then
+			for d in $(ls $B/work-x86/*_"${v#*:}"_amd64.deb 2>/dev/null | grep -v dbgsym); do reprepro -b $R includedeb carbonian-x86 "$d"; done
+			say "built $s $v for x86"; did=1
+		else fail $s-x86 $v "amd64 build: $B/logs/sbuild-x86/"; fi
+	fi
+}
+
+# 1. the shell repository: one source per directory
+for dir in shell notify tray gears; do
+	c=~/src/shell/$dir/debian/changelog; [ -f $c ] || continue
+	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
+	failed $s $v && { say "skip $s $v (failed before)"; continue; }
+	[ "$(srcv carbonian-pi2 $s)" = "$v" ] && [ "$(listv carbonian-x86 $s)" = "$v" ] && continue
+	w=$(mktemp -d); git -C ~/src/shell archive HEAD $dir | tar x -C $w
+	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; build_both $s $v
+	else fail $s $v "dpkg-source"; fi
+	rm -rf $w
+done
+
+# 2. branding: when the carbonian repository moved
+h=$(git -C ~/src/carbonian rev-parse HEAD)
+if [ "$(cat $S/branding.head 2>/dev/null)" != "$h" ]; then
+	if (cd ~/src/carbonian && sh branding/build.sh >/dev/null 2>&1 && sh branding/build-x86.sh >/dev/null 2>&1); then
+		echo $h > $S/branding.head; say "branding at ${h:0:7}: built what was new"; did=1
+	else say "FAIL branding at ${h:0:7}"; fi
+fi
+
+# 3. packaging: Debian sources with Carbonian's patches
+for P in ~/src/packaging/patches/*/; do
+	s=$(basename $P); [ -f $P/REVISION ] || continue
+	case $s in *-0.18) continue ;; esac   # kept aside, not built
+	rev=$(cat $P/REVISION); tag=+carbonian$rev
+	pv=$(srcv carbonian-pi2 $s); xv=$(reprepro -b $R --list-format '${version}\n' -T dsc list carbonian-x86 $s | head -1)
+	case "$pv" in *$tag) case "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s)" | head -1)" in *$tag*) continue ;; esac ;; esac
+	failed $s $tag && { say "skip $s $tag (failed before)"; continue; }
+	# the source: fetched and patched by the factory's own scripts (queue-one.sh does both for armhf)
+	rmdir $B/locks/$s 2>/dev/null || true
+	mkdir -p $B/src/$s
+	ls $B/src/$s/*.dsc $B/src/$s/unpatched/*.dsc >/dev/null 2>&1 || sudo chroot $B/chroots/tools sh -c "cd /src/$s && apt-get source --only-source --download-only -q $s" >/dev/null 2>&1
+	if ! $B/apply-patches.sh $s >/dev/null 2>&1; then fail $s $tag "apply-patches"; continue; fi
+	v=$(awk '/^Version:/{print $2}' $(ls $B/src/$s/*$tag.dsc | head -1))
+	build_both $s $v
+done
+
+[ -s $st ] || say "nothing new"
+{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
+rm -f $st
+[ $did = 1 ] || [ ! -f $S/published.status ] || cmp -s $S/status.txt $S/published.status || true
+rsync -a $S/status.txt carbonian-nas:carbonian/www/carbonian/status.txt 2>/dev/null && cp $S/status.txt $S/published.status
+[ $did = 1 ] && rsync -a --delete $R/dists $R/pool carbonian-nas:carbonian/www/carbonian/
+echo "=== $(date -Is) sync done (did=$did)"
