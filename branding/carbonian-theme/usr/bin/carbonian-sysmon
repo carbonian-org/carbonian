@@ -1,0 +1,43 @@
+#!/bin/sh
+# The system monitor that the widgets ("system") and the hardware monitor panel run: btop, or htop
+# on a small machine. On a Pi 2, btop's redraws keep a core busy, and the terminal drawing them
+# another one.
+#   carbonian-sysmon [widget]   in the widgets pane
+#   carbonian-sysmon monitor    in the hardware monitor (carbonian-monitor), with its own
+#                               configuration in ~/.config/carbonian/monitor
+# The program: "program=auto|btop|htop|top" in ~/.config/carbonian/sysmon.conf or
+# /etc/carbonian/sysmon.conf. auto is btop, and htop when the machine has less than 2 GiB of memory.
+set -u
+mode=${1:-widget}
+program=auto
+for f in /etc/carbonian/sysmon.conf "${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/sysmon.conf"; do
+	[ -r "$f" ] || continue
+	v=$(sed -n 's/^[[:space:]]*program[[:space:]]*=[[:space:]]*\([a-z]*\).*/\1/p' "$f" | tail -1)
+	[ -n "$v" ] && program=$v
+done
+if [ "$program" = auto ]; then
+	mem=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+	if [ "${mem:-0}" -lt 2097152 ]; then program=htop; else program=btop; fi
+fi
+# a program that is not installed: the next one that is
+for p in "$program" btop htop top; do command -v "$p" >/dev/null 2>&1 && { program=$p; break; }; done
+
+cfg_dir=${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/monitor
+case "$mode:$program" in
+	monitor:btop)
+		# made from /etc/carbonian/monitor/btop.conf the first time; btop writes it when it quits
+		if [ ! -e "$cfg_dir/btop/btop.conf" ]; then
+			mkdir -p "$cfg_dir/btop"
+			[ -r /etc/carbonian/monitor/btop.conf ] && cp /etc/carbonian/monitor/btop.conf "$cfg_dir/btop/btop.conf"
+		fi
+		XDG_CONFIG_HOME=$cfg_dir exec btop ;;
+	monitor:htop)
+		mkdir -p "$cfg_dir"
+		XDG_CONFIG_HOME=$cfg_dir exec htop -d 20 ;;
+	widget:btop) exec btop --preset 0 ;;
+	# the widget is small: the tree and the meters fit it; a refresh every 3 s
+	widget:htop) exec htop -d 30 -t ;;
+	*:top) exec top -d 3 ;;
+esac
+printf 'No system monitor is installed (btop, htop or top).\n'
+exec sleep infinity
