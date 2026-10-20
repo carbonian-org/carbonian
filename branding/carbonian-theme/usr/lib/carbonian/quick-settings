@@ -30,16 +30,35 @@ def have(tool):
 
 # ---- the system, read ----
 
+_wifi_last = {'at': 0, 'v': None}   # the last answer that said "connected"
+
 def wifi():
     if not have('nmcli'):
         return None
-    on = run('nmcli', 'radio', 'wifi') == 'enabled'
-    ssid = ''
-    out = run('nmcli', '-t', '-f', 'ACTIVE,SSID', 'dev', 'wifi') or ''
-    for line in out.splitlines():
-        if line.startswith('yes:'):
-            ssid = line[4:]
-    return {'on': on, 'detail': ssid or ('not connected' if on else '')}
+    # the device's state, not the list of networks in range: that list is empty for a moment
+    # whenever a scan runs, which showed "not connected" on a connected machine
+    dev = run('nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device')
+    radio = run('nmcli', 'radio', 'wifi')
+    if dev is None or radio is None:   # NetworkManager busy or slow: what was known a moment ago
+        if _wifi_last['v'] is not None and time.time() - _wifi_last['at'] < 10:
+            return _wifi_last['v']
+        return {'on': radio == 'enabled', 'detail': ''}
+    on = radio == 'enabled'
+    detail = 'not connected' if on else ''
+    for line in dev.splitlines():
+        f = line.split(':', 3)
+        if len(f) == 4 and f[1] == 'wifi':
+            if f[2].startswith('connected') and f[3]:
+                detail = f[3].replace('\\:', ':')
+                break
+            if f[2].startswith('connecting'):
+                detail = 'connecting\u2026'
+    res = {'on': on, 'detail': detail}
+    if on and detail not in ('not connected', 'connecting\u2026', ''):
+        _wifi_last['at'], _wifi_last['v'] = time.time(), res
+    elif on and detail == 'not connected' and _wifi_last['v'] is not None and time.time() - _wifi_last['at'] < 4:
+        return _wifi_last['v']   # a drop shorter than a few seconds is not shown as one
+    return res
 
 def bluetooth():
     if not have('bluetoothctl'):
