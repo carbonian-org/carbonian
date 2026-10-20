@@ -35,6 +35,9 @@ zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
 zstyle ':completion:*:descriptions' format '%F{8}-- %d --%f'
 zstyle ':completion:*:warnings' format '%F{8}-- nothing --%f'
 
+# a mistyped command: "did you mean ... from deb ..." (command-not-found)
+[[ -r /etc/zsh_command_not_found ]] && . /etc/zsh_command_not_found
+
 # ---- keys (emacs style, plus the usual Home/End/Delete and Ctrl-arrows) ----
 bindkey -e
 bindkey '^[[H' beginning-of-line '^[[1~' beginning-of-line '^[[F' end-of-line '^[[4~' end-of-line
