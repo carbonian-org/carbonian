@@ -1,11 +1,11 @@
 Package: carbonian-desktop
-Version: 13.0+carbonian12
+Version: 13.0+carbonian13
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-release, carbonian-theme (>= 13.0+carbonian28), carbonian-zsh, carbonian-greet (>= 13.0+carbonian17),
  carbonian-shell (>= 0.20.1), carbonian-gears, foot (>= 1.21.0-2+carbonian1), fonts-jetbrains-mono,
  greetd, fastfetch, carbonian-rice, polkitd, libwlroots-0.20 (>= 0.20.2-1~carbonian13+1)
-Recommends: carbonian-survey
+Recommends: carbonian-survey, carbonian-sync
 Section: metapackages
 Priority: optional
 Description: the Carbonian experience

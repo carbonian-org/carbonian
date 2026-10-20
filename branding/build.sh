@@ -6,7 +6,8 @@
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
 python3 $D/palette/gen.py >/dev/null   # colours come from palette/palette.toml
-[ $# -gt 0 ] || set -- carbonian-release carbonian-theme carbonian-splash carbonian-greet carbonian-zsh
+# default: every package here (a directory with DEBIAN/control), carbonian-desktop last
+[ $# -gt 0 ] || set -- $(for c in $D/*/DEBIAN/control; do p=$(basename $(dirname $(dirname $c))); [ $p = carbonian-desktop ] || echo $p; done) carbonian-desktop
 for P in "$@"; do
   if [ $P = carbonian-desktop ]; then
     GNUPGHOME=/srv/build/carbonian/gnupg reprepro -b /srv/build/carbonian/repo includedeb carbonian-pi2 $($D/desktop-deb.sh armhf /srv/build/work)

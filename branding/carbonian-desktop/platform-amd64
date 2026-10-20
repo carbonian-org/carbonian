@@ -28,3 +28,5 @@ psmisc               # killall, pstree, fuser
 rsync
 uuid-runtime         # uuidgen
 xdg-user-dirs        # ~/Documents, ~/Downloads...
+# the kernel that keeps the firmware picture at boot (follows Debian: factory/x86/kernel)
+linux-image-carbonian

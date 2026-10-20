@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+	# the copy installed by hand on the Pi before this package (and the older obsian-sync)
+	for u in carbonian-sync obsian-sync; do
+		systemctl disable --now $u.timer >/dev/null 2>&1 || true
+		rm -f /etc/systemd/system/$u.service /etc/systemd/system/$u.timer /usr/local/sbin/$u
+	done
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	systemctl enable --now carbonian-sync.timer >/dev/null 2>&1 || true
+fi

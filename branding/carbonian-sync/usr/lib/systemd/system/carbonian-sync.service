@@ -1,0 +1,10 @@
+[Unit]
+Description=Carbonian: install what the factory published
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/carbonian/carbonian-sync
+Nice=10
+IOSchedulingClass=idle
