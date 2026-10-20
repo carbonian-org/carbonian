@@ -11,3 +11,15 @@ for h in /root /home/*; do
   cp /etc/skel/.zshrc "$h/.zshrc"
   chown --reference="$h" "$h/.zshrc"
 done
+# zsh is the Carbonian shell: new users get it (adduser, useradd), and people who still have bash,
+# the installer's default, are moved to it once, when this version first arrives
+if [ -f /etc/adduser.conf ]; then
+  sed -i 's|^#\?DSHELL=.*|DSHELL=/bin/zsh|' /etc/adduser.conf
+fi
+if [ -f /etc/default/useradd ]; then
+  sed -i 's|^#\? \?SHELL=.*|SHELL=/bin/zsh|' /etc/default/useradd
+fi
+if [ -z "${2:-}" ] || dpkg --compare-versions "$2" lt 13.0+carbonian3; then
+  getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $7 == "/bin/bash" { print $1 }' |
+    while read -r u; do chsh -s /bin/zsh "$u" || true; done
+fi
