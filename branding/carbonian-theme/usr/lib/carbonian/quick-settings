@@ -286,6 +286,7 @@ class Panel:
         self.state = {}
         self.read_at = 0
         self.armed = None       # an action asked once: the second Enter does it
+        self.pending = None     # a tile or slider whose change is being made: shown pressed at once
         self.hits = []          # (y, x0, x1, kind, index) for the mouse
 
     def read(self):
@@ -327,6 +328,9 @@ class Panel:
             body = curses.color_pair(1) | curses.A_BOLD if on else curses.color_pair(7)
             if st is None:
                 body = curses.color_pair(4)
+            if self.pending == i:   # pressed: the name inverted and the state a dots, until it is done
+                body = curses.color_pair(2) | curses.A_REVERSE | curses.A_BOLD
+                frame = curses.color_pair(2) | curses.A_BOLD
             s.addstr(y, x + 1, fit(f' {glyph}  {title} ', tw - 2), body)
             if st is None:
                 detail = 'unavailable'
@@ -334,6 +338,8 @@ class Panel:
                 detail = st.get('detail', '')
             else:
                 detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')
+            if self.pending == i:
+                detail = '\u2026'
             s.addstr(y + 1, x + 2, fit(detail, tw - 4), curses.color_pair(4 if st is None or not on else 7))
             if key in MORE and st is not None:
                 s.addstr(y, x + tw - 3, '\u203a', frame)
@@ -346,7 +352,7 @@ class Panel:
             st = self.state.get(key)
             focused = self.focus == idx
             s.addstr(y, lm, f' {glyph} ', curses.color_pair(2 if focused else 3))
-            s.addstr(y, lm + 4, f'{title:<11}', curses.color_pair(7) | (curses.A_BOLD if focused else 0))
+            s.addstr(y, lm + 4, f'{title:<11}', curses.color_pair(7) | (curses.A_BOLD if focused else 0) | (curses.A_REVERSE if self.pending == idx else 0))
             bx = lm + 16                  # the bar runs from here to the same right margin as the tiles
             bar = max(4, w - lm - 6 - bx)
             if st is None:
@@ -376,13 +382,23 @@ class Panel:
                 self.hits.append((y, y, x, x + len(text), 'action', k))
         s.refresh()
 
+    def press(self, idx):
+        # what was touched shows pressed at once: the change itself takes a moment (a program is run)
+        self.pending = idx
+        try:
+            self.draw()
+        except curses.error:
+            pass
+
     def act(self, idx):
         if idx < len(TILES):
             key = TILES[idx][0]
             if self.state.get(key) is not None:
+                self.press(idx)
                 toggle(key, self.state.get(key))
         elif idx < len(TILES) + len(SLIDERS):
             if SLIDERS[idx - len(TILES)][0] == 'volume':
+                self.press(idx)
                 mute()
         else:
             key = ACTIONS[idx - len(TILES) - len(SLIDERS)][0]
@@ -399,6 +415,7 @@ class Panel:
             elif key == 'poweroff':
                 run('systemctl', 'poweroff')
         self.read()
+        self.pending = None
 
     def more(self, idx):
         key = TILES[idx][0] if idx < len(TILES) else (SLIDERS[idx - len(TILES)][0] if idx < len(TILES) + len(SLIDERS) else None)
@@ -417,8 +434,12 @@ class Panel:
             key = SLIDERS[j][0]
             st = self.state.get(key)
             if st is not None:
-                slide(key, st['value'] + d)
+                new = max(0, min(100, st['value'] + d))
+                st['value'] = new   # the bar moves at once, the system follows
+                self.press(idx)
+                slide(key, new)
                 self.read()
+                self.pending = None
 
     def move(self, dy, dx):
         n = len(TILES)
@@ -455,8 +476,13 @@ class Panel:
                 elif kind == 'slider':
                     self.focus = len(TILES) + i
                     key = SLIDERS[i][0]
-                    slide(key, round((x - x0) * 100 / max(1, x1 - x0)))
+                    new = max(0, min(100, round((x - x0) * 100 / max(1, x1 - x0))))
+                    if self.state.get(key) is not None:
+                        self.state[key]['value'] = new   # the bar moves at once, the system follows
+                    self.press(len(TILES) + i)
+                    slide(key, new)
                     self.read()
+                    self.pending = None
                 else:
                     self.focus = len(TILES) + len(SLIDERS) + i
                     self.act(self.focus)
