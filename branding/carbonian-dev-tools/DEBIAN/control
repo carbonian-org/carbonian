@@ -1,0 +1,19 @@
+Package: carbonian-dev-tools
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-survey, grim, wl-clipboard, swaylock, wlrctl, wayland-utils, wev, libinput-tools, evtest,
+ python3-evdev, pciutils, usbutils, lshw, dmidecode, mesa-utils, vulkan-tools, alsa-utils, pipewire-bin,
+ rfkill, iw, nvme-cli, smartmontools, strace, lsof, tcpdump
+Recommends: openssh-server, stress-ng, sysstat, carbonian-devtools
+Section: devel
+Priority: optional
+Description: Carbonian's test and diagnostic tools, all at once
+ What it takes to test Carbonian on a machine and to find out why something does not work, in one
+ install: carbonian-survey (carbonian-hwcheck, the test battery), screen capture and clipboard
+ (grim, wl-clipboard), the lock the battery undoes (swaylock), window and protocol inspection
+ (wlrctl, wayland-info, wev), input (libinput, evtest, python3-evdev), and the hardware (pciutils,
+ usbutils, lshw, dmidecode, mesa-utils, vulkan-tools, alsa-utils, pipewire, rfkill, iw, nvme-cli,
+ smartmontools), plus strace, lsof and tcpdump. Recommends an SSH server (to test a machine from
+ another one: it listens as soon as it is installed), stress-ng and sysstat, and carbonian-devtools
+ (carbonian-cast, which streams the screen). Not part of the default system.
