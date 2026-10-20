@@ -1,10 +1,10 @@
 Package: carbonian-theme
-Version: 13.0+carbonian57
+Version: 13.0+carbonian58
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-release, kbd, console-setup, python3
 Recommends: xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, taskwarrior
-Suggests: tmux, btop, vit
+Suggests: tmux, btop, vit, htop
 Section: admin
 Priority: optional
 Description: Carbonian look and feel for the console and the shell

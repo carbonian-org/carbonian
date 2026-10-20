@@ -33,6 +33,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |
 | `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
 | `monitor/btop/btop.conf` | btop in the monitor panel | btop's own format (seeded from `/etc/carbonian/monitor/btop.conf`) |
+| `monitor/htop/htoprc` | htop in the monitor panel | htop's own format (seeded from `/etc/carbonian/monitor/htoprc`; `color_scheme=7` is Carbonian's, from the palette) |
 | `palettes/*.toml`, `palette` | the colours of everything | `carbonian-palette` |
 | `tmux.conf` | the status line and tmux | tmux's own; `~/.tmux.conf` after it |
 | `~/.taskrc`, `~/.vit/` | the TODO widget | Taskwarrior's and VIT's own |

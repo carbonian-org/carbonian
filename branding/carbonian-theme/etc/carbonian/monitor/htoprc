@@ -1,0 +1,36 @@
+# htop for the Carbonian hardware monitor (a click on the figures in the status line). htop's own format;
+# copied to ~/.config/carbonian/monitor/htop/htoprc the first time, and htop writes that copy when
+# you change a setting inside it (F2): it is yours from then on.
+#
+# htop draws with the terminal's 16 colours, which are the palette's, so the palette decides them.
+# color_scheme: 0 default, 1 monochromatic, 2 black on white, 3 light terminal, 4 midnight commander,
+# 5 black night, 6 broken gray, 7 Carbonian (the palette's accent: Carbonian's htop patch).
+htop_version=3.4.1
+config_reader_min_version=3
+color_scheme=7
+enable_mouse=1
+delay=15
+hide_function_bar=0
+header_margin=1
+header_layout=two_50_50
+# the machine at the top: every core and the temperature, memory, load
+column_meters_0=LeftCPUs2 Memory Swap
+column_meter_modes_0=1 1 1
+column_meters_1=RightCPUs2 Tasks LoadAverage Uptime Battery
+column_meter_modes_1=1 2 2 2 1
+show_cpu_usage=1
+show_cpu_frequency=1
+show_cpu_temperature=1
+degree_fahrenheit=0
+detailed_cpu_time=0
+cpu_count_from_one=0
+account_guest_in_cpu_meter=0
+# the processes
+hide_kernel_threads=1
+hide_userland_threads=0
+shadow_other_users=1
+show_program_path=0
+highlight_base_name=1
+highlight_megabytes=1
+highlight_threads=1
+tree_view=0

@@ -32,8 +32,12 @@ case "$mode:$program" in
 		fi
 		XDG_CONFIG_HOME=$cfg_dir exec btop ;;
 	monitor:htop)
-		mkdir -p "$cfg_dir"
-		XDG_CONFIG_HOME=$cfg_dir exec htop -d 20 ;;
+		# made from /etc/carbonian/monitor/htoprc the first time; htop writes it when it changes
+		if [ ! -e "$cfg_dir/htop/htoprc" ]; then
+			mkdir -p "$cfg_dir/htop"
+			[ -r /etc/carbonian/monitor/htoprc ] && cp /etc/carbonian/monitor/htoprc "$cfg_dir/htop/htoprc"
+		fi
+		XDG_CONFIG_HOME=$cfg_dir exec htop ;;
 	widget:btop) exec btop --preset 0 ;;
 	# the widget is small: the tree and the meters fit it; a refresh every 3 s
 	widget:htop) exec htop -d 30 -t ;;
