@@ -1,0 +1,152 @@
+#!/usr/bin/python3
+# A Carbonian widget: "about this computer", as a card and not a table: a small crystal with the
+# system's name and versions, then the machine in a few lines of prose (the model, the chip, the
+# graphics, the kernel), the network, and whether updates wait. Only the terminal's ANSI colours,
+# so the palette decides them.   widget-about [--once]
+import glob, os, re, shutil, signal, subprocess, sys, threading, time
+
+A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
+WARN = "\033[33m"
+woke = threading.Event()
+resized = [False]
+def _winch(*a):
+    resized[0] = True
+    woke.set()
+signal.signal(signal.SIGWINCH, _winch)
+
+_prev = []
+def paint(lines, full=False):   # only the lines that changed, in one synchronized update
+    global _prev
+    if full:
+        _prev = []
+    buf = ["\033[?2026h\033[?25l"]
+    if not _prev:
+        buf.append("\033[2J")
+    for i, line in enumerate(lines):
+        if i < len(_prev) and _prev[i] == line:
+            continue
+        buf.append(f"\033[{i + 1};1H{line}\033[K")
+    if len(_prev) > len(lines):
+        buf.append(f"\033[{len(lines) + 1};1H\033[J")
+    buf.append("\033[?2026l")
+    sys.stdout.write("".join(buf))
+    sys.stdout.flush()
+    _prev = list(lines)
+
+def run(*cmd, timeout=4):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+def first(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+def pkg_version(name):
+    return run("dpkg-query", "-W", "-f=${Version}", name)
+
+def clean_chip(name):
+    name = re.sub(r"\((R|TM|tm|r)\)", "", name)
+    name = re.sub(r"\s+@.*$", "", name)
+    name = re.sub(r"\b(Intel|Core|CPU|Processor)\b\s*", "", name)
+    return re.sub(r"\s+", " ", name).strip()
+
+def machine():
+    m = {}
+    m["model"] = first("/sys/class/dmi/id/product_name") or first("/proc/device-tree/model").strip("\0")
+    chip = ""
+    for line in first("/proc/cpuinfo").splitlines():
+        if line.startswith("model name"):
+            chip = clean_chip(line.split(":", 1)[1])
+            break
+    m["chip"] = chip or first("/proc/device-tree/model")
+    m["threads"] = os.cpu_count() or 0
+    mem = 0
+    for line in first("/proc/meminfo").splitlines():
+        if line.startswith("MemTotal"):
+            mem = int(line.split()[1]) / 1024 / 1024
+    m["mem"] = mem
+    gpu = run("nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader")
+    if gpu:
+        name, _, drv = gpu.partition(",")
+        name = name.strip().replace("NVIDIA ", "").replace("GeForce ", "")
+        m["gpu"] = f"{name} · NVIDIA {drv.strip().split('.')[0]}"
+    else:
+        m["gpu"] = ""
+    m["kernel"] = run("uname", "-r")
+    s = int(float(first("/proc/uptime").split()[0] or 0))
+    d, h, mi = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    m["up"] = (f"{d}d " if d else "") + (f"{h}h " if h else "") + f"{mi} min"
+    m["pkgs"] = len(run("dpkg-query", "-f", ".\n", "-W", timeout=8).splitlines())
+    m["shell"] = pkg_version("carbonian-shell")
+    m["theme"] = pkg_version("carbonian-theme").split("carbonian")[-1]
+    m["debian"] = first("/etc/debian_version")
+    return m
+
+def network():
+    out = run("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")
+    conn = dev = ""
+    for line in out.splitlines():
+        f = line.split(":", 3)
+        if len(f) == 4 and f[2].startswith("connected") and f[1] in ("wifi", "ethernet") and f[3]:
+            dev, conn = f[0], f[3].replace("\\:", ":")
+            break
+    ip = (run("hostname", "-I").split() or [""])[0]
+    return dev, conn, ip
+
+_updates = {"at": 0, "n": None}
+def updates():
+    if time.time() - _updates["at"] > 600:   # every ten minutes: apt is not quick
+        out = run("apt", "list", "--upgradable", timeout=20)
+        _updates["n"] = max(0, len([l for l in out.splitlines() if "/" in l]))
+        _updates["at"] = time.time()
+    return _updates["n"]
+
+CRYSTAL = ["   ╱╲   ", "  ╱ ◆╲  ", "  ╲  ╱  ", "   ╲╱   "]
+
+def draw():
+    cols, rows = shutil.get_terminal_size((60, 15))
+    m = machine()
+    dev, conn, ip = network()
+    n = updates()
+    sep = f" {D}·{R} "
+    head = [
+        f"{A}{B}Carbonian 13{R}",
+        f"{D}Debian {m['debian'].split('.')[0]}{sep}shell {m['shell']}{sep}theme {m['theme']}{R}",
+        f"{m['model']}",
+        f"{D}up {m['up']}{sep}{m['pkgs']} packages{R}",
+    ]
+    lines = [""]
+    for i in range(4):
+        lines.append(f"  {A}{CRYSTAL[i]}{R}  {head[i]}")
+    lines.append("")
+    chip = f"{m['chip']}{sep}{m['threads']} threads{sep}{m['mem']:.1f} GiB"
+    lines.append(f"  {chip}")
+    if m["gpu"]:
+        lines.append(f"  {m['gpu']}")
+    lines.append(f"  {D}Linux {m['kernel']}{R}")
+    lines.append("")
+    if conn or ip:
+        net = sep.join(x for x in (conn, ip) if x)
+        lines.append(f"  {net}")
+    if n is not None:
+        lines.append(f"  {A}up to date{R}" if n == 0 else f"  {WARN}{n} update{'s' if n != 1 else ''} waiting{R}")
+    paint(lines[:rows], full=resized[0])
+    resized[0] = False
+
+def main():
+    once = "--once" in sys.argv
+    while True:
+        draw()
+        if once:
+            return
+        woke.wait(30)
+        woke.clear()
+
+if __name__ == "__main__":
+    main()
