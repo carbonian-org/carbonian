@@ -95,9 +95,12 @@ def bar():
 def palette():
     if not have('carbonian-palette'):
         return None
-    listing = (run('carbonian-palette', 'list') or '').splitlines()
-    names = [l[2:].split()[0] for l in listing if len(l) > 2]
-    labels = {l[2:].split()[0]: ' '.join(l[2:].split()[1:]) for l in listing if len(l) > 2}
+    # lines look like "  forest   Forest" and "* wine   Wine" (the one in use is starred); run() strips
+    # the output, so the first line has lost its two leading spaces: go by words, not by columns
+    rows = [l.replace('*', ' ', 1).split() for l in (run('carbonian-palette', 'list') or '').splitlines()]
+    rows = [r for r in rows if r]
+    names = [r[0] for r in rows]
+    labels = {r[0]: ' '.join(r[1:]) for r in rows}
     cur = run('carbonian-palette', 'current')
     if not cur or not names:
         return None
@@ -277,6 +280,9 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night)]
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
 COLS = 3                # tiles per row
+# tiles that choose among several values (Enter takes the next): not on or off, so they are not
+# drawn like a tile that is off (grey, which read as disabled)
+SELECTORS = ('power', 'bar', 'palette', 'display', 'scale')
 ACTIONS = [('logout', 'log out'), ('reboot', 'restart'), ('poweroff', 'power off')]
 
 class Panel:
@@ -325,7 +331,10 @@ class Panel:
             s.addstr(y + 1, x, '\u2502', frame)
             s.addstr(y + 1, x + tw - 1, '\u2502', frame)
             s.addstr(y + 2, x, '\u2570' + '\u2500' * (tw - 2) + '\u256f', frame)
+            selector = key in SELECTORS and st is not None
             body = curses.color_pair(1) | curses.A_BOLD if on else curses.color_pair(7)
+            if selector:   # its name bold in the plain colour, its value in the accent
+                body = curses.color_pair(7) | curses.A_BOLD
             if st is None:
                 body = curses.color_pair(4)
             if self.pending == i:   # pressed: the name inverted and the state a dots, until it is done
@@ -340,7 +349,8 @@ class Panel:
                 detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')
             if self.pending == i:
                 detail = '\u2026'
-            s.addstr(y + 1, x + 2, fit(detail, tw - 4), curses.color_pair(4 if st is None or not on else 7))
+            s.addstr(y + 1, x + 2, fit(detail, tw - 4),
+                     curses.color_pair(1 if selector else 4 if st is None or not on else 7))
             if key in MORE and st is not None:
                 s.addstr(y, x + tw - 3, '\u203a', frame)
             self.hits.append((y, y + 2, x, x + tw, 'tile', i))
