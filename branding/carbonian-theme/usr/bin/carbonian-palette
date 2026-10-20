@@ -69,6 +69,16 @@ def handles(pid, sig):
     return False
 
 
+def signal_comm(comm, sig):
+    """Send sig to every process called comm (what pkill -x does), reading /proc: no tool, no fork"""
+    for d in glob.glob('/proc/[0-9]*'):
+        try:
+            if open(f'{d}/comm').read().strip() == comm:
+                os.kill(int(os.path.basename(d)), sig)
+        except (OSError, ValueError):
+            pass   # gone meanwhile, or somebody else's
+
+
 def refresh(pal):
     # the consoles: one palette for all of them
     if os.path.exists('/dev/tty1'):
@@ -95,9 +105,9 @@ def refresh(pal):
             except OSError:
                 pass
     # btop reads its theme again on SIGUSR2
-    subprocess.run(['pkill', '-USR2', '-x', 'btop'], stderr=subprocess.DEVNULL)
+    signal_comm('btop', signal.SIGUSR2)
     # neovim takes its scheme again on SIGUSR1 (carbonian-theme's site plugin)
-    subprocess.run(['pkill', '-USR1', '-x', 'nvim'], stderr=subprocess.DEVNULL)
+    signal_comm('nvim', signal.SIGUSR1)
     # the compositors (and the login screen) read the palette again: "palette" on their control
     # socket (carbonian-ctl); one from before the socket on SIGRTMIN+3, if it catches it (one from
     # before palettes would die of it)

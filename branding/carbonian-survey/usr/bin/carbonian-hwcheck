@@ -26,6 +26,18 @@ def say(check, result, detail=''):
     print(f'[{mark}] {check}' + (f': {detail}' if detail else ''), flush=True)
 
 
+def pids_of(comm):
+    """pids of the processes called comm, from /proc (what pgrep -x does)"""
+    out = []
+    for d in glob.glob('/proc/[0-9]*'):
+        try:
+            if open(f'{d}/comm').read().strip() == comm:
+                out.append(int(os.path.basename(d)))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
 def run(*cmd, timeout=10):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -226,7 +238,7 @@ def session(full, lock):
                        stderr=subprocess.DEVNULL, start_new_session=True)   # it stays to serve the paste
         rc, out, _ = run('wl-paste', '--no-newline')
         say('clipboard', 'pass' if out == token else 'fail', 'wl-copy and back' if out == token else f'got "{out[:40]}"')
-    ime = run('pgrep', '-x', 'fcitx5')[0] == 0
+    ime = bool(pids_of('fcitx5'))
     say('input method', 'info', 'fcitx5 running' if ime else 'none running')
     if not full or not on:
         return c
@@ -320,7 +332,8 @@ def session(full, lock):
                 return c
             locked = wait_for(lambda: ctl('dnd') == 'error: locked', 6)
             time.sleep(1)
-            run('pkill', '-USR1', '-x', 'swaylock')
+            for pid in pids_of('swaylock'):   # its own signal: unlocks without a password
+                os.kill(pid, signal.SIGUSR1)
             unlocked = wait_for(lambda: ctl('dnd').startswith('ok'), 6)
             say('lock', 'pass' if locked and unlocked else 'fail',
                 'locked and back' if locked and unlocked else ('did not lock' if not locked else 'did not come back: unlock by hand'))
