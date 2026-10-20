@@ -1,0 +1,19 @@
+#!/bin/sh
+# waits for the login screen (the greeter's carbonian-shell, user _greetd) and types the script:
+# the lines before "\p" (the user name, a wrong password), then, once greetd has turned that
+# password down and the login screen asks again, the rest (the right one)
+S=/etc/carbonian/autologin-test
+[ -f $S ] || exit 0
+for i in $(seq 1 120); do
+	pgrep -u _greetd -x carbonian-shell >/dev/null && break
+	sleep 0.5
+done
+sleep 3   # its fade in
+since=$(date '+%Y-%m-%d %H:%M:%S')
+sed '/^.p$/,$d' $S | /usr/lib/carbonian/carbonian-type
+for i in $(seq 1 60); do
+	journalctl --since "$since" -u greetd -q --no-pager | grep -q 'authentication error' && break
+	sleep 0.25
+done
+sleep 1.5   # the error shown, the password field back
+sed '1,/^.p$/d' $S | /usr/lib/carbonian/carbonian-type

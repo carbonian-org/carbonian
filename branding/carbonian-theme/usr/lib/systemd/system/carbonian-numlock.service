@@ -1,0 +1,11 @@
+[Unit]
+Description=Carbonian: Num Lock on in the text consoles
+After=systemd-vconsole-setup.service
+ConditionPathExists=!/etc/carbonian/numlock-off
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for t in /dev/tty[1-6]; do setleds -D +num < $t; done'
+
+[Install]
+WantedBy=multi-user.target

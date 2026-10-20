@@ -1,0 +1,6 @@
+carbonian-rec: records the screen from before systemd to the shutdown, on real hardware (Intel GPUs:
+kmsgrab through the VA driver, the console through /dev/fb0 while fbcon owns the screen; every frame
+stamped with the uptime and the screen's owner). Never takes DRM master (rec-nomaster.so).
+  sh install.sh && carbonian-rec on      (from the next boot; off to stop)
+  window.sh DIR OUT FROM TO [FPS]        contact sheets between two uptimes
+Not packaged yet: carbonian-devtools is the place.

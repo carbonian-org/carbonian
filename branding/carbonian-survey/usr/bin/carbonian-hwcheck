@@ -1,0 +1,376 @@
+#!/usr/bin/python3
+"""carbonian-hwcheck: test what this machine does under carbonian-shell, and write a report.
+
+The battery run on the Dell during development, as a script. Run it inside a Carbonian session:
+it drives the shell through carbonian-ctl, looks at the screens with grim, and puts every setting
+it touches back as it was.
+
+  carbonian-hwcheck              the whole battery (about a minute; the screens blink)
+  carbonian-hwcheck --quick      only what changes nothing on screen (the machine, caps, a capture)
+  carbonian-hwcheck --no-lock    everything but the lock (the lock is undone with swaylock's SIGUSR1)
+  carbonian-hwcheck --out DIR    where the report goes (default ~/.cache/carbonian/hwcheck/DATE)
+
+The report is report.txt (to read), report.json (for the test drive and carbonian-survey) and
+the screenshots taken. Nothing leaves the machine: sending is carbonian-survey's job, on a yes.
+Exit status: the number of checks that failed (0: all passed or were skipped).
+"""
+import argparse, glob, json, os, re, shutil, signal, subprocess, sys, time
+
+RESULTS = []          # {"check", "result": pass|fail|skip|info, "detail"}
+SHOTS = []
+
+
+def say(check, result, detail=''):
+    RESULTS.append({'check': check, 'result': result, 'detail': detail})
+    mark = {'pass': ' ok ', 'fail': 'FAIL', 'skip': 'skip', 'info': 'info'}[result]
+    print(f'[{mark}] {check}' + (f': {detail}' if detail else ''), flush=True)
+
+
+def run(*cmd, timeout=10):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout.strip(), p.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, '', str(e)
+
+
+def ctl(*words):
+    rc, out, err = run('carbonian-ctl', *words)
+    return out or err or 'error: no answer'   # carbonian-ctl prints the shell's "error: ..." on stderr
+
+
+def read(path, default=''):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+# --- the screens, as the shell sees them and as grim captures them
+
+def caps():
+    """{'renderer', 'explicit-sync', 'colour-transform', 'screens': [{name, w, h, hz, scale, gamma, vrr, internal, on}]}"""
+    line = ctl('caps')
+    if not line.startswith('ok '):
+        return None
+    c = {}
+    for kv in line[3:].split(' '):
+        k, _, v = kv.partition('=')
+        c[k] = v
+    screens = []
+    for s in filter(None, c.get('screens', '').split(',')):
+        f = s.split(':')
+        m = re.match(r'(\d+)x(\d+)@(\d+)', f[1])
+        screens.append({'name': f[0], 'w': int(m[1]), 'h': int(m[2]), 'hz': int(m[3]),
+                        'scale': float(f[2][5:]), 'gamma': int(f[3][5:]), 'vrr': f[4] == 'vrr-yes',
+                        'internal': f[5] == 'internal', 'on': f[6] == 'on'})
+    c['screens'] = screens
+    return c
+
+
+def capture(screen, name=None):
+    """grim one screen as PPM: (width, height, mean brightness, spread, rgb means) or None.
+    With a name, a PNG is kept for the report too."""
+    try:
+        data = subprocess.run(['grim', '-o', screen, '-t', 'ppm', '-'], capture_output=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+(\d+)\s', data)
+    if not m:
+        return None
+    w, h = int(m[1]), int(m[2])
+    px = data[m.end():]
+    step = max(3, (len(px) // 3 // 20000) * 3)   # about 20000 pixels are plenty
+    r = px[0::step][:20000]; g = px[1::step][:20000]; b = px[2::step][:20000]
+    n = max(1, min(len(r), len(g), len(b)))
+    lum = [(r[i] + g[i] + b[i]) / 3 for i in range(n)]
+    mean = sum(lum) / n
+    spread = (sum((v - mean) ** 2 for v in lum) / n) ** 0.5
+    if name and OUT:
+        path = os.path.join(OUT, f'{name}.png')
+        if run('grim', '-o', screen, path)[0] == 0:
+            SHOTS.append(os.path.basename(path))
+    stride = w * 3   # each row's hash: a sheet's thin lines and text change whole rows
+    rows = [hash(px[y * stride:(y + 1) * stride]) for y in range(h)]
+    return {'w': w, 'h': h, 'mean': mean, 'spread': spread, 'rows': rows}
+
+
+def drawn(cap):
+    """something on it: not one flat colour"""
+    return cap is not None and cap['spread'] > 2
+
+
+def changed(a, b):
+    """a tenth of the rows or more differ (a clock ticking in the status line is not enough)"""
+    if a is None or b is None or len(a['rows']) != len(b['rows']):
+        return a is not b
+    diff = sum(1 for x, y in zip(a['rows'], b['rows']) if x != y)
+    return diff > len(a['rows']) // 10
+
+
+def wait_for(pred, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.2)
+    return pred()
+
+
+# --- the machine (read only)
+
+def machine():
+    info = {}
+    info['model'] = ' '.join(filter(None, (read('/sys/class/dmi/id/sys_vendor'), read('/sys/class/dmi/id/product_name')))) \
+        or read('/proc/device-tree/model').rstrip('\0')
+    info['kernel'] = os.uname().release
+    info['arch'] = os.uname().machine
+    osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?', read('/etc/os-release'), re.M))
+    info['os'] = osr.get('PRETTY_NAME', '')
+    say('machine', 'info', f"{info['model'] or 'unknown'}; {info['os']}; {info['kernel']}")
+    gpus = []
+    for card in sorted(glob.glob('/sys/class/drm/card[0-9]')):
+        dev = os.path.join(card, 'device')
+        drv = os.path.basename(os.path.realpath(os.path.join(dev, 'driver'))) if os.path.exists(os.path.join(dev, 'driver')) else '-'
+        vid, pid = read(os.path.join(dev, 'vendor')), read(os.path.join(dev, 'device'))
+        vendor = {'0x8086': 'Intel', '0x10de': 'NVIDIA', '0x1002': 'AMD', '0x1af4': 'virtio', '0x15ad': 'VMware', '0x80ee': 'VirtualBox'}.get(vid, vid or 'platform')
+        gpus.append({'card': os.path.basename(card), 'vendor': vendor, 'id': f'{vid[2:]}:{pid[2:]}' if vid else '', 'driver': drv})
+    info['gpus'] = gpus
+    say('GPUs', 'info', '; '.join(f"{g['card']} {g['vendor']} {g['id']} ({g['driver']})" for g in gpus) or 'none found')
+    if any(g['driver'] == 'nvidia' for g in gpus):
+        v = read('/sys/module/nvidia/version')
+        say('NVIDIA driver', 'info', v)
+        rc, out, _ = run('nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader')
+        say('nvidia-smi', 'pass' if rc == 0 else 'fail', out or 'did not answer')
+    if shutil.which('carbonian-gpu-driver'):
+        rc, out, _ = run('carbonian-gpu-driver', 'status')
+        say('carbonian-gpu-driver', 'info', out.replace('\n', '; ')[:200])
+    if shutil.which('vulkaninfo'):
+        rc, out, _ = run('vulkaninfo', '--summary', timeout=20)
+        names = re.findall(r'deviceName\s*=\s*(.+)', out)
+        say('Vulkan', 'info' if rc == 0 else 'skip', ', '.join(n.strip() for n in names) or 'no device')
+    if shutil.which('eglinfo'):
+        rc, out, _ = run('eglinfo', '-B', timeout=20)
+        r = re.findall(r'OpenGL ES profile renderer: (.+)', out)
+        say('EGL', 'info', ', '.join(sorted(set(r))) or 'no renderer reported')
+    devs = read('/proc/bus/input/devices')
+    kinds = []
+    for block in devs.split('\n\n'):
+        name = (re.search(r'N: Name="([^"]*)"', block) or [None, ''])[1].lower()
+        props = re.search(r'B: PROP=(\w+)', block)
+        prop = int(props[1], 16) if props else 0
+        if 'touchpad' in name or prop & 0x1 and 'pen' not in name:
+            kinds.append('touchpad')
+        elif 'pen' in name or 'stylus' in name or 'wacom' in name:
+            kinds.append('pen')
+        elif 'touchscreen' in name or prop & 0x2:
+            kinds.append('touchscreen')
+        elif 'keyboard' in name:
+            kinds.append('keyboard')
+    info['input'] = sorted(set(kinds))
+    say('input devices', 'info', ', '.join(info['input']) or 'none recognised')
+    bats = glob.glob('/sys/class/power_supply/BAT*')
+    if bats:
+        b = bats[0]
+        full, design = read(f'{b}/energy_full') or read(f'{b}/charge_full'), read(f'{b}/energy_full_design') or read(f'{b}/charge_full_design')
+        health = f', {int(full) * 100 // int(design)}% of design' if full.isdigit() and design.isdigit() and int(design) else ''
+        say('battery', 'info', f"{read(f'{b}/capacity')}% {read(f'{b}/status').lower()}{health}")
+    bl = glob.glob('/sys/class/backlight/*')
+    if bl:
+        say('backlight', 'info', f"{os.path.basename(bl[0])}: {read(bl[0] + '/brightness')}/{read(bl[0] + '/max_brightness')}")
+    lid = glob.glob('/proc/acpi/button/lid/*/state')
+    if lid:
+        say('lid switch', 'info', read(lid[0]).split()[-1])
+    nets = [os.path.basename(n) for n in glob.glob('/sys/class/net/*') if os.path.exists(n + '/wireless')]
+    say('Wi-Fi', 'info', ', '.join(nets) or 'none')
+    say('Bluetooth', 'info', 'present' if glob.glob('/sys/class/bluetooth/hci*') else 'none')
+    if shutil.which('wpctl'):
+        rc, out, _ = run('wpctl', 'inspect', '@DEFAULT_AUDIO_SINK@')
+        n = re.search(r'node\.description = "([^"]*)"', out)
+        say('audio output', 'info' if rc == 0 else 'fail', n[1] if n else 'no default sink')
+    return info
+
+
+# --- the session
+
+def session(full, lock):
+    st = ctl('state')
+    if not st.startswith('ok session'):
+        say('session', 'fail', f'carbonian-shell answers "{st}": run this inside a Carbonian session')
+        return None
+    if ctl('dnd') == 'error: locked':
+        say('session', 'fail', 'the session is locked: unlock it and run this again')
+        return None
+    say('session', 'pass', 'carbonian-shell answers')
+    if ctl('power') == 'ok off':   # idle turned the screens off: on again to look at them
+        ctl('power', 'on')
+        time.sleep(3)
+        say('screens', 'info', 'were off (idle), turned on')
+    c = caps()
+    if c is None:
+        say('caps', 'fail', 'carbonian-shell has no caps (older than 0.24.1)')
+        return None
+    say('renderer', 'info', f"{c['renderer']}; explicit sync {c['explicit-sync']}; colour transform {c['colour-transform']}")
+    for s in c['screens']:
+        say(f"screen {s['name']}", 'info', f"{s['w']}x{s['h']}@{s['hz']} scale {s['scale']:g} gamma {s['gamma']} "
+            f"vrr {'yes' if s['vrr'] else 'no'} {'internal' if s['internal'] else 'external'} {'on' if s['on'] else 'off'}")
+    on = [s['name'] for s in c['screens'] if s['on']]
+    for name in on:
+        cap = capture(name, f'screen-{name}')
+        say(f'capture {name}', 'pass' if drawn(cap) else 'fail',
+            f"{cap['w']}x{cap['h']}" if cap else 'grim got nothing (screencopy)')
+    if shutil.which('wl-copy') and shutil.which('wl-paste'):
+        token = f'carbonian-hwcheck {os.getpid()}'
+        subprocess.run(['wl-copy', token], timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, start_new_session=True)   # it stays to serve the paste
+        rc, out, _ = run('wl-paste', '--no-newline')
+        say('clipboard', 'pass' if out == token else 'fail', 'wl-copy and back' if out == token else f'got "{out[:40]}"')
+    ime = run('pgrep', '-x', 'fcitx5')[0] == 0
+    say('input method', 'info', 'fcitx5 running' if ime else 'none running')
+    if not full or not on:
+        return c
+
+    restore = {'anim': ctl('animations').split()[-1], 'night': ctl('night').split()[1:3], 'idle': ctl('idle').split()[-1],
+               'display': ctl('display').split()[1], 'scales': {s['name']: s['scale'] for s in c['screens']}}
+    ctl('idle', 'off')   # no idle lock in the middle of the battery
+    try:
+        # the sheets and the overview, at each animation speed, looked for on every screen lit
+        snap = lambda tag=None: {n: capture(n, f'{tag}-{n}' if tag else None) for n in on}
+        moved = lambda a, b: [n for n in on if changed(a[n], b[n])]
+        base = snap()
+        for mode in ('normal', 'fast', 'reduced', 'off'):
+            ctl('animations', mode)
+            bad = []
+            for sheet in ('widgets', 'drawer', 'quick', 'launcher', 'overview'):
+                if not ctl(sheet, 'open').startswith('ok'):
+                    bad.append(f'{sheet} did not open'); continue
+                time.sleep(0.9)
+                shot = snap(f'{sheet}' if mode == 'normal' else None)
+                if not (f'{sheet}=1' in ctl('state') and moved(base, shot)):
+                    bad.append(f'{sheet} not seen')
+                ctl(sheet, 'close')
+                time.sleep(0.9)
+                if f'{sheet}=0' not in ctl('state'):
+                    bad.append(f'{sheet} did not close')
+            left = moved(base, snap())
+            if left:
+                bad.append(f"{', '.join(left)} did not come back as it was")
+            say(f'sheets and overview ({mode})', 'fail' if bad else 'pass', '; '.join(bad))
+        ctl('animations', restore['anim'])
+
+        # scaling: one step up on each screen, then back
+        for s in [s for s in c['screens'] if s['on']]:
+            r = ctl('scale', s['name'], 'next')
+            time.sleep(1)
+            c2 = caps()
+            now = next((x['scale'] for x in (c2 or {}).get('screens', []) if x['name'] == s['name']), None)
+            ok = r.startswith('ok') and now is not None and abs(now - s['scale']) > 0.01
+            cap = capture(s['name'], f"scale-{s['name']}")
+            say(f"scale {s['name']}", 'pass' if ok and drawn(cap) else 'fail', f"{s['scale']:g} -> {now:g}" if now else r)
+            ctl('scale', s['name'], f"{s['scale']:g}")
+            time.sleep(1)
+
+        # screen modes, with two or more screens
+        if len(c['screens']) > 1:
+            every = sorted(x['name'] for x in c['screens'])
+            inner = sorted(x['name'] for x in c['screens'] if x['internal'])
+            outer = sorted(x['name'] for x in c['screens'] if not x['internal'])
+            for mode in ('mirror', 'external', 'internal', 'extend'):
+                want = {'external': outer or every, 'internal': inner or every}.get(mode, every)
+                r = ctl('display', mode)
+                time.sleep(3)
+                lit = sorted(x['name'] for x in (caps() or {}).get('screens', []) if x['on'])
+                caps_ok = all(drawn(capture(n, f'display-{mode}-{n}')) for n in lit)
+                say(f'display {mode}', 'pass' if r.startswith('ok') and lit == want and caps_ok else 'fail',
+                    f"on: {', '.join(lit) or 'none'}" + ('' if lit == want else f"; expected {', '.join(want)}"))
+            ctl('display', restore['display'])
+            time.sleep(3)
+        else:
+            say('display modes', 'skip', 'one screen')
+
+        # screens off and on (what idle does), the layout kept
+        ctl('power', 'off')
+        time.sleep(2)
+        off = [x['name'] for x in (caps() or {}).get('screens', []) if x['on']]
+        ctl('power', 'on')
+        time.sleep(3)
+        back = [x['name'] for x in (caps() or {}).get('screens', []) if x['on']]
+        ok = not off and sorted(back) == sorted(on) and all(drawn(capture(n)) for n in back)
+        say('screens off and on', 'pass' if ok else 'fail', f"off: {', '.join(off) or 'all'}; back: {', '.join(back) or 'none'}")
+
+        # night light: the shell takes it; whether it shows is the gamma table's (or Vulkan's)
+        r = ctl('night', 'on', '3400')
+        time.sleep(1.5)
+        for s in [s for s in c['screens'] if s['on']]:
+            way = 'gamma table' if s['gamma'] else 'renderer' if c['colour-transform'] == 'yes' else None
+            say(f"night light {s['name']}", 'info' if way else 'skip',
+                f'by the {way} (not visible in a capture: look at the screen)' if way else 'no gamma table and a renderer without colour transforms')
+        ctl('night', restore['night'][0], restore['night'][1])
+
+        # stay awake and back
+        a, b = ctl('idle', 'on'), ctl('idle', 'off')
+        say('idle switch', 'pass' if a == 'ok on' and b == 'ok off' else 'fail', f'{a}; {b}')
+
+        # the lock, undone by swaylock's own signal (no password typed)
+        if lock and shutil.which('swaylock'):
+            r = ctl('lock')
+            if r != 'ok locking':   # someone else's lock (idle came): never undone from here
+                say('lock', 'fail', f'"{r}": locked already, unlock by hand')
+                return c
+            locked = wait_for(lambda: ctl('dnd') == 'error: locked', 6)
+            time.sleep(1)
+            run('pkill', '-USR1', '-x', 'swaylock')
+            unlocked = wait_for(lambda: ctl('dnd').startswith('ok'), 6)
+            say('lock', 'pass' if locked and unlocked else 'fail',
+                'locked and back' if locked and unlocked else ('did not lock' if not locked else 'did not come back: unlock by hand'))
+        else:
+            say('lock', 'skip', '--no-lock' if not lock else 'swaylock is not installed')
+    finally:
+        ctl('idle', restore['idle'] if restore['idle'] in ('on', 'off') else 'on')
+        ctl('animations', restore['anim'])
+        ctl('night', restore['night'][0], restore['night'][1])
+        ctl('display', restore['display'])
+        for name, sc in restore['scales'].items():
+            ctl('scale', name, f'{sc:g}')
+        for sheet in ('widgets', 'drawer', 'quick', 'launcher', 'overview'):
+            ctl(sheet, 'close')
+    return c
+
+
+OUT = None
+
+
+def main():
+    global OUT
+    ap = argparse.ArgumentParser(description='Test this machine under carbonian-shell and write a report.')
+    ap.add_argument('--quick', action='store_true', help='only what changes nothing on screen')
+    ap.add_argument('--no-lock', action='store_true', help='leave the lock out')
+    ap.add_argument('--out', help='the report directory')
+    a = ap.parse_args()
+    OUT = a.out or os.path.join(os.environ.get('XDG_CACHE_HOME', os.path.expanduser('~/.cache')),
+                                'carbonian', 'hwcheck', time.strftime('%Y-%m-%d-%H%M%S'))
+    os.makedirs(OUT, exist_ok=True)
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(130))
+    print(f'carbonian-hwcheck: report in {OUT}\n', flush=True)
+    t0 = time.time()
+    info = machine()
+    c = session(not a.quick, not a.no_lock)
+    fails = sum(1 for r in RESULTS if r['result'] == 'fail')
+    passes = sum(1 for r in RESULTS if r['result'] == 'pass')
+    summary = f'{passes} passed, {fails} failed, in {time.time() - t0:.0f} s'
+    print(f'\n{summary}')
+    report = {'version': 1, 'when': time.strftime('%Y-%m'), 'mode': 'quick' if a.quick else 'full',
+              'machine': info, 'caps': c, 'results': RESULTS, 'screenshots': SHOTS, 'summary': summary}
+    with open(os.path.join(OUT, 'report.json'), 'w') as f:
+        json.dump(report, f, indent=1)
+    with open(os.path.join(OUT, 'report.txt'), 'w') as f:
+        f.write(f"carbonian-hwcheck ({report['mode']}), {time.strftime('%Y-%m-%d %H:%M')}\n\n")
+        for r in RESULTS:
+            f.write(f"{r['result']:5} {r['check']}" + (f": {r['detail']}" if r['detail'] else '') + '\n')
+        f.write(f'\n{summary}\n')
+    sys.exit(min(fails, 125))
+
+
+if __name__ == '__main__':
+    main()

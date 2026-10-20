@@ -23,7 +23,7 @@ published() {   # published <package> <version>: already in carbonian-x86?
 
 # Architecture: all, shared with the Pi (the carbonian distribution lists them under armhf
 # only, so "reprepro copy" does not see them: include the same files)
-for P in carbonian-release carbonian-theme carbonian-zsh carbonian-rice carbonian-nvim fonts-carbonian-symbols foot-terminfo foot-themes foot-extra-terminfo; do
+for P in carbonian-release carbonian-theme carbonian-zsh carbonian-rice carbonian-nvim carbonian-survey fonts-carbonian-symbols foot-terminfo foot-themes foot-extra-terminfo; do
   V=$(reprepro -b $REPO --list-format '${version}' list carbonian-pi2 $P | head -1)
   published $P "$V" && continue
   deb=$(find $REPO/pool -name "${P}_${V}_all.deb" | head -1)

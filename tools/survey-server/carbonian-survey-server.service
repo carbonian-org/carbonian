@@ -1,0 +1,15 @@
+[Unit]
+Description=Carbonian hardware reports (carbonian-survey)
+After=network.target
+
+[Service]
+User=carbonian-survey
+StateDirectory=carbonian-survey
+ExecStart=/usr/local/bin/carbonian-survey-server --db /var/lib/carbonian-survey/reports.db --listen 127.0.0.1:8765
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

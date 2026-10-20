@@ -13,3 +13,18 @@ podman               # containers, rootless and without a daemon (Carbonian inst
 uidmap               #   recommends, so podman's helpers are listed outright)
 passt
 yad                  # dialogs for scripts (GTK 3, in the Carbonian theme)
+# What Debian brings as recommends and a notebook needs (Carbonian installs no recommends)
+wpasupplicant        # Wi-Fi needs it: network-manager only recommends it (the device stays "unavailable")
+iw                   # Wi-Fi diagnostics (iw dev, iw reg)
+systemd-timesyncd    # the clock from the network
+alsa-ucm-conf        # sound on today's notebooks (SOF, UCM profiles)
+rtkit                # real-time scheduling for PipeWire: no crackles
+brightness-udev      # the backlight writable by the seat's user
+usbmuxd              # USB tethering with an iPhone
+apparmor             # Debian's default confinement profiles
+locales              # the user's language and formats
+zstd                 # compressed initramfs and archives
+psmisc               # killall, pstree, fuser
+rsync
+uuid-runtime         # uuidgen
+xdg-user-dirs        # ~/Documents, ~/Downloads...

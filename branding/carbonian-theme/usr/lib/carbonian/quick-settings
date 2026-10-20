@@ -84,6 +84,72 @@ def palette():
         return None
     return {'on': False, 'detail': labels.get(cur, cur), 'names': names, 'current': cur}
 
+DISPLAY_LABELS = {'extend': 'extended', 'mirror': 'mirrored', 'internal': 'laptop only',
+                  'external': 'external only'}
+
+def display():   # the screens' mode (carbonian-shell; Super+P too)
+    out = run('carbonian-ctl', 'display') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    words = out.split()
+    count = next((int(w[8:]) for w in words if w.startswith('screens=') and w[8:].isdigit()), 1)
+    if count < 2:
+        return {'on': False, 'detail': 'one screen'}
+    return {'on': True, 'detail': DISPLAY_LABELS.get(words[1], words[1])}
+
+def hints():   # hold Super alone: the Super shortcuts show (carbonian-shell)
+    out = run('carbonian-ctl', 'hints') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    on = out.split()[1] == 'on'
+    return {'on': on, 'detail': 'on Super' if on else 'off'}
+
+ANIM_LABELS = {'normal': 'normal', 'fast': 'fast', 'off': 'off'}
+
+def animations():   # the shell's slides and fades: normal, fast, reduced (fades in place), off
+    out = run('carbonian-ctl', 'animations') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    mode = out.split()[1]
+    return {'on': mode != 'off', 'detail': ANIM_LABELS.get(mode, mode)}
+
+def toasts():   # where notifications show for a moment, and how: top/bottom, pile/queue
+    out = run('carbonian-ctl', 'toasts') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    w = out.split()
+    return {'on': True, 'detail': f'{w[1]} {w[2]}' if len(w) > 2 else w[1]}
+
+def night():   # night light: off, on, auto (from 20:00 to 06:30), warmer colours on the screens
+    out = run('carbonian-ctl', 'night') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    f = out.split()
+    mode, k = f[1], f[2]
+    detail = {'off': 'off', 'on': f'on, {k} K', 'auto': f'{f[3]} to {f[4]}'}.get(mode, mode)
+    return {'on': mode != 'off', 'detail': detail}
+
+def scale():   # the scale of the screen in use (fractional), round the ones that fit its mode
+    out = run('carbonian-ctl', 'scale') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    v = out.split()[2]
+    return {'on': v != '1', 'detail': f"{float(v) * 100:.0f}%"}
+
+def awake():   # stay awake: idle never comes (no lock, the screens stay on)
+    out = run('carbonian-ctl', 'idle') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    on = out.split()[1] == 'off'
+    return {'on': on, 'detail': 'on' if on else 'off'}
+
+def dnd():   # do not disturb: no toasts but critical ones (carbonian-shell)
+    out = run('carbonian-ctl', 'dnd') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None
+    on = out.split()[1] == 'on'
+    return {'on': on, 'detail': 'on' if on else 'off'}
+
 def volume():
     if not have('wpctl'):
         return None
@@ -141,6 +207,22 @@ def toggle(name, state):
                 os.remove(BAR_FILE)
         except OSError:
             pass
+    elif name == 'night':
+        run('carbonian-ctl', 'night', 'next')
+    elif name == 'scale':
+        run('carbonian-ctl', 'scale', 'next')
+    elif name == 'awake':
+        run('carbonian-ctl', 'idle', 'toggle')
+    elif name == 'dnd':
+        run('carbonian-ctl', 'dnd', 'toggle')
+    elif name == 'toasts':   # top pile, top queue, bottom pile, bottom queue
+        run('carbonian-ctl', 'toasts', 'next')
+    elif name == 'animations':   # normal, fast, reduced, off, and round again
+        run('carbonian-ctl', 'animations', 'next')
+    elif name == 'hints':
+        run('carbonian-ctl', 'hints', 'off' if on else 'on')
+    elif name == 'display':   # the next mode: extended, mirrored, external only, laptop only
+        run('carbonian-ctl', 'display', 'next', timeout=5)
     elif name == 'palette' and state:   # the next palette, everywhere (polkit lets the seat do it)
         names, cur = state['names'], state['current']
         nxt = names[(names.index(cur) + 1) % len(names)] if cur in names else names[0]
@@ -169,7 +251,11 @@ MORE = {'wifi': ['nmtui-connect', 'nmtui'], 'bluetooth': ['bluetuith', 'bluetoot
 
 TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U000f00af', bluetooth),
          ('airplane', 'Airplane', '\U000f001d', airplane), ('power', 'Power mode', '\U000f0425', power_mode),
-         ('bar', 'Status bar', '\U000f1513', bar), ('palette', 'Palette', '\U000f03d8', palette)]
+         ('bar', 'Status bar', '\U000f1513', bar), ('palette', 'Palette', '\U000f03d8', palette),
+         ('display', 'Screens', '\U000f0379', display),
+         ('hints', 'Key hints', '\U000f030c', hints),
+         ('animations', 'Animations', '\U000f0d1b', animations),
+         ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Do not disturb', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night)]
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
 COLS = 3                # tiles per row
 ACTIONS = [('logout', 'log out'), ('reboot', 'restart'), ('poweroff', 'power off')]
@@ -219,7 +305,7 @@ class Panel:
             s.addstr(y + 1, x + 2, f'{glyph}  {title}'[:tw - 4], body)
             if st is None:
                 detail = 'unavailable'
-            elif key in ('power', 'bar', 'palette'):
+            elif key in ('power', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night'):
                 detail = st.get('detail', '')
             else:
                 detail = ('on' if on else 'off') + (' · ' + st['detail'] if st.get('detail') else '')

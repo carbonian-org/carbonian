@@ -30,7 +30,7 @@ apt-get install -y bluez bluez-firmware rpi-connect-lite || true
 echo "restored; reboot to apply"
 R
 chmod +x "$BK/restore.sh"
-chown -R orian:orian "$BK"
+chown -R "${SUDO_USER:-root}:" "$BK"
 
 echo "== cloud-init off"
 touch /etc/cloud/cloud-init.disabled

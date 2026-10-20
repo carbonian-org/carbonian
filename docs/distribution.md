@@ -138,9 +138,42 @@ Before the first release:
     for the site; the NAS no longer serving the public. [x] tunnel and Access for the private phase.
 11. [ ] **GitHub.** Rename orianbsilva/obsian to carbonian (and obsian-micro), README, CONTRIBUTING,
     SECURITY (how to report), issues on.
-12. [ ] **The live ISO** through its test cycle; the installer decision.
-13. [ ] **The login banner shows too much before login.** The fastfetch banner on tty1 (greeter)
+12. [ ] **The live ISO** through its test cycle; the installer decision. 2026-10-19: the installer is
+    `carbonian-install` in the live image (whole disk, UEFI, Debian's shim and GRUB), tested end to
+    end in QEMU with UEFI (the disk boots alone and logs in); the ISO reaches the login screen in
+    VirtualBox with UEFI since carbonian-splash 23 (before, the animation held the firmware's
+    framebuffer and vboxvideo could not take the screen: only the background colour). Left: real
+    machines, BIOS, Secure Boot on, VMware.
+13. [x] **The login banner shows too much before login** (done: identity only, "full" opt-in). The fastfetch banner on tty1 (greeter)
     lists the exact kernel version, the IP, memory, disk and the package count to anyone at the
     screen, and to anyone who sees a screenshot of it. Before login: identity, not inventory (logo,
     OS, host model, tty); the full fastfetch after login, as now; the full banner before login as an
     opt-in in /etc/carbonian. The ssh banner is already only "Carbonian 13".
+14. [ ] **Rufus in ISO mode.** Rufus copies the files to FAT32 and offers its own "persistent
+    partition" (label persistence, `/ union`), which is what Carbonian reads. carbonian-persist
+    should see that layout and point to Rufus' persistence instead of failing for lack of space;
+    then test a stick written that way. DD mode is the tested path.
+15. [ ] **Secure Boot without text.** Debian's signed GRUB is used (Secure Boot works); a quiet
+    GRUB signed with a Carbonian key (MOK, enrolled once per machine) or a reviewed shim later.
+
+Found in the review of 2026-10-19 (repositories, archive, site, the Dell):
+
+16. [ ] **The archive's password in the live ISO.** While the archive is private, `live/local.auth`
+    goes into the image as `/etc/apt/auth.conf.d/carbonian.conf` (root, 600): anyone with the ISO
+    has the archive. Accepted for a controlled hand-out; the public ISO is built without it, and
+    the password changed once the archive opens (every ISO handed out so far carries it).
+17. [ ] **This repository's history** has 78 commits under a work address (the rest under the
+    personal one). The public repositories come from `tools/split-repos.sh` with fresh histories
+    (checked: only the personal address), so this one is never pushed anywhere public. The split
+    repositories on GitHub are behind this tree: split again before the first release.
+18. [ ] **Test-only pieces stay off users' machines.** carbonian-devtools (the boot recorder, the
+    login typer that keeps a password in /etc/carbonian/autologin-test, 600) is not a dependency
+    of carbonian-desktop; the Dell also has a NOPASSWD sudoers file made by hand. Neither goes
+    into an image; the installer must not copy them from a live system that has them.
+19. [ ] **A user name in host files.** `host/build-mirror.service` runs as `User=orian`: a
+    template (`User=%i`) or a note, before the host files are published. [x] os-release's support
+    and bug URLs point to carbonian-org; the build and Pi scripts no longer chown to a fixed user.
+20. [x] **What answers from outside** (checked 2026-10-19): carbonian.org, www and cdimage redirect to
+    Cloudflare Access; deb.carbonian.org answers 401, its key too; the GitHub repositories answer
+    404 to anyone signed out; only the organisation's profile (`carbonian-org/.github`) is public,
+    on purpose.

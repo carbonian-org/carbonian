@@ -1,5 +1,5 @@
 Package: carbonian-splash
-Version: 13.0+carbonian20
+Version: 13.0+carbonian28
 Architecture: armhf
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: libc6, carbonian-theme

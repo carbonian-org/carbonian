@@ -23,5 +23,9 @@ lb clean
 lb config
 lb build
 iso=$(ls -t *.iso | head -1)
-mv "$iso" carbonian-live-amd64.iso
-ls -la carbonian-live-amd64.iso
+[ "$iso" = carbonian-live-amd64.iso ] || mv "$iso" carbonian-live-amd64.iso
+# what goes out with it: the checksums (signed where the archive key lives, factory/publish), and
+# the list of every package in the image with its version (live-build's manifest), the SBOM's base
+cp carbonian-live-amd64.packages carbonian-live-amd64.manifest 2>/dev/null || true
+sha256sum carbonian-live-amd64.iso carbonian-live-amd64.manifest > SHA256SUMS
+ls -la carbonian-live-amd64.iso SHA256SUMS

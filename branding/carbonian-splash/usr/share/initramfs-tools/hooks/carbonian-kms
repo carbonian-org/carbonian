@@ -1,0 +1,37 @@
+#!/bin/sh
+# carbonian-splash: the display driver of this machine goes into the initramfs, so the screen is
+# driven by its real driver before the boot animation starts. Without it the animation starts on
+# the firmware's framebuffer and the driver takes over in the middle: a modeset, a black flash,
+# the shards redrawn. Runs at every update-initramfs: a new GPU or a new kernel is followed.
+# The driver is the one of the GPU that shows the boot (boot_vga), or, without PCI (the Pi),
+# of every display device. To leave the initramfs alone: echo no > /etc/carbonian/kms-early
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+
+[ "$(cat /etc/carbonian/kms-early 2>/dev/null)" = no ] && exit 0
+# in a chroot (an image being built) /sys is the build machine's, not the hardware the image will
+# meet: the virtual machines' display drivers then (small, no firmware), so a live image in
+# VirtualBox, VMware or QEMU has its real display before the animation
+if [ "$(stat -c %d:%i /)" != "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]; then
+	for m in vboxvideo vmwgfx virtio_gpu bochs qxl cirrus-qemu; do
+		manual_add_modules $m 2>/dev/null || true
+	done
+	exit 0
+fi
+
+mods=
+for c in /sys/class/drm/card[0-9]*; do
+	case ${c##*/} in *-*) continue ;; esac          # connectors (card0-eDP-1)
+	d=$c/device
+	[ -e $d/boot_vga ] && [ "$(cat $d/boot_vga)" != 1 ] && continue
+	m=$(basename "$(readlink -f $d/driver/module 2>/dev/null)" 2>/dev/null)
+	case $m in ''|simpledrm|efifb|vesafb|simplefb|module) continue ;; esac
+	case " $mods " in *" $m "*) ;; *) mods="$mods $m" ;; esac
+done
+for m in $mods; do
+	manual_add_modules $m
+	[ "${verbose:-n}" = y ] && echo "carbonian-kms: $m"
+done
+exit 0

@@ -1,7 +1,9 @@
 #!/bin/sh
 # The right side of the Carbonian tmux status bar: git branch of the active pane, cpu, memory,
 # temperature, network rate, pending updates and battery. Run by tmux every status-interval;
-# an item with no source on this machine is left out. Rates come from the previous call.
+# an item with no source on this machine is left out. Rates come from the previous call; with
+# several clients (a terminal per screen, the panels) calls come in the same second: then the
+# figures of the call before are shown again, so no item ever drops out (the bar would jump).
 # Two processes per call, this shell and awk: everything else is read from files (git's HEAD
 # too), since each program started costs a Raspberry Pi 2 ~10 ms, every few seconds.
 dir=${1:-$PWD}
@@ -59,15 +61,20 @@ END {
     ref = first(head)
     if (ref ~ /^ref: refs\/heads\//) { sub(/^ref: refs\/heads\//, "", ref); item("git", ref, "magenta") }
   }
-  cpu = (p["total"] != "" && total > p["total"]) ? 100 * (1 - (idle - p["idle"]) / (total - p["total"])) : 0
+  if (p["total"] != "" && total > p["total"] + 50) {
+    cpu = 100 * (1 - (idle - p["idle"]) / (total - p["total"])); keep = 0
+  } else {
+    cpu = p["cpu"] + 0; keep = 1   # too soon after the last call: its figures again
+  }
   item("cpu", sprintf("%3d%%", cpu), cpu >= 80 ? "red" : "white")
   mem = mt ? 100 * (mt - ma) / mt : 0
   item("mem", sprintf("%3d%%", mem), mem >= 85 ? "yellow" : "white")
   temp = first("/sys/class/thermal/thermal_zone0/temp")
   if (temp != "") { t = temp / 1000; item("temp", sprintf("%3d°C", t), t >= 70 ? "red" : "white") }
   dt = now - p["time"]
-  if (p["rx"] != "" && dt > 0 && rx >= p["rx"])
-    item("net", "↓" human((rx - p["rx"]) / dt) " ↑" human((tx - p["tx"]) / dt), "white")
+  if (!keep && p["rx"] != "" && dt > 0 && rx >= p["rx"]) { rr = (rx - p["rx"]) / dt; tr = (tx - p["tx"]) / dt }
+  else { rr = p["rr"] + 0; tr = p["tr"] + 0 }
+  item("net", "↓" human(rr) " ↑" human(tr), "white")
   upd = first("/var/lib/carbonian/updates")
   if (upd + 0 > 0) item("apt", upd, "yellow")
   if (bat != "") {
@@ -75,5 +82,6 @@ END {
     item(st == "Charging" ? "bat ↑" : "bat", sprintf("%3d%%", cap), cap + 0 <= 20 ? "red" : "white")
   }
   printf "%s", out
-  printf "time %.0f\nidle %.0f\ntotal %.0f\nrx %.0f\ntx %.0f\n", now, idle, total, rx, tx > state
+  if (keep) { now = p["time"]; idle = p["idle"]; total = p["total"]; rx = p["rx"]; tx = p["tx"] }
+  printf "time %.0f\nidle %.0f\ntotal %.0f\nrx %.0f\ntx %.0f\ncpu %.1f\nrr %.0f\ntr %.0f\n", now, idle, total, rx, tx, cpu, rr, tr > state
 }' /proc/stat /proc/meminfo /proc/net/dev "$state" 2>/dev/null

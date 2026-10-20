@@ -8,5 +8,5 @@ ID_LIKE="raspbian debian"
 VARIANT="Cortex-A7 / NEON-VFPv4 rebuild"
 VARIANT_ID=armv7-a7
 HOME_URL="https://carbonian.org/"
-SUPPORT_URL="https://github.com/orianbsilva/carbonian"
-BUG_REPORT_URL="https://github.com/orianbsilva/carbonian/issues"
+SUPPORT_URL="https://github.com/carbonian-org/carbonian"
+BUG_REPORT_URL="https://github.com/carbonian-org/carbonian/issues"

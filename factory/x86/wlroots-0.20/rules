@@ -1,0 +1,21 @@
+#!/usr/bin/make -f
+#export DH_VERBOSE = 1
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+
+# Carbonian's lean wlroots: KMS and libinput only, GBM, no X11 at all (Wayland only). The renderers
+# are what the platform's GPUs have: GLES2 everywhere, Vulkan (and colour management, which needs
+# it) on x86; the Pi 2's vc4 has GLES2 only.
+ifeq ($(DEB_HOST_ARCH),amd64)
+RENDERERS = -Drenderers=gles2,vulkan -Dcolor-management=enabled
+else
+RENDERERS = -Drenderers=gles2 -Dcolor-management=disabled
+endif
+
+override_dh_auto_configure:
+	dh_auto_configure -- -Dbackends=drm,libinput $(RENDERERS) -Dallocators=gbm \
+		-Dxwayland=disabled -Dexamples=false -Dlibliftoff=disabled -Dxcb-errors=disabled
+
+%:
+	dh $@

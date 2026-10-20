@@ -1,0 +1,7 @@
+#!/bin/sh
+# Carbonian dev: record the screen from before systemd starts. GRUB boots the kernel with
+# init=/usr/lib/carbonian/init-rec; this starts the recorder and hands over to systemd.
+mountpoint -q /run || mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+mkdir -p /run/carbonian-rec
+/usr/lib/carbonian/rec-loop </dev/null >>/run/carbonian-rec/loop.log 2>&1 &
+exec /sbin/init "$@"

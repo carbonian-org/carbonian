@@ -1,0 +1,120 @@
+#!/bin/bash
+# carbonian-install [DISK [USER]]: install Carbonian from the live system onto a whole disk (UEFI),
+# with Debian's signed shim and GRUB, so Secure Boot keeps working. Erases DISK.
+#   sudo carbonian-install                    lists the disks and asks
+#   sudo carbonian-install /dev/nvme0n1 ana   no questions but the disk's name and the password
+# What it copies is the live image itself (not the running session): changes made in the live
+# session stay on the stick, but for its network profiles (Wi-Fi included), which come along.
+# MACHINE=name picks the machine's name (carbonian by default).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+SRC=/run/live/rootfs/filesystem.squashfs
+T=/mnt/carbonian
+NAME=${MACHINE:-carbonian}
+say() { printf '\033[32m◆\033[0m %s\n' "$*"; }
+die() { printf 'carbonian-install: %s\n' "$*" >&2; exit 1; }
+
+[ -d "$SRC" ] || die "not running from a Carbonian live system"
+[ -d /sys/firmware/efi ] || die "booted in BIOS (legacy) mode: boot the stick in UEFI mode"
+live=/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/live/medium)" 2>/dev/null | head -1)
+
+DISK=${1:-}
+if [ -z "$DISK" ]; then
+	echo "Disks:"
+	lsblk -dpno NAME,SIZE,MODEL,TRAN -e 7,11 | grep -v "^$live " || true
+	printf 'Install on which disk (e.g. /dev/nvme0n1)? '
+	read -r DISK < /dev/tty
+fi
+[ -b "$DISK" ] && [ "$(lsblk -dno TYPE "$DISK")" = disk ] || die "$DISK is not a disk"
+[ "$DISK" != "$live" ] || die "$DISK is the live stick"
+lsblk -no MOUNTPOINTS "$DISK" | grep -q . && die "$DISK has mounted partitions"
+[ "$(lsblk -bdno SIZE "$DISK")" -ge $((16 * 1024 * 1024 * 1024)) ] || die "$DISK is smaller than 16 GB"
+
+NEWUSER=${2:-}
+if [ -z "$NEWUSER" ]; then
+	printf 'User name: '
+	read -r NEWUSER < /dev/tty
+fi
+[[ "$NEWUSER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "user name: lower-case letters, digits, - and _"
+
+echo
+echo "Everything on this disk will be erased:"
+lsblk -o NAME,SIZE,FSTYPE,LABEL,MODEL "$DISK"
+printf 'Type the disk name (%s) to go on: ' "$DISK"
+if [ -n "${CONFIRM:-}" ]; then answer=$CONFIRM; else read -r answer < /dev/tty; fi
+[ "$answer" = "$DISK" ] || die "nothing written"
+
+say "tools"
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gdisk dosfstools efibootmgr rsync >/dev/null
+
+say "partitions on $DISK"
+case $DISK in *nvme*|*mmcblk*) P=${DISK}p ;; *) P=$DISK ;; esac
+wipefs -a "$DISK" >/dev/null
+sgdisk --zap-all "$DISK" >/dev/null
+sgdisk -n1:0:+512M -t1:ef00 -c1:EFI -n2:0:0 -t2:8304 -c2:carbonian "$DISK" >/dev/null
+partprobe "$DISK"; udevadm settle
+mkfs.vfat -F32 -n EFI "${P}1" >/dev/null
+mkfs.ext4 -q -F -L carbonian "${P}2"
+
+say "copying the system"
+mkdir -p $T
+mount "${P}2" $T
+rsync -aHAX --info=progress2 --exclude=/boot/efi $SRC/ $T/
+mkdir -p $T/boot/efi
+mount "${P}1" $T/boot/efi
+for d in dev dev/pts proc sys sys/firmware/efi/efivars run; do mount --bind /$d $T/$d; done
+trap 'umount -R $T 2>/dev/null || true' EXIT
+
+say "configuring"
+cat > $T/etc/fstab <<EOF
+UUID=$(blkid -s UUID -o value "${P}2") /         ext4 errors=remount-ro 0 1
+UUID=$(blkid -s UUID -o value "${P}1") /boot/efi vfat umask=0077       0 1
+EOF
+echo "$NAME" > $T/etc/hostname
+printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\tlocalhost ip6-localhost ip6-loopback\n' "$NAME" > $T/etc/hosts
+# the live session's network profiles (Wi-Fi included) come along; its keyboard layout too
+cp -a /etc/NetworkManager/system-connections/. $T/etc/NetworkManager/system-connections/ 2>/dev/null || true
+cp /etc/default/keyboard $T/etc/default/keyboard 2>/dev/null || true
+# name resolution inside the chroot: the live system's, as a plain file (NetworkManager rewrites it)
+rm -f $T/etc/resolv.conf
+cp -L /etc/resolv.conf $T/etc/resolv.conf
+# a machine of its own: a new machine-id at the first boot (and new ssh host keys, if any)
+: > $T/etc/machine-id
+rm -f $T/var/lib/dbus/machine-id $T/etc/ssh/ssh_host_*
+# test-only pieces never travel (carbonian-devtools' login typer, a dev sudoers file)
+rm -f $T/etc/carbonian/autologin-test $T/etc/sudoers.d/90-carbonian-dev
+
+# the live session speaks en_US.UTF-8 (live-config makes it); the copy has only C.UTF-8 until set
+chroot $T /usr/bin/env LANG=C.UTF-8 LC_ALL=C.UTF-8 /bin/bash -e <<EOF
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get purge -y -qq live-boot live-boot-initramfs-tools live-config live-config-systemd live-tools >/dev/null 2>&1 || true
+# the stick may be older than the archive: bring the copy up to date
+apt-get full-upgrade -y -qq >/dev/null
+apt-get install -y -qq shim-signed grub-efi-amd64-signed grub-efi-amd64 efibootmgr >/dev/null
+grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=carbonian \
+  --uefi-secure-boot --force-extra-removable --recheck
+# carbonian-theme sets the quiet boot in GRUB's defaults when it is configured: GRUB came after it
+dpkg-reconfigure carbonian-theme carbonian-splash >/dev/null 2>&1 || true
+[ -x /usr/sbin/sshd ] && ssh-keygen -A >/dev/null
+update-initramfs -u -k all
+update-grub
+useradd -m -s /bin/bash -G sudo,adm,audio,video,render,input,netdev,plugdev "$NEWUSER" 2>/dev/null \
+  || useradd -m -s /bin/bash -G sudo "$NEWUSER"
+systemctl set-default graphical.target >/dev/null 2>&1 || true
+EOF
+
+echo
+if [ -n "${NO_PASSWD:-}" ]; then
+	trap - EXIT
+	say "installed on $DISK, still mounted. Set the password on this machine, then reboot:"
+	echo "  sudo chroot $T passwd $NEWUSER && sudo umount -R $T && sudo reboot"
+	exit 0
+fi
+say "password for $NEWUSER (asked twice)"
+until chroot $T passwd "$NEWUSER" < /dev/tty; do echo "again"; done
+umount -R $T
+trap - EXIT
+echo
+say "installed on $DISK. Reboot (sudo reboot) and take the stick out when the screen goes dark."

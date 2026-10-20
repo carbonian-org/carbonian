@@ -4,4 +4,6 @@ if [ "$1" = configure ]; then
   # enabled also in a chroot (live-build, images): enable needs no running systemd
   [ -d /run/systemd/system ] && systemctl daemon-reload
   systemctl enable carbonian-splash.service carbonian-splash-finish.service carbonian-splash-shutdown.service >/dev/null 2>&1 || true
+  # the display driver into the initramfs (usr/share/initramfs-tools/hooks/carbonian-kms)
+  command -v update-initramfs >/dev/null 2>&1 && update-initramfs -u >/dev/null 2>&1 || true
 fi

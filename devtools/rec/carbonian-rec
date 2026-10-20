@@ -1,0 +1,26 @@
+#!/bin/sh
+# carbonian-rec on|off|status: record the screen from boot to shutdown (Carbonian dev).
+# Recordings: /var/lib/carbonian-rec/<date>-<boot>/ (2 s pieces, mkv); latest -> the last boot.
+set -e
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+G=/etc/default/grub.d/99-carbonian-rec.cfg
+case "$1" in
+on)
+	echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX init=/usr/lib/carbonian/init-rec"' > $G
+	systemctl enable carbonian-rec-save.service >/dev/null 2>&1
+	# the compositor without render compression (CCS): the capture reads the picture as it is
+	# (with CCS, cleared areas come out as old pictures and noise)
+	grep -q '^WLR_DRM_NO_MODIFIERS=' /etc/environment || printf '# carbonian-rec
+WLR_DRM_NO_MODIFIERS=1
+' >> /etc/environment
+	update-grub 2>/dev/null; echo "on: recording from the next boot" ;;
+off)
+	sed -i '/^# carbonian-rec$/,+1d' /etc/environment
+	rm -f $G; systemctl disable carbonian-rec-save.service >/dev/null 2>&1
+	touch /run/carbonian-rec/stop 2>/dev/null || true
+	update-grub 2>/dev/null; echo "off from the next boot" ;;
+*)
+	[ -e $G ] && echo "on" || echo "off"
+	grep -q init-rec /proc/cmdline && echo "recording this boot: $(ls /run/carbonian-rec/*.mkv 2>/dev/null | wc -l) pieces"
+	ls -d /var/lib/carbonian-rec/*-* 2>/dev/null | tail -5 ;;
+esac

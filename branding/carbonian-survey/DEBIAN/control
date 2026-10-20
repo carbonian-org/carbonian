@@ -1,0 +1,16 @@
+Package: carbonian-survey
+Version: 13.0+carbonian2
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: python3
+Recommends: grim, wl-clipboard
+Section: admin
+Priority: optional
+Description: test this machine under Carbonian, and tell the project about it if you want to
+ carbonian-survey shows a short report of this machine's hardware and what works on it (CPU, RAM
+ size, GPUs and drivers, screens, renderer) and sends it only if you say yes. It does nothing
+ until you run it; nothing identifies you or the machine, and a code deletes the report later.
+ .
+ carbonian-hwcheck runs a battery of tests inside a Carbonian session (the screens, the sheets at
+ each animation speed, scaling, screen modes, the lock, idle, night light) and writes a report
+ with screenshots. It sends nothing.

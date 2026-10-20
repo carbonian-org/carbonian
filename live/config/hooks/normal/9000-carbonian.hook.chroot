@@ -11,3 +11,11 @@ EOF
 # bootstrap left a plain copy of Debian's in its place
 rm -f /etc/os-release
 ln -s ../usr/lib/os-release /etc/os-release
+# live-boot reads /tmp/custom_mounts.list even when no persistence partition was found (a stick
+# not made persistent yet, a DVD) and says so over the boot shards: "/init: line ...: can't open
+# /tmp/custom_mounts.list". An empty list is the same thing, quietly.
+f=/usr/lib/live/boot/9990-overlay.sh
+if grep -q 'get_custom_mounts ${custom_mounts} ${overlay_devices}$' $f && ! grep -q 'touch ${custom_mounts}' $f; then
+	sed -i 's|get_custom_mounts \${custom_mounts} \${overlay_devices}$|&; touch ${custom_mounts}|' $f
+	update-initramfs -u -k all
+fi

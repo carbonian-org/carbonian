@@ -10,13 +10,16 @@ mkdir -p /run/carbonian
 command -v fastfetch >/dev/null || exit 0
 
 render() {
+  # identity before login; the inventory too with "full" in /etc/carbonian/login-banner
+  local conf=/usr/share/carbonian/fastfetch-console.jsonc
+  grep -qsx full /etc/carbonian/login-banner && conf=/usr/share/carbonian/fastfetch-console-full.jsonc
   local e=$'\e' rows cols out h x w pad top f=/run/carbonian/console-banner
   # the grid console-font chose for this screen (the login screen draws on the same one)
   if [ -r /run/carbonian/console-grid ]; then read -r rows cols < /run/carbonian/console-grid
   else read -r rows cols < <(stty -F /dev/tty1 size 2>/dev/null || echo "33 120"); fi
   # the big logo, the small one if that does not fit the console, then none
   for logo in /usr/share/carbonian/logo.txt /usr/share/carbonian/logo-small.txt none; do
-    out=$(HOME=/root TERM=linux fastfetch -c /usr/share/carbonian/fastfetch-console.jsonc \
+    out=$(HOME=/root TERM=linux fastfetch -c "$conf" \
           --logo "$logo" $( [ "$logo" = none ] || echo --logo-type file ) --pipe false 2>/dev/null)
     out=$(printf '%s\n' "$out" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')   # drop trailing blank lines
     # fastfetch prints the logo, moves up (ESC[<h>A) and prints each info line at ESC[<x>C;

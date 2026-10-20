@@ -1,0 +1,18 @@
+[Unit]
+Description=Carbonian dev: keep the screen recording on disk
+DefaultDependencies=no
+# stopped as late as a service can be: when the file systems are about to be unmounted, after
+# every other service (the login screen, the shutdown animation) is gone; its last copy keeps
+# the shutdown on disk
+After=local-fs.target
+Before=sysinit.target umount.target
+Conflicts=umount.target
+
+[Service]
+ExecStart=/usr/lib/carbonian/rec-save
+# the shutdown animation plays to its end first (at most 8 s); then SIGTERM: the last copy
+ExecStop=/bin/sh -c 'i=0; while [ $i -lt 40 ] && pgrep -f "[c]arbonian-splash shutdown" >/dev/null; do sleep 0.2; i=$((i+1)); done; echo "waited $i x 0.2 s for the shutdown animation"'
+TimeoutStopSec=15
+
+[Install]
+WantedBy=sysinit.target

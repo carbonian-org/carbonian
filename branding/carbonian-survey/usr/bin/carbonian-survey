@@ -1,0 +1,201 @@
+#!/usr/bin/python3
+"""carbonian-survey: tell the Carbonian project what hardware it runs on, if you want to.
+
+Carbonian collects nothing on its own: no telemetry, no background reports, no identifiers.
+This program does nothing until you run it, shows you every field it would send, and sends it
+only if you say yes. What it sends is the hardware and what works on it (the GPUs and their
+drivers, the screens, the renderer); never your name, host name, user, addresses, serial numbers,
+files, or anything that identifies the machine or you. The server keeps no IP address and no exact
+time (only the month), and gives you a code to delete the report later.
+
+  carbonian-survey               show the report, and ask before sending
+  carbonian-survey --show        show the report only (prints JSON)
+  carbonian-survey --yes         send without asking (after you have read it once)
+  carbonian-survey --delete CODE delete a report you sent
+  CARBONIAN_SURVEY=URL           another server (default https://survey.carbonian.org)
+"""
+import glob, json, os, re, subprocess, sys, urllib.request
+
+SERVER = os.environ.get('CARBONIAN_SURVEY', 'https://survey.carbonian.org').rstrip('/')
+SCHEMA = 1
+
+
+def read(path, default=''):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def os_release():
+    d = {}
+    for line in read('/etc/os-release').splitlines():
+        k, _, v = line.partition('=')
+        d[k] = v.strip('"')
+    return d
+
+
+def cpu():
+    model, vendor, cores = '', '', 0
+    for line in read('/proc/cpuinfo').splitlines():
+        k, _, v = line.partition(':')
+        k, v = k.strip(), v.strip()
+        if k == 'model name' and not model:
+            model = v
+        elif k == 'vendor_id' and not vendor:
+            vendor = v
+        elif k == 'processor':
+            cores += 1
+        elif k == 'Hardware' and not model:   # ARM boards
+            model = v
+    return {'vendor': vendor or os.uname().machine, 'model': re.sub(r'\s+', ' ', model), 'threads': cores}
+
+
+def ram_bucket():
+    kb = 0
+    for line in read('/proc/meminfo').splitlines():
+        if line.startswith('MemTotal:'):
+            kb = int(line.split()[1])
+    gb = kb / 1024 / 1024
+    for b in (1, 2, 4, 8, 16, 32, 64, 128):
+        if gb <= b * 1.1:
+            return f'{b} GB'
+    return 'more than 128 GB'
+
+
+PCI_VENDORS = {'8086': 'Intel', '10de': 'NVIDIA', '1002': 'AMD', '1af4': 'virtio', '15ad': 'VMware',
+               '80ee': 'VirtualBox', '1234': 'QEMU', '1b36': 'QEMU'}
+
+
+def gpus():
+    out = []
+    for dev in sorted(glob.glob('/sys/bus/pci/devices/*')):
+        cls = read(f'{dev}/class')
+        if not cls.startswith('0x03'):   # display controllers
+            continue
+        vendor = read(f'{dev}/vendor')[2:]
+        drv = os.path.basename(os.path.realpath(f'{dev}/driver')) if os.path.exists(f'{dev}/driver') else 'none'
+        ver = read(f'/sys/module/{drv}/version') if drv in ('nvidia',) else ''
+        out.append({'vendor': PCI_VENDORS.get(vendor, vendor), 'pci_id': f'{vendor}:{read(dev + "/device")[2:]}',
+                    'driver': drv, 'driver_version': ver, 'boot_gpu': read(f'{dev}/boot_vga') == '1'})
+    for card in sorted(glob.glob('/sys/class/drm/card[0-9]')):   # SoCs (the Pi): no PCI
+        dev = os.path.realpath(f'{card}/device')
+        if '/pci' in dev:
+            continue
+        drv = os.path.basename(os.path.realpath(f'{dev}/driver')) if os.path.exists(f'{dev}/driver') else 'none'
+        out.append({'vendor': 'SoC', 'pci_id': '', 'driver': drv, 'driver_version': '', 'boot_gpu': True})
+    return out
+
+
+def shell_caps():
+    """what carbonian-shell found: renderer, explicit sync, the screens (empty outside a session)"""
+    try:
+        r = subprocess.run(['carbonian-ctl', 'caps'], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if not r.startswith('ok '):
+        return {}
+    caps, screens = {}, []
+    for part in r[3:].split():
+        k, _, v = part.partition('=')
+        if k == 'screens':
+            for s in filter(None, v.split(',')):
+                f = s.split(':')
+                if len(f) < 7:
+                    continue
+                size, _, hz = f[1].partition('@')
+                screens.append({'size': size, 'refresh_hz': int(hz or 0), 'scale': float(f[2][5:] or 1),
+                                'gamma_table': f[3] != 'gamma0', 'vrr': f[4] == 'vrr-yes', 'internal': f[5] == 'internal'})
+        else:
+            caps[k] = v
+    caps['screens'] = screens
+    return caps
+
+
+def chassis():
+    t = read('/sys/class/dmi/id/chassis_type')
+    laptops = {'8', '9', '10', '11', '14', '30', '31', '32'}
+    desktops = {'3', '4', '5', '6', '7', '13', '15', '16', '35', '36'}
+    if t in laptops:
+        return 'laptop'
+    if t in desktops:
+        return 'desktop'
+    if os.path.exists('/proc/device-tree/model'):
+        return 'board'
+    return 'other'
+
+
+def model():
+    """the machine's model as its maker names it (a product, never a serial number)"""
+    dt = read('/proc/device-tree/model').rstrip('\x00')
+    if dt:
+        return dt
+    vendor, product = read('/sys/class/dmi/id/sys_vendor'), read('/sys/class/dmi/id/product_name')
+    junk = {'', 'To Be Filled By O.E.M.', 'System Product Name', 'Default string', 'Not Applicable'}
+    return ' '.join(x for x in (vendor, product) if x not in junk)
+
+
+def inputs():
+    names = read('/proc/bus/input/devices').lower()
+    return {'touchpad': 'touchpad' in names, 'touchscreen': 'touchscreen' in names, 'pen': ' pen' in names or 'stylus' in names}
+
+
+def report():
+    rel = os_release()
+    caps = shell_caps()
+    kernel = '.'.join(os.uname().release.split('.')[:2])
+    return {
+        'schema': SCHEMA,
+        'carbonian': rel.get('VERSION_ID', ''),
+        'arch': os.uname().machine,
+        'kernel': kernel,
+        'machine': {'kind': chassis(), 'model': model()},
+        'cpu': cpu(),
+        'ram': ram_bucket(),
+        'gpus': gpus(),
+        'session': {k: v for k, v in caps.items() if k != 'screens'},
+        'screens': caps.get('screens', []),
+        'input': inputs(),
+    }
+
+
+def post(path, body):
+    req = urllib.request.Request(SERVER + path, data=json.dumps(body).encode(), method='POST',
+                                 headers={'Content-Type': 'application/json', 'User-Agent': 'carbonian-survey/1'})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode() or '{}')
+
+
+def main(argv):
+    if argv[1:2] == ['--delete'] and len(argv) == 3:
+        print(post('/v1/delete', {'code': argv[2]}).get('result', 'done'))
+        return 0
+    r = report()
+    text = json.dumps(r, indent=2, ensure_ascii=False)
+    if argv[1:2] == ['--show']:
+        print(text)
+        return 0
+    if argv[1:2] != ['--yes']:
+        print('This is everything carbonian-survey would send to', SERVER + ':\n')
+        print(text)
+        print('\nNothing that identifies you or this machine; no IP address or exact time is kept.')
+        try:
+            if input('Send it? [y/N] ').strip().lower() not in ('y', 'yes', 's', 'sim'):
+                print('Nothing sent.')
+                return 0
+        except EOFError:
+            return 0
+    try:
+        a = post('/v1/report', r)
+    except Exception as e:
+        print('Could not send it:', e, file=sys.stderr)
+        return 1
+    print('Sent. Thank you.')
+    if a.get('code'):
+        print('To delete this report later:  carbonian-survey --delete', a['code'])
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -72,7 +72,7 @@ echo "== fstab: skip fsck on /boot/firmware"
 sed -i -E 's#^(PARTUUID=[^ ]+-01\s+/boot/firmware\s+vfat\s+\S+\s+[0-9]+\s+)2#\10#' /etc/fstab
 cat /etc/fstab
 
-chown -R orian:orian "$BK"
+chown -R "${SUDO_USER:-root}:" "$BK"
 echo
 echo "OK. restore: sudo bash $BK/restore.sh"
 echo "now: sudo reboot   (if SSH does not return: log in on HDMI tty1 and run restore)"

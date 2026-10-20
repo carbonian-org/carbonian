@@ -6,6 +6,11 @@ DefaultDependencies=no
 Type=simple
 # the framebuffer may come with the GPU driver a moment later (PCs: a kernel module); on the
 # Pi it is there from the start. Wait up to 5 s for it, and do nothing without one.
+# First up to 3 s for a real display driver (not the firmware's framebuffer, nor simpledrm): the
+# animation must not hold the firmware's framebuffer open while one loads, or the driver cannot
+# take the screen over (vboxvideo: "probe failed with error -16") and the session has no display.
+# With the driver in the initramfs (carbonian-kms) it is there at once. ($$: the shell's, not systemd's)
+ExecStartPre=/bin/sh -c 'for i in $(seq 30); do for d in /sys/class/drm/card[0-9]; do [ -e "$$d" ] || continue; case $(readlink -f $$d/device/driver) in *simple*) ;; *) exit 0 ;; esac; done; sleep 0.1; done; exit 0'
 ExecStartPre=/bin/sh -c 'for i in $(seq 50); do [ -e /dev/fb0 ] && exit 0; sleep 0.1; done; exit 1'
 ExecStart=/usr/lib/carbonian/carbonian-splash run
 

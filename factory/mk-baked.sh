@@ -22,6 +22,6 @@ sudo cp -a $B/xgcc/usr/local/bin/. $C/usr/local/bin/
 sudo mkdir -p $C/lib64 && sudo cp $B/xgcc/ld-linux-x86-64.so.2 $C/lib64/
 sudo chroot $C sh -c 'command -v gcc; gcc --version | head -1; dpkg-buildflags --get CFLAGS; dpkg -l | grep -c ^ii'
 sudo tar -C $C -cf $OUT .
-sudo chown orian: $OUT; sudo rm -rf $C
+sudo chown "$(id -un):" $OUT; sudo rm -rf $C
 ls -lh $OUT
 echo DONE

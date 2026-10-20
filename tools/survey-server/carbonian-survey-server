@@ -1,0 +1,148 @@
+#!/usr/bin/python3
+"""carbonian-survey-server: keeps the hardware reports people choose to send (carbonian-survey).
+
+What it keeps, per report: the report as sent (after checking it is only the known fields), the
+month it came in, and a hash of the delete code. Never the IP address, the exact time, headers or
+anything about the connection; it writes no access log. The aggregate figures are public:
+GET /v1/stats.
+
+  POST /v1/report   {report}           -> {"code": "..."}   the code deletes it later
+  POST /v1/delete   {"code": "..."}    -> {"result": "deleted" | "unknown code"}
+  GET  /v1/stats                       -> counts: Carbonian versions, GPUs and drivers, renderers,
+                                          CPU vendors, RAM, screens, machine kinds and models
+
+  carbonian-survey-server [--db PATH] [--listen 127.0.0.1:8765]
+Behind a TLS proxy (Caddy, a Cloudflare tunnel); standard library only.
+"""
+import argparse, collections, hashlib, json, secrets, sqlite3, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MAX_BODY = 16 * 1024
+TOP = {'schema', 'carbonian', 'arch', 'kernel', 'machine', 'cpu', 'ram', 'gpus', 'session', 'screens', 'input'}
+LOCK = threading.Lock()
+RATE = collections.deque(maxlen=200)   # recent report times only (no addresses): at most 200 a minute
+
+
+def clean(r):
+    """only the fields carbonian-survey sends, as the types it sends them; anything else: refused"""
+    if not isinstance(r, dict) or set(r) - TOP or r.get('schema') != 1:
+        return None
+    def s(v, n=120):
+        return str(v)[:n] if isinstance(v, (str, int, float)) else ''
+    out = {
+        'schema': 1, 'carbonian': s(r.get('carbonian'), 20), 'arch': s(r.get('arch'), 20), 'kernel': s(r.get('kernel'), 12),
+        'machine': {'kind': s((r.get('machine') or {}).get('kind'), 12), 'model': s((r.get('machine') or {}).get('model'), 80)},
+        'cpu': {k: s((r.get('cpu') or {}).get(k), 80) for k in ('vendor', 'model', 'threads')},
+        'ram': s(r.get('ram'), 20),
+        'gpus': [{k: s(g.get(k), 40) for k in ('vendor', 'pci_id', 'driver', 'driver_version')} | {'boot_gpu': bool(g.get('boot_gpu'))}
+                 for g in (r.get('gpus') or [])[:4] if isinstance(g, dict)],
+        'session': {k: s(v, 20) for k, v in list((r.get('session') or {}).items())[:8] if k in ('renderer', 'explicit-sync', 'colour-transform')},
+        'screens': [{k: (bool(x.get(k)) if k in ('gamma_table', 'vrr', 'internal') else s(x.get(k), 20))
+                     for k in ('size', 'refresh_hz', 'scale', 'gamma_table', 'vrr', 'internal')}
+                    for x in (r.get('screens') or [])[:6] if isinstance(x, dict)],
+        'input': {k: bool((r.get('input') or {}).get(k)) for k in ('touchpad', 'touchscreen', 'pen')},
+    }
+    return out
+
+
+class Store:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute('create table if not exists reports (month text, report text, code text)')
+        self.db.commit()
+
+    def add(self, report):
+        code = secrets.token_urlsafe(12)
+        with LOCK:
+            self.db.execute('insert into reports values (?, ?, ?)', (time.strftime('%Y-%m'), json.dumps(report),
+                                                                       hashlib.sha256(code.encode()).hexdigest()))
+            self.db.commit()
+        return code
+
+    def delete(self, code):
+        with LOCK:
+            n = self.db.execute('delete from reports where code = ?', (hashlib.sha256(code.encode()).hexdigest(),)).rowcount
+            self.db.commit()
+        return n > 0
+
+    def stats(self):
+        c = collections.defaultdict(collections.Counter)
+        rows = self.db.execute('select month, report from reports').fetchall()
+        for month, text in rows:
+            r = json.loads(text)
+            c['months'][month] += 1
+            c['carbonian'][r['carbonian']] += 1
+            c['arch'][r['arch']] += 1
+            c['machine_kinds'][r['machine']['kind']] += 1
+            if r['machine']['model']:
+                c['machine_models'][r['machine']['model']] += 1
+            c['cpu_vendors'][r['cpu']['vendor']] += 1
+            c['ram'][r['ram']] += 1
+            c['renderers'][r['session'].get('renderer', 'none')] += 1
+            for g in r['gpus']:
+                c['gpu_drivers'][f"{g['vendor']} {g['driver']} {g['driver_version']}".strip()] += 1
+            for x in r['screens']:
+                c['screens'][f"{x['size']}@{x['refresh_hz']} x{x['scale']}"] += 1
+        return {'reports': len(rows)} | {k: dict(v.most_common(50)) for k, v in c.items()}
+
+
+class Handler(BaseHTTPRequestHandler):
+    store = None
+    server_version = 'carbonian-survey'
+    sys_version = ''
+
+    def log_message(self, *a):   # no access log: no addresses, no times
+        pass
+
+    def reply(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n <= 0 or n > MAX_BODY:
+            return None
+        try:
+            return json.loads(self.rfile.read(n))
+        except ValueError:
+            return None
+
+    def do_POST(self):
+        b = self.body()
+        if self.path == '/v1/report':
+            now = time.time()
+            while RATE and now - RATE[0] > 60:
+                RATE.popleft()
+            if len(RATE) >= RATE.maxlen:
+                return self.reply(429, {'error': 'busy, try later'})
+            r = clean(b)
+            if r is None:
+                return self.reply(400, {'error': 'not a carbonian-survey report'})
+            RATE.append(now)
+            return self.reply(200, {'code': self.store.add(r)})
+        if self.path == '/v1/delete' and isinstance(b, dict) and isinstance(b.get('code'), str):
+            return self.reply(200, {'result': 'deleted' if self.store.delete(b['code']) else 'unknown code'})
+        self.reply(404, {'error': 'no such thing'})
+
+    def do_GET(self):
+        if self.path == '/v1/stats':
+            return self.reply(200, self.store.stats())
+        self.reply(404, {'error': 'no such thing'})
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--db', default='/var/lib/carbonian-survey/reports.db')
+    ap.add_argument('--listen', default='127.0.0.1:8765')
+    a = ap.parse_args()
+    host, _, port = a.listen.rpartition(':')
+    Handler.store = Store(a.db)
+    ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
+
+
+if __name__ == '__main__':
+    main()

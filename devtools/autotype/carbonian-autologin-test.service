@@ -1,0 +1,11 @@
+[Unit]
+Description=Carbonian dev: type a login at the login screen (tests)
+After=greetd.service
+ConditionPathExists=/etc/carbonian/autologin-test
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/carbonian/autologin-test-run
+
+[Install]
+WantedBy=multi-user.target

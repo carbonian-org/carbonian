@@ -1,0 +1,10 @@
+#!/bin/sh
+# tmux-menus: tmux's own right-click menus (a pane, the status line, an empty spot) stay open once
+# the button comes up, and a click chooses (display-menu -O). They open on the press and closed on
+# the release: a two-finger tap on a touchpad is both within milliseconds, so the menu flashed
+# and went. Run by tmux.conf, in the background (run-shell -b: tmux answers list-keys meanwhile).
+f=$(mktemp) || exit 1
+tmux list-keys -T root | grep 'MouseDown3' | grep 'display-menu' |
+	sed 's/display-menu -O /display-menu /g; s/display-menu /display-menu -O /g' > "$f"
+[ -s "$f" ] && tmux source-file "$f"
+rm -f "$f"

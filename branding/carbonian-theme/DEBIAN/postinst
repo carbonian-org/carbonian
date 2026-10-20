@@ -16,10 +16,17 @@ fi
 if [ -d /etc/default/grub.d ] && command -v update-grub >/dev/null 2>&1; then
   cat > /etc/default/grub.d/carbonian.cfg <<'GRUB'
 # carbonian-theme: a quiet boot (remove carbonian-theme to undo). No menu: straight to the system
-# (hold Shift or Esc while booting to get the menu); the kernel quiet, no cursor.
+# (hold Shift or Esc while booting to get the menu); the kernel quiet, no cursor. mce=nobootlog:
+# the machine-check reports a BIOS leaves from before the boot (KERN_EMERG, past loglevel) are not
+# printed over the boot animation (they are not logged either: a real error is reported when it
+# happens, not at the next boot).
 GRUB_TIMEOUT=0
 GRUB_TIMEOUT_STYLE=hidden
-GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 vt.global_cursor_default=0"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 vt.global_cursor_default=0 mce=nobootlog"
+# the firmware's screen as it is: GRUB's plain console (gfxterm changes the mode and clears the
+# vendor's logo) and the mode kept for the kernel, whose console waits (deferred takeover)
+GRUB_TERMINAL_OUTPUT=console
+GRUB_GFXPAYLOAD_LINUX=keep
 GRUB
   # Debian's 10_linux, diverted, run with quiet_boot on: no "Loading Linux ..." lines
   if [ -f /etc/grub.d/10_linux ] && [ ! -f /usr/share/carbonian/grub/10_linux.debian ]; then
@@ -33,7 +40,7 @@ GRUB
 # carbonian-theme: Debian's 10_linux (diverted to /usr/share/carbonian/grub/10_linux.debian, which
 # keeps getting Debian's updates) run with quiet_boot on: no "Loading Linux ..." and
 # "Loading initial ramdisk ..." lines at boot.
-sed 's/^quiet_boot="0"$/quiet_boot="1"/' /usr/share/carbonian/grub/10_linux.debian | sh -s -- "$@"
+sed -e 's/^quiet_boot="0"$/quiet_boot="1"/' -e 's/ || \[ x"\$type" != xsimple \]//' /usr/share/carbonian/grub/10_linux.debian | sh -s -- "$@"
 WRAP
     chmod 755 /etc/grub.d/10_linux
   fi
@@ -87,3 +94,7 @@ if [ -d /run/systemd/system ]; then
   systemctl restart carbonian-vtrgb.service || true
   systemctl reload ssh >/dev/null 2>&1 || true
 fi
+# Num Lock on in the text consoles (carbonian-numlock.service; touch /etc/carbonian/numlock-off to
+# keep it off; the compositor: "numlock off" in /etc/carbonian/input.conf); enabled also in a chroot
+systemctl enable carbonian-numlock.service >/dev/null 2>&1 || true
+

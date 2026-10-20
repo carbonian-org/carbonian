@@ -1,0 +1,4 @@
+carbonian-autologin-test on|off: at the login screen, types the user name, a wrong password, then the
+right one (asked for once, kept root-only): boot to session with no one at the keyboard, for the
+recorder. carbonian-type types stdin on a uinput keyboard; hold holds a key (Super: the key hints).
+Test machines only.

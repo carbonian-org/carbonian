@@ -1,0 +1,25 @@
+#!/bin/sh
+# Carbonian dev: copy the recording from /run to the disk every 2 s, and once more when stopped
+# at shutdown (the service stops just before the file systems are unmounted).
+B=$(cut -c1-8 /proc/sys/kernel/random/boot_id)
+T=/var/lib/carbonian-rec/$(date +%Y%m%d-%H%M%S)-$B
+mkdir -p "$T"
+ln -sfn "$T" /var/lib/carbonian-rec/latest
+# /run is memory: the pieces already on disk leave it (the newest two of each run stay, one may
+# still be written); the disk keeps the last 6 boots
+save() {
+	cp -u /run/carbonian-rec/* "$T"/ 2>/dev/null; sync -f "$T"
+	for r in $(ls /run/carbonian-rec/*.mkv 2>/dev/null | sed 's#.*/##; s#-.*##' | sort -u); do
+		ls /run/carbonian-rec/$r-*.mkv | head -n -2 | while read -r f; do
+			[ -s "$T/${f##*/}" ] && rm -f "$f"
+		done
+	done
+}
+ls -d /var/lib/carbonian-rec/2*-* 2>/dev/null | head -n -6 | xargs -r rm -rf
+# at shutdown: the shutdown animation plays to its end first (at most 8 s), then the last copy
+last() {
+	for i in $(seq 1 40); do pgrep -f "[c]arbonian-splash shutdown" >/dev/null || break; sleep 0.2; done
+	sleep 0.5; save; exit 0
+}
+trap last TERM INT
+while :; do save; sleep 2 & wait $!; done

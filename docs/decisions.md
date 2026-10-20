@@ -298,3 +298,114 @@ its version (`+obsian+b1` on the Pi, `-0obsian2` / `+obsian1` for neovim, tmux, 
 wlroots on x86), and `c` sorts before `o`: the same upstream version rebuilt as `+carbonian+b1`
 would be older than what is installed, and apt would not take it. Until a rebuild meets a new
 upstream version, the factory needs a suffix that sorts after `+obsian` (or the next revision).
+
+## 2026-10-18: Secure Boot over a quiet GRUB
+
+carbonian-x86 no longer carries a rebuilt grub2 (`--enable-quiet-boot`): Debian's signed shim and
+GRUB only match Debian's grub2, and the live ISO did not boot with Secure Boot on. The boot is
+still quiet (hidden menu, no "Loading" lines); see factory/x86/grub2.md.
+
+## 2026-10-18: a Carbonian archive key
+
+The archive was signed by "Obsian Archive Signing Key <obsian@localhost>". The new key is
+`85D28FA9931C36649E7DEF0AF9947024C67ABBA6`, "Carbonian Archive Signing Key <archive@carbonian.org>"
+(ed25519, until 2029-10-17). During the move the archive is signed by both, and carbonian-release
+(13.0+carbonian32) installs /usr/share/keyrings/carbonian-archive-keyring.gpg with both; once every
+machine has that release, the old key leaves the keyring and SignWith.
+
+## 2026-10-19: Wayland only
+
+Carbonian is a pure Wayland experience. carbonian-shell has no XWayland support, the `xwayland`
+package is not installed, and no Carbonian package depends on it. This is how things already
+stood; this entry makes it the rule.
+
+Why:
+- **The guests already speak Wayland.** On 2026-10-19, Chromium 155, VS Code 1.142 (Electron)
+  and GIMP 3.0 all ran natively, with no flags, once the session exported
+  `XDG_SESSION_TYPE=wayland` and `XDG_CURRENT_DESKTOP=carbonian`.
+- **One kind of window.** X11 windows bring their own ideas of focus, placement, stacking and
+  decorations. Fitting them into "a guest docked in its pane" would mean a second code path in the
+  compositor, against principle 8.
+- **Isolation.** Under X11 every client can read every other client's input and screen. Under
+  Wayland they cannot.
+- **Cost.** An X server is memory, startup time and attack surface, and the Pi 2 is the yardstick.
+
+How an X11-only program can be let in, one at a time:
+1. **The test.** All of these must hold:
+   - it matters to the people Carbonian is for;
+   - it has no native Wayland build, and none is coming;
+   - no flag or environment variable fixes it (Ozone, `GDK_BACKEND`, `QT_QPA_PLATFORM`,
+     `SDL_VIDEODRIVER`, Wine's Wayland driver);
+   - no curated alternative does the job.
+2. **The record.** Each program let in gets an entry here: the program, the reason, and the
+   date to look at it again (a native port often follows within a year).
+3. **The mechanics, built only for the first program let in:**
+   - XWayland started on demand, when that program asks for a display, and never by default;
+   - X11 windows treated as ordinary guests (dock, float, full screen), with no
+     per-application code;
+   - the program launched through a curated entry that sets `DISPLAY`, so other programs never
+     see an X server and quietly choose X11.
+
+Where this is expected to hurt (to weigh when it comes up): games through Steam and
+Wine/Proton, until Wine's Wayland driver matures; old Java (Swing/AWT) applications; Electron
+apps too old for Ozone; proprietary tools shipped as X11-only builds.
+
+## 2026-10-19: wlroots 0.20 on x86
+
+carbonian-shell 0.24 is built on wlroots 0.20.2 (was 0.18.2). It is Debian sid's package rebuilt
+for trixie (factory/x86/wlroots-0.20), and needs newer libraries than trixie has:
+
+- **From sid, rebuilt as `~carbonian13+1`:** wayland 1.26, libdrm 2.4.134, pixman 0.46.4.
+- **From trixie-backports, as they are:** libxkbcommon 1.13.1. Every binary package of
+  libxkbcommon goes into the archive together (libxkbcommon0, -x11-0, libxkbregistry0, -tools). A
+  newer libxkbcommon0 next to trixie's libxkbcommon-x11-0 makes apt remove what needs the x11 one,
+  such as fcitx5 and mesa-utils; that happened on the Dell before the set was complete.
+
+Why now rather than adding protocols to 0.18 first:
+
+- The protocols that were still missing barely change between versions.
+- 0.19 and 0.20 bring the ones 0.18 cannot have:
+  - explicit sync in the renderers;
+  - xdg-dialog, xdg-system-bell, xdg-toplevel-icon and -tag;
+  - ext-image-copy-capture and ext-data-control (0.20 deprecates wlr-screencopy and
+    wlr-data-control, which stay for now);
+  - ext-workspace and colour management.
+- The Vulkan renderer is built in (x86 only).
+
+What the API change touched in the shell:
+
+- presentation-time v2;
+- `wlr_surface_get_extents`, and the xdg surface's `geometry` field;
+- `wlr_swapchain_acquire` without the age;
+- the tablet and text-input signal names.
+
+Night light is no longer its own commit. The colour table goes into the screen's gamma LUT with
+the frame's commit, because the separate commit raced the page flips (EBUSY). The GLES2 renderer
+ignores a colour transform given to the scene; only Vulkan applies one.
+
+The NVIDIA's own driver (550) still cannot show the HDMI port with either renderer:
+
+- GLES2: "Failed to create FBO";
+- Vulkan: `getMemoryFdPropertiesKHR` fails importing the Intel's buffers.
+
+The limit is the driver. 580, the last branch for Pascal, is the next thing to try.
+
+Not yet:
+- fifo and commit-timing, which are not in 0.20;
+- colour management, which needs the Vulkan renderer as default;
+- ext-workspace;
+- the Pi (armhf).
+
+## 2026-10-19: no telemetry; an opt-in hardware report
+
+Carbonian never reports anything on its own. `carbonian-survey` shows a short report of the
+machine and what works on it, and sends it only on a yes. It never includes identifiers, addresses,
+serials or files. The server keeps neither IPs nor exact times, and a code deletes a report.
+docs/survey.md has the fields, the server, and the planned test drive.
+
+## 2026-10-19: features by what the machine has, not by build
+
+One build per architecture; the session finds out what the machine has (`carbonian-ctl caps`) and
+turns features on or leaves them off. Vulkan is built in on x86 but GLES2 stays the default. The Pi
+2 stays a target on GLES2 and pixman, with what cannot work there marked rather than removed
+(docs/hardware/README.md).

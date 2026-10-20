@@ -25,11 +25,13 @@
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/kd.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <linux/tiocl.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -164,6 +166,74 @@ static int fb_open(struct fb *fb) {
   return fb->dx >= 0 && fb->dy >= 0 ? 0 : -1;
 }
 
+// Other screens: a laptop's HDMI on its second GPU has a framebuffer of its own (/dev/fb1,
+// nouveau's) that no console draws on: it shows whatever was in its memory (coloured noise)
+// whenever no compositor drives that screen, at boot, between the login screen and the session,
+// at shutdown. Every frame drawn on the console's framebuffer is mirrored there: the background
+// colour, and the shards' row in the middle.
+#define EXTRA_FBS 3
+static struct fb extras[EXTRA_FBS];
+static bool extra_open[EXTRA_FBS];
+static uint32_t extra_bg[EXTRA_FBS];
+static long extra_scanned;
+
+static int fb_open_path(struct fb *fb, const char *path) {
+  int fd = open(path, O_RDWR);
+  if (fd < 0) return -1;
+  if (ioctl(fd, FBIOGET_VSCREENINFO, &fb->v) || ioctl(fd, FBIOGET_FSCREENINFO, &fb->x) ||
+      fb->v.bits_per_pixel != 32) { close(fd); return -1; }
+  fb->mem = mmap(NULL, fb->x.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  return fb->mem == MAP_FAILED ? -1 : 0;
+}
+
+static void extra_fill(struct fb *e, uint32_t px) {
+  for (uint32_t y = 0; y < e->v.yres; y++) {
+    uint32_t *row = (uint32_t *)(e->mem + (size_t)y * e->x.line_length);
+    for (uint32_t x = 0; x < e->v.xres; x++) row[x] = px;
+  }
+}
+
+// shards: false leaves only the background (the login screen has the main screen)
+static void mirror_to(struct fb *fb, bool shards) {
+  long now = now_ms();
+  if (now - extra_scanned > 250) {   // a GPU driver loads later in the boot: look again now and then
+    extra_scanned = now;
+    for (int i = 0; i < EXTRA_FBS; i++) {
+      if (extra_open[i]) continue;
+      char path[16];
+      snprintf(path, sizeof path, "/dev/fb%d", i + 1);
+      if (access(path, F_OK) == 0 && fb_open_path(&extras[i], path) == 0) {
+        extra_open[i] = true;
+        extra_bg[i] = 0xdeadbeef;   // filled below
+      }
+    }
+  }
+  uint32_t bg = ((uint32_t *)(fb->mem + (size_t)(fb->v.yres - 1) * fb->x.line_length))[0];
+  int x1 = fb->dx + fb->n * (lw + 8) - 8, w = x1 - fb->dx;
+  for (int i = 0; i < EXTRA_FBS; i++) {
+    if (!extra_open[i]) continue;
+    struct fb *e = &extras[i];
+    if (extra_bg[i] != bg) {
+      extra_fill(e, bg);
+      extra_bg[i] = bg;
+    }
+    int ex = ((int)e->v.xres - w) / 2, ey = ((int)e->v.yres - lh) / 2;
+    if (ex < 0 || ey < 0) continue;
+    for (int y = 0; y < lh; y++) {
+      uint32_t *dst = (uint32_t *)(e->mem + (size_t)(ey + y) * e->x.line_length) + ex;
+      if (shards) {
+        const uint32_t *src = (const uint32_t *)(fb->mem + (size_t)(fb->dy + y) * fb->x.line_length) + fb->dx;
+        memcpy(dst, src, (size_t)w * 4);
+      } else {
+        for (int x = 0; x < w; x++) dst[x] = bg;
+      }
+    }
+  }
+}
+
+static void mirror(struct fb *fb) { mirror_to(fb, true); }
+
 // level: 0 = dim, 1 = fully lit
 // The logo sits on black; composite it over the current console background (the Carbonian
 // palette turns it dark purple mid-boot) with a per-channel max, so no black boxes.
@@ -202,6 +272,18 @@ static void console_mode(int mode);
 static int outro(long stagger, int graphics) {
   struct fb fb;
   if (load_logo() || fb_open(&fb)) return 0;
+  // the console's text goes first: tty1 still holds the boot's messages, and anything that
+  // repaints the console after the shards (the kernel on its way to reboot) showed them again
+  int tty = open("/dev/tty1", O_WRONLY | O_NOCTTY);
+  if (tty >= 0) {
+    static const char cls[] = "\033[H\033[2J\033[3J\033[?25l";
+    if (write(tty, cls, sizeof cls - 1) < 0) { /* nothing to undo */ }
+    if (graphics) {   // the shutdown: what the kernel still says goes to tty12, out of sight
+      char redirect[2] = {TIOCL_SETKMSGREDIRECT, 12};
+      if (ioctl(tty, TIOCLINUX, redirect) < 0) { /* an old kernel: the lines may show */ }
+    }
+    close(tty);
+  }
   if (graphics) console_mode(KD_GRAPHICS);
   fill_bg(&fb);
   const long in = 250, hold = 200, off = 300, gap = 150, fadeout = 400;
@@ -217,6 +299,7 @@ static int outro(long stagger, int graphics) {
       if (lv < 0) lv = 0;
       draw(&fb, i, lv, out);
     }
+    mirror(&fb);
     if (t > last_off + gap + fadeout) break;
     sleep_ms(FRAME_MS);
   }
@@ -275,6 +358,7 @@ static int dissolve(void) {
       px[idx[i]] = ((uint32_t)r << ro) | ((uint32_t)g << go) | ((uint32_t)b << bo);
     }
     if (k <= 0) break;
+    mirror(&fb);
     sleep_ms(FRAME_MS);
   }
   free(idx);
@@ -330,6 +414,7 @@ static void rise(struct fb *fb) {
       for (uint32_t x = 0; x < fb->v.xres; x++) row[x] = c;
     }
     if (k >= 1) break;
+    mirror(fb);
     sleep_ms(FRAME_MS);
   }
 }
@@ -358,6 +443,7 @@ static void rise_behind(struct fb *fb) {
     }
     for (int i = 0; i < fb->n && i < 64; i++) draw(fb, i, 1, 0);   // lit, over the new colour
     if (k >= 1) break;
+    mirror(fb);
     sleep_ms(FRAME_MS);
   }
 }
@@ -384,10 +470,28 @@ static void guard(struct fb *fb) {
       for (int i = 0; i < fb->n && i < 64; i++) draw(fb, i, 1, 0);
       long drawn = now_ms() - seen_at;
       console_mode(KD_GRAPHICS);
+      // fbcon's repaint can land after that first drawing (it runs while the mode changes):
+      // once in graphics mode nothing paints over us, so the background and the shards again
+      uint32_t c = bg_pixel(fb);
+      for (uint32_t y = 0; y < fb->v.yres; y++) {
+        uint32_t *row = (uint32_t *)(fb->mem + (size_t)y * fb->x.line_length);
+        for (uint32_t x = 0; x < fb->v.xres; x++) row[x] = c;
+      }
+      for (int i = 0; i < fb->n && i < 64; i++) draw(fb, i, 1, 0);
       fprintf(stderr, "carbonian-splash: tty1 back in text mode; shards back in %ld ms, graphics mode in %ld ms\n",
               drawn, now_ms() - seen_at);
     }
+    mirror(fb);   // the other screens: the boot's last picture until the login screen has the display
     sleep_ms(10);
+  }
+  mirror_to(fb, false);   // the login screen is on the main screen: the others its background
+  // the shards leave the console's framebuffer too: the login screen has the display now, and
+  // whenever the console shows again (between the login screen and the session, at a logout)
+  // it showed this picture, the boot's gems after the login. The background only.
+  uint32_t c = bg_pixel(fb);
+  for (uint32_t y = 0; y < fb->v.yres; y++) {
+    uint32_t *row = (uint32_t *)(fb->mem + (size_t)y * fb->x.line_length);
+    for (uint32_t x = 0; x < fb->v.xres; x++) row[x] = c;
   }
 }
 
@@ -396,12 +500,19 @@ static int can_handoff(void) {
   return access(GREETER, X_OK) == 0 && access("/dev/dri/card0", F_OK) == 0;
 }
 
-// A warm reboot can leave the previous boot's last screen in video memory (a VM always does): the
-// shards would sit on the old palette's background. Black everywhere but the shards' row, where
-// the kernel may have drawn its logo already, so nothing there blinks.
+// Clear the screen around the shards' row: a warm reboot can leave the previous boot's last
+// screen in video memory (a VM always does), and the kernel may have printed over the firmware
+// console before we started (a BIOS's machine-check reports, for one: they pass loglevel=3).
+// Black everywhere but the shards' row, where the kernel may have drawn its logo already, so
+// nothing there blinks. The console's text goes too, or fbcon would paint it back the next time
+// tty1 is in text mode (greetd does that before the login screen has the display).
 static void clear_around(struct fb *fb) {
-  uint32_t corner = ((uint32_t *)fb->mem)[0] & 0xffffff;
-  if (corner == 0) return;   // already black: the usual case on real hardware
+  int fd = open("/dev/tty1", O_WRONLY | O_NOCTTY);
+  if (fd >= 0) {
+    static const char cls[] = "\033[H\033[2J\033[3J";
+    if (write(fd, cls, sizeof cls - 1) < 0) { /* nothing to undo */ }
+    close(fd);
+  }
   int x1 = fb->dx + fb->n * (lw + 8) - 8;
   for (uint32_t y = 0; y < fb->v.yres; y++) {
     uint32_t *row = (uint32_t *)(fb->mem + (size_t)y * fb->x.line_length);
@@ -411,6 +522,65 @@ static void clear_around(struct fb *fb) {
   }
 }
 
+static uint32_t bg_pixel(struct fb *fb);
+
+// the screen in one colour; the background on its way from black (the kernel's) to the
+// palette's, a = 0..1
+#define BG_FADE_MS 300
+static void fill_color(struct fb *fb, uint32_t c) {
+  for (uint32_t y = 0; y < fb->v.yres; y++) {
+    uint32_t *row = (uint32_t *)(fb->mem + (size_t)y * fb->x.line_length);
+    for (uint32_t x = 0; x < fb->v.xres; x++) row[x] = c;
+  }
+}
+static uint32_t bg_from_black(struct fb *fb, uint32_t bg, double a) {
+  if (a > 1) a = 1;
+  uint32_t r = (uint32_t)(((bg >> fb->v.red.offset) & 0xff) * a), g = (uint32_t)(((bg >> fb->v.green.offset) & 0xff) * a),
+           b = (uint32_t)(((bg >> fb->v.blue.offset) & 0xff) * a);
+  return (r << fb->v.red.offset) | (g << fb->v.green.offset) | (b << fb->v.blue.offset);
+}
+
+// the picture the firmware left on the screen, if any (not all black): a copy, to fade from
+static uint32_t *inherited_picture(struct fb *fb) {
+  size_t n = (size_t)fb->v.xres * fb->v.yres;
+  uint32_t *copy = malloc(n * 4);
+  if (copy == NULL) return NULL;
+  size_t lit = 0;
+  for (uint32_t y = 0; y < fb->v.yres; y++) {
+    const uint32_t *row = (const uint32_t *)(fb->mem + (size_t)y * fb->x.line_length);
+    for (uint32_t x = 0; x < fb->v.xres; x++) {
+      uint32_t c = row[x];
+      copy[(size_t)y * fb->v.xres + x] = c;
+      if ((c & 0xffffff) != 0) lit++;
+    }
+  }
+  if (lit < n / 1000) {   // black (a stray pixel or two is not a picture)
+    free(copy);
+    return NULL;
+  }
+  return copy;
+}
+
+// the inherited picture towards the background, a = 0..1, the whole screen
+static void fade_picture(struct fb *fb, const uint32_t *from, uint32_t bg, double a) {
+  if (a > 1) a = 1;
+  unsigned ro = fb->v.red.offset, go = fb->v.green.offset, bo = fb->v.blue.offset;
+  int k = (int)(a * 256);
+  int br = (bg >> ro) & 0xff, bgr = (bg >> go) & 0xff, bb = (bg >> bo) & 0xff;
+  for (uint32_t y = 0; y < fb->v.yres; y++) {
+    uint32_t *row = (uint32_t *)(fb->mem + (size_t)y * fb->x.line_length);
+    const uint32_t *src = from + (size_t)y * fb->v.xres;
+    for (uint32_t x = 0; x < fb->v.xres; x++) {
+      uint32_t c = src[x];
+      int r = (c >> ro) & 0xff, g = (c >> go) & 0xff, b = (c >> bo) & 0xff;
+      r += ((br - r) * k) >> 8; g += ((bgr - g) * k) >> 8; b += ((bb - b) * k) >> 8;
+      row[x] = ((uint32_t)r << ro) | ((uint32_t)g << go) | ((uint32_t)b << bo);
+    }
+  }
+}
+
+#define INHERIT_FADE_MS 900
+
 static int run(void) {
   struct fb fb;
   if (load_logo() || fb_open(&fb)) return 0; // no framebuffer or logo: nothing to animate
@@ -418,7 +588,10 @@ static int run(void) {
   if (pf) { fprintf(pf, "%d\n", getpid()); fclose(pf); }
   unlink(FINF);
   console_mode(KD_GRAPHICS);
-  clear_around(&fb);
+  uint32_t *inherited = inherited_picture(&fb);   // the vendor's logo, kept by the kernel
+  if (inherited == NULL) clear_around(&fb);        // else: no clearing, no text to tty1
+  uint32_t bg_target = bg_pixel(&fb);
+  int bg_done = 0;
 
   long t0 = now_ms(), expect = read_calib();
   long lit_at[64];
@@ -442,12 +615,31 @@ static int run(void) {
       out = (double)(t - finish_at - FADE_MS - HOLD_MS) / OUT_MS;
     }
     if (out > 1) out = 1;
-    for (int i = 0; i < fb.n && i < 64; i++) {
+    // the background: from the kernel's black to the palette's, under the shards (they are drawn
+    // over it just below). The console repaints in that colour later: then nothing changes.
+    if (!bg_done && inherited != NULL) {   // the firmware's picture into the background
+      double a = (double)(t - t0) / INHERIT_FADE_MS;
+      fade_picture(&fb, inherited, bg_target, a);
+      if (a >= 1) {
+        bg_done = 1;
+        free(inherited);
+        inherited = NULL;
+      }
+    } else if (!bg_done) {
+      double a = (double)(t - t0) / BG_FADE_MS;
+      fill_color(&fb, bg_from_black(&fb, bg_target, a));
+      bg_done = a >= 1;
+    }
+    // over the vendor's logo the shards wait: they light on the background, once the logo has
+    // mostly faded (their row crosses the logo's middle)
+    int over_logo = inherited != NULL && (t - t0) < INHERIT_FADE_MS * 6 / 10;
+    for (int i = 0; i < fb.n && i < 64 && !over_logo; i++) {
       double lv = lit_at[i] < 0 ? 0 : (double)(t - lit_at[i]) / FADE_MS;
       if (lv > 1) lv = 1;
       draw(&fb, i, lv, out);
     }
     if (out >= 1) break;
+    mirror(&fb);
     sleep_ms(FRAME_MS);
   }
   if (can_handoff()) {

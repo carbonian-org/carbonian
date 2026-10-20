@@ -200,6 +200,26 @@ class Palette:
                 f'*.background: {self.bg}\n*.foreground: {self.fg}\n*.cursorColor: {self.highlight}\n'
                 + ''.join(f'*.color{i}: {h}\n' for i, h in enumerate(self.hex)))
 
+    def swaylock(self):   # carbonian-lock: the lock in the palette (colours without '#')
+        A, T = self.a, self.t
+        h = lambda c: c.lstrip('#')
+        lines = [
+            f"color={h(A['black'])}",
+            'indicator-radius=80', 'indicator-thickness=6', 'font=JetBrains Mono',
+            'ignore-empty-password', 'show-failed-attempts', 'indicator-idle-visible',
+            f"inside-color={h(A['black'])}", f"inside-clear-color={h(A['black'])}",
+            f"inside-ver-color={h(A['black'])}", f"inside-wrong-color={h(A['black'])}",
+            f"ring-color={h(T['line'])}", f"ring-clear-color={h(A['bright_black'])}",
+            f"ring-ver-color={h(A['magenta'])}", f"ring-wrong-color={h(A['red'])}",
+            f"key-hl-color={h(A['magenta'])}", f"bs-hl-color={h(A['red'])}",
+            f"line-color={h(A['black'])}", f"line-clear-color={h(A['black'])}",
+            f"line-ver-color={h(A['black'])}", f"line-wrong-color={h(A['black'])}",
+            'separator-color=00000000',
+            f"text-color={h(A['white'])}", f"text-clear-color={h(A['bright_black'])}",
+            f"text-ver-color={h(A['bright_magenta'])}", f"text-wrong-color={h(A['red'])}",
+        ]
+        return '\n'.join(lines) + '\n'
+
     def osc(self):
         """Escape sequences that recolour a running terminal (foot, the console via tmux)."""
         s = ''.join(f'\033]4;{i};{h}\a' for i, h in enumerate(self.hex))
@@ -212,6 +232,7 @@ TONE_ORDER = ['surface', 'surface_2', 'line', 'idle_bg', 'idle_fg', 'ramp_1', 'r
 
 # the files a palette makes in /var/lib/carbonian/palette, and what reads them
 FILES = {
+    'swaylock': 'swaylock',
     'palette': 'kv',            # carbonian-shell (the compositor, the login screen), carbonian-gears, scripts
     'vtrgb': 'vtrgb',           # the console (carbonian-vtrgb.service), the boot splash
     'foot.ini': 'foot',         # foot, through /usr/share/carbonian/foot/foot.ini's include
