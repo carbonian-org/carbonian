@@ -151,6 +151,13 @@ def night():   # night light: off, on, auto (from 20:00 to 06:30), warmer colour
     detail = {'off': 'off', 'on': f'on, {k} K', 'auto': f'{f[3]} to {f[4]}'}.get(mode, mode)
     return {'on': mode != 'off', 'detail': detail}
 
+def filt():   # colour filter over the whole screen: off, grayscale, eink, sepia, invert
+    out = run('carbonian-ctl', 'filter') if have('carbonian-ctl') else None
+    if not out or not out.startswith('ok '):
+        return None   # a wlroots without Carbonian's colour filter: the tile says unavailable
+    mode = out.split()[1]
+    return {'on': mode != 'off', 'detail': mode}
+
 def scale():   # the scale of the screen in use (fractional), round the ones that fit its mode
     out = run('carbonian-ctl', 'scale') if have('carbonian-ctl') else None
     if not out or not out.startswith('ok '):
@@ -231,6 +238,8 @@ def toggle(name, state):
             pass
     elif name == 'night':
         run('carbonian-ctl', 'night', 'next')
+    elif name == 'filter':
+        run('carbonian-ctl', 'filter', 'next')
     elif name == 'scale':
         run('carbonian-ctl', 'scale', 'next')
     elif name == 'awake':
@@ -277,7 +286,8 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('display', 'Screens', '\U000f0379', display),
          ('hints', 'Key hints', '\U000f030c', hints),
          ('animations', 'Animations', '\U000f0d1b', animations),
-         ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night)]
+         ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night),
+         ('filter', 'Filter', '\U000f0232', filt)]
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
 COLS = 3                # tiles per row
 # tiles that choose among several values (Enter takes the next): not on or off, so they are not
@@ -343,7 +353,7 @@ class Panel:
             s.addstr(y, x + 1, fit(f' {glyph}  {title} ', tw - 2), body)
             if st is None:
                 detail = 'unavailable'
-            elif key in ('power', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night'):
+            elif key in ('power', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter'):
                 detail = st.get('detail', '')
             else:
                 detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')

@@ -43,7 +43,7 @@ read all the others, they follow one convention. A new setting follows it too.
 The widgets themselves are programs in `/usr/lib/carbonian/`: to change what one does, copy it, edit the
 copy and point `widgets.conf` at it.
 
-State the user changes from the quick settings (`key-hints`, `dnd`, `animations`, ...) is not
+State the user changes from the quick settings (`key-hints`, `dnd`, `animations`, `filter`, ...) is not
 configuration: one word in `~/.config/carbonian/<name>`, written by the shell.
 
 ## Not configurable yet
