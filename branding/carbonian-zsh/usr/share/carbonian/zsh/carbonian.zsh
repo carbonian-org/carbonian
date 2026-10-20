@@ -23,7 +23,7 @@ HISTFILE=${HISTFILE:-~/.zsh_history}
 HISTSIZE=10000
 SAVEHIST=10000
 setopt share_history inc_append_history extended_history hist_ignore_dups hist_ignore_space
-setopt auto_cd interactive_comments no_beep prompt_subst
+setopt auto_cd interactive_comments no_beep prompt_subst transient_rprompt
 
 # ---- completion ----
 autoload -Uz compinit
@@ -72,7 +72,25 @@ if (( $+commands[fzf] )); then
   done
 fi
 
-# ---- prompt: user@host path [on branch] [exit status] ❯  (same as the bash one) ----
+# ---- prompt: [user@host]  path  branch  ... ❯, and on the right how long the last command took and
+# its exit status. Settings: /etc/carbonian/prompt.conf, then ~/.config/carbonian/prompt.conf ----
+zmodload zsh/datetime
+typeset -gA _cp_conf
+_cp_conf=(duration 2s host always time off glyphs auto symbol '❯')
+_carbonian_prompt_conf() {
+  local f line k v
+  for f in /etc/carbonian/prompt.conf ${XDG_CONFIG_HOME:-~/.config}/carbonian/prompt.conf; do
+    [[ -r $f ]] || continue
+    while IFS= read -r line; do
+      [[ $line == (\#*|'') ]] && continue
+      k=${line%%[[:space:]=]*}; v=${line#"$k"}; v=${v##[[:space:]=]#}
+      [[ -n $k && -n $v ]] && _cp_conf[$k]=$v
+    done < $f
+  done
+}
+_carbonian_prompt_conf
+_cp_folder=$'\uf07b' _cp_branch=$'\ue0a0' _cp_clock=$'\uf017'   # Nerd Font glyphs
+
 _carbonian_git() {
   _carbonian_branch=
   local d=$PWD head
@@ -88,20 +106,64 @@ _carbonian_git() {
   done
 }
 
+# 2s, 1500ms or 3 (seconds) to milliseconds
+_carbonian_ms() {
+  case $1 in
+    *ms) REPLY=${1%ms} ;;
+    *s)  REPLY=$(( ${1%s} * 1000 )) ;;
+    *)   REPLY=$(( ${1:-0} * 1000 )) ;;
+  esac
+  REPLY=${REPLY%.*}
+}
+
+_carbonian_preexec() { _carbonian_t0=$EPOCHREALTIME }
+
 _carbonian_precmd() {
   local rc=$?
   [[ ${CARBONIAN_PROMPT:-1} == 0 ]] && return
-  local sym='❯'
+  local sym=${_cp_conf[symbol]} gl=0 who= took= err= git= dir= right=
   [[ $TERM == linux ]] && sym='>'
+  [[ ${_cp_conf[glyphs]} == on || ( ${_cp_conf[glyphs]} == auto && $TERM != linux ) ]] && gl=1
   case $TERM in xterm*|tmux*|screen*|alacritty*|foot*|kitty*) print -Pn '\e]0;%n@%m: %~\a' ;; esac
+
+  # who and where: user@host (always, only over ssh, or never), the path, the branch
+  case ${_cp_conf[host]} in
+    never|off) ;;
+    ssh) [[ -n $SSH_CONNECTION ]] && who="%B%F{5}%n%f%b%F{8}@%f%B%F{5}%m%f%b " ;;
+    *)   who="%B%F{5}%n%f%b%F{8}@%f%B%F{5}%m%f%b " ;;
+  esac
+  dir="%F{15}%~%f"
+  (( gl )) && dir="%F{8}${_cp_folder}%f %F{15}%~%f"
   _carbonian_git
-  local git= err=
-  [[ -n $_carbonian_branch ]] && git=" %F{8}on %F{5}${_carbonian_branch}%f"
-  (( rc )) && err=" %B%F{1}${rc}%f%b"
-  PROMPT="%B%F{5}%n%f%b%F{8}@%f%B%F{5}%m%f%b %F{15}%~%f${git}${err} %B%(?.%F{5}.%F{1})%(!.#.${sym})%f%b "
+  if [[ -n $_carbonian_branch ]]; then
+    if (( gl )); then git=" %F{5}${_cp_branch} ${_carbonian_branch}%f"
+    else git=" %F{8}on %F{5}${_carbonian_branch}%f"; fi
+  fi
+
+  # on the right: the last command's time (when it took long) and its status, then the clock
+  if [[ -n $_carbonian_t0 ]]; then
+    local ms; _carbonian_ms ${_cp_conf[duration]}; ms=$REPLY
+    local spent=$(( (EPOCHREALTIME - _carbonian_t0) * 1000 ))
+    spent=${spent%.*}
+    if (( ms > 0 && spent >= ms )); then
+      local sec=$(( spent / 1000 ))
+      if (( sec >= 3600 )); then took="$(( sec / 3600 ))h$(( sec % 3600 / 60 ))m"
+      elif (( sec >= 60 )); then took="$(( sec / 60 ))m$(( sec % 60 ))s"
+      else took="${sec}.$(( spent % 1000 / 100 ))s"; fi
+      (( gl )) && took="${_cp_clock} $took"
+      right="%F{8}${took}%f"
+    fi
+    unset _carbonian_t0
+  fi
+  (( rc )) && right="${right:+$right }%B%F{1}${rc}%f%b"
+  [[ ${_cp_conf[time]} == on ]] && right="${right:+$right }%F{8}%T%f"
+  RPROMPT=$right
+
+  PROMPT="${who}${dir}${git} %B%(?.%F{5}.%F{1})%(!.#.${sym})%f%b "
 }
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _carbonian_precmd
+add-zsh-hook preexec _carbonian_preexec
 
 # ---- plugins: suggestions from history (muted), syntax highlighting (last) ----
 if [[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then

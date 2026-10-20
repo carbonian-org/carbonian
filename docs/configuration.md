@@ -31,6 +31,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `widgets.conf` | the widgets screen | `column <width%>`, then slots `name height% command` |
 | `drawer.conf` | the drawer | slots `name height% command`, `width <%>` |
 | `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |
+| `prompt.conf` | the zsh prompt | `duration`, `host`, `time`, `glyphs`, `symbol` (a new terminal picks it up) |
 | `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
 | `monitor/btop/btop.conf` | btop in the monitor panel | btop's own format (seeded from `/etc/carbonian/monitor/btop.conf`) |
 | `monitor/htop/htoprc` | htop in the monitor panel | htop's own format (seeded from `/etc/carbonian/monitor/htoprc`; `color_scheme=7` is Carbonian's, from the palette) |
