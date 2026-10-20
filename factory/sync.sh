@@ -40,12 +40,12 @@ stage_src() {   # stage_src <source> <dsc dir>: the new source in the factory, t
 build_both() {   # build_both <source> <version>: armhf (factory) and amd64 (WSL), then publish
 	local s=$1 v=$2 dsc
 	dsc=$(ls $B/src/$s/*.dsc | head -1)
-	if [ "$(srcv carbonian-pi2 $s)" != "$v" ]; then
+	if [ "${ONLY_PI:-1}" = 1 ] && [ "$(srcv carbonian-pi2 $s)" != "$v" ]; then
 		$B/mirror-add-bd.sh "$dsc" >/dev/null 2>&1
 		if $B/queue-one.sh $s; then $B/publish.sh; say "built $s $v for pi2"; did=1
 		else fail $s-pi2 $v "armhf build: $B/logs/$s.log"; fi
 	fi
-	if [ -z "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s), \$Version (% $v*)" | head -1)" ]; then
+	if [ "${ONLY_X86:-1}" = 1 ] && [ -z "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s), \$Version (% $v*)" | head -1)" ]; then
 		dsc=$(ls $B/src/$s/*.dsc | head -1)
 		if $B/build-amd64.sh "$dsc" >/dev/null; then
 			for d in $(ls $B/work-x86/*_"${v#*:}"_amd64.deb 2>/dev/null | grep -v dbgsym); do reprepro -b $R includedeb carbonian-x86 "$d"; done
@@ -79,8 +79,12 @@ for P in ~/src/packaging/patches/*/; do
 	s=$(basename $P); [ -f $P/REVISION ] || continue
 	case $s in *-0.18) continue ;; esac   # kept aside, not built
 	rev=$(cat $P/REVISION); tag=+carbonian$rev
-	pv=$(srcv carbonian-pi2 $s); xv=$(reprepro -b $R --list-format '${version}\n' -T dsc list carbonian-x86 $s | head -1)
-	case "$pv" in *$tag) case "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s)" | head -1)" in *$tag*) continue ;; esac ;; esac
+	arches=$(cat $P/ARCHES 2>/dev/null || echo "armhf amd64")
+	has() { echo "$1" | grep -qE "\+(carbonian|obsian)$rev(\+|$)"; }   # +obsian<N>: before the rename
+	need_pi=0; need_x86=0
+	case " $arches " in *" armhf "*) has "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-pi2 "\$Source (== $s)" | head -1)" || need_pi=1 ;; esac
+	case " $arches " in *" amd64 "*) has "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s)" | head -1)" || need_x86=1 ;; esac
+	[ $need_pi = 0 ] && [ $need_x86 = 0 ] && continue
 	failed $s $tag && { say "skip $s $tag (failed before)"; continue; }
 	# the source: fetched and patched by the factory's own scripts (queue-one.sh does both for armhf)
 	rmdir $B/locks/$s 2>/dev/null || true
@@ -88,7 +92,7 @@ for P in ~/src/packaging/patches/*/; do
 	ls $B/src/$s/*.dsc $B/src/$s/unpatched/*.dsc >/dev/null 2>&1 || sudo chroot $B/chroots/tools sh -c "cd /src/$s && apt-get source --only-source --download-only -q $s" >/dev/null 2>&1
 	if ! $B/apply-patches.sh $s >/dev/null 2>&1; then fail $s $tag "apply-patches"; continue; fi
 	v=$(awk '/^Version:/{print $2}' $(ls $B/src/$s/*$tag.dsc | head -1))
-	build_both $s $v
+	ONLY_PI=$need_pi ONLY_X86=$need_x86 build_both $s $v
 done
 
 [ -s $st ] || say "nothing new"
