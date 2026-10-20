@@ -9,7 +9,9 @@ cd "$(dirname "$0")"
 [ -f local.env ] && . ./local.env
 PUBLIC=https://deb.carbonian.org
 URL=${CARBONIAN_ARCHIVE:-$PUBLIC}
-curl -fsSL "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
+# the archive is private while it is: the key is fetched with the same login (local.auth is in netrc form)
+if [ -f local.auth ]; then AUTH="--netrc-file local.auth"; else AUTH=; fi
+curl -fsSL $AUTH "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
 cp config/archives/carbonian.key.chroot config/archives/carbonian.key.binary
 echo "deb $URL carbonian-x86 main" > config/archives/carbonian.list.chroot
 echo "deb $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
