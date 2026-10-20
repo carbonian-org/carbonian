@@ -7,7 +7,33 @@ import glob, os, shutil, signal, sys, threading, time
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"
 WARN, BAD = "\033[33m", "\033[31m"
 woke = threading.Event()
-signal.signal(signal.SIGWINCH, lambda *a: woke.set())
+resized = [False]
+def _winch(*a):
+    resized[0] = True
+    woke.set()
+signal.signal(signal.SIGWINCH, _winch)
+
+_prev = []
+def paint(lines, full=False):
+    """Draw a frame: only the lines that changed (the whole screen cleared first when the size changed).
+    A clear and a redraw every second made the widget flicker; the terminal's synchronized update
+    (mode 2026) lets a frame arrive whole."""
+    global _prev
+    if full:
+        _prev = []
+    buf = ["\033[?2026h\033[?25l"]
+    if not _prev:
+        buf.append("\033[2J")
+    for i, line in enumerate(lines):
+        if i < len(_prev) and _prev[i] == line:
+            continue
+        buf.append(f"\033[{i + 1};1H{line}\033[K")
+    if len(_prev) > len(lines):
+        buf.append(f"\033[{len(lines) + 1};1H\033[J")
+    buf.append("\033[?2026l")
+    sys.stdout.write("".join(buf))
+    sys.stdout.flush()
+    _prev = list(lines)
 
 def first(path, default=None):
     try:
@@ -79,8 +105,8 @@ def draw():
     du = shutil.disk_usage("/")
     row("disk", du.used / du.total, f"{B}{du.used / 2**30:.0f}{R} {D}/ {du.total / 2**30:.0f} GiB{R}")
     lines.append(f" {D}{'uptime':<9}{R}{uptime()}   {D}load{R} {os.getloadavg()[0]:.2f}")
-    sys.stdout.write("\033[?25l\033[H\033[2J\033[3J" + "\n".join(lines[:rows]) + "\n")
-    sys.stdout.flush()
+    paint(lines[:rows], full=resized[0])
+    resized[0] = False
 
 def main():
     once = "--once" in sys.argv
