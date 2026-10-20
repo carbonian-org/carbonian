@@ -365,8 +365,9 @@ class Panel:
                 return
             self.armed = None
             if key == 'logout':
-                sid = os.environ.get('XDG_SESSION_ID')
-                run('loginctl', 'terminate-session', sid) if sid else run('loginctl', 'terminate-user', str(os.getuid()))
+                # a real log off: the tmux server ends too (this pane with it), so it is run apart
+                subprocess.Popen(['setsid', '-f', '/usr/lib/carbonian/carbonian-logout'],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif key == 'reboot':
                 run('systemctl', 'reboot')
             elif key == 'poweroff':

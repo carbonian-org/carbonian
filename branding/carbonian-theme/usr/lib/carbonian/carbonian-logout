@@ -1,0 +1,16 @@
+#!/bin/sh
+# A real log off: ends the user's tmux server (every pane, and what runs in them) and the login
+# session. Restarting the shell, or a login that ends some other way, keeps the tmux sessions
+# (carbonian-session moves the server out of the login's scope); only this ends them.
+# Run detached by the quick settings' "log out" (its own pane goes away with the server).
+# CARBONIAN_LOGOUT_DRY=1 prints what it would do.
+run_it() { if [ -n "$CARBONIAN_LOGOUT_DRY" ]; then echo "$*"; else "$@" >/dev/null 2>&1; fi; }
+uid=$(id -u)
+run_it tmux kill-server
+# a program that ignores the hangup is stopped with its scope
+run_it systemctl --user stop 'tmux-spawn-*.scope' carbonian-tmux.scope
+# the login sessions of this user (not its manager): the graphical one, the console ones
+for s in $(loginctl list-sessions --no-legend | awk -v u="$uid" '$2 == u { print $1 }'); do
+  [ "$(loginctl show-session "$s" -p Class --value 2>/dev/null)" = user ] && run_it loginctl terminate-session "$s"
+done
+exit 0
