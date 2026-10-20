@@ -42,7 +42,15 @@ build_both() {   # build_both <source> <version>: armhf (factory) and amd64 (WSL
 	dsc=$(ls $B/src/$s/*.dsc | head -1)
 	if [ "${ONLY_PI:-1}" = 1 ] && [ "$(srcv carbonian-pi2 $s)" != "$v" ]; then
 		$B/mirror-add-bd.sh "$dsc" >/dev/null 2>&1
-		if $B/queue-one.sh $s; then $B/publish.sh; say "built $s $v for pi2"; did=1
+		if $B/queue-one.sh $s; then
+			$B/publish.sh
+			# the rename: at the same Debian base +carbonian sorts below +obsian, and reprepro kept
+			# the old binary; the new build takes its place (the Pi follows: pin 1001)
+			for d in $(ls $B/work/*_"${v#*:}"*_armhf.deb 2>/dev/null | grep -v dbgsym); do
+				pk=$(dpkg-deb -f $d Package)
+				case "$(listv carbonian-pi2 $pk)" in *+obsian*) reprepro -b $R remove carbonian-pi2 $pk >/dev/null; reprepro -b $R includedeb carbonian-pi2 $d >/dev/null && say "replaced $pk's +obsian build" ;; esac
+			done
+			say "built $s $v for pi2"; did=1
 		else fail $s-pi2 $v "armhf build: $B/logs/$s.log"; fi
 	fi
 	if [ "${ONLY_X86:-1}" = 1 ] && [ -z "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s), \$Version (% $v*)" | head -1)" ]; then
