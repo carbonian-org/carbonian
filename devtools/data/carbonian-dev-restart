@@ -1,0 +1,13 @@
+#!/bin/sh
+# Dev loop on a test machine: restart the graphical session and log in again without a hand on the
+# keyboard. The tmux sessions and what runs in them stay (carbonian-session keeps the server in
+# the user's manager), so a Claude session in a pane goes on. For a real log off: carbonian-logout.
+# Needs `carbonian-autologin-test on USER` once (the password stays in a root-only file).
+# Part of carbonian-devtools (carbonian-dev-tools installs it).
+uid=$(id -u)
+sid=$(loginctl list-sessions --no-legend | awk -v u="$uid" '$2 == u && $4 == "seat0" && $6 == "user" { print $1; exit }')
+[ -n "$sid" ] || { echo "no graphical session of this user"; exit 1; }
+[ -f /etc/carbonian/autologin-test ] || { echo "autologin is off: run carbonian-autologin-test on $(id -un)"; exit 1; }
+# detached: the shell this runs in may be a child of the session being ended
+setsid -f sh -c "loginctl terminate-session $sid; sudo systemctl restart --no-block carbonian-autologin-test.service" >/dev/null 2>&1
+echo "restarting session $sid; the login is typed once the login screen is up"

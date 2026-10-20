@@ -1,3 +1,14 @@
+carbonian-devtools (0.5.0) carbonian; urgency=medium
+
+  * The dev loop's helpers move here, so every platform has the same ones: carbonian-dev-restart (restart
+    the graphical session and log in again by itself), carbonian-autologin-test and its service, and the
+    virtual keyboard they drive (carbonian-type, carbonian-hold, in /usr/lib/carbonian). carbonian-dev-tools
+    depends on this package.
+  * No service of this package is enabled or started by installing it (carbonian-cast used to be re-enabled
+    by an upgrade; carbonian-autologin-test types a login).
+
+ -- Carbonian Build <carbonian@localhost>  Tue, 20 Oct 2026 11:20:56 -0300
+
 carbonian-devtools (0.4.2) carbonian; urgency=medium
 
   * carbonian-cast: XBGR8888 screencopy buffers (the GLES2 renderer) keep their

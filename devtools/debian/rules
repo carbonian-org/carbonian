@@ -3,3 +3,8 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
 %:
 	dh $@
+
+# neither carbonian-cast nor carbonian-autologin-test may start on install: one streams the
+# screen, the other types a login (carbonian-autologin-test on enables it)
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start

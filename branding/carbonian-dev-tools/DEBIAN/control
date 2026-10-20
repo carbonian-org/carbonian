@@ -1,11 +1,11 @@
 Package: carbonian-dev-tools
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-survey, grim, wl-clipboard, swaylock, wlrctl, wayland-utils, wev, libinput-tools, evtest,
  python3-evdev, pciutils, usbutils, lshw, dmidecode, mesa-utils, vulkan-tools, alsa-utils, pipewire-bin,
- rfkill, iw, nvme-cli, smartmontools, strace, lsof, tcpdump
-Recommends: openssh-server, stress-ng, sysstat, carbonian-devtools
+ rfkill, iw, nvme-cli, smartmontools, strace, lsof, tcpdump, carbonian-devtools
+Recommends: openssh-server, stress-ng, sysstat
 Section: devel
 Priority: optional
 Description: Carbonian's test and diagnostic tools, all at once
@@ -14,6 +14,6 @@ Description: Carbonian's test and diagnostic tools, all at once
  (grim, wl-clipboard), the lock the battery undoes (swaylock), window and protocol inspection
  (wlrctl, wayland-info, wev), input (libinput, evtest, python3-evdev), and the hardware (pciutils,
  usbutils, lshw, dmidecode, mesa-utils, vulkan-tools, alsa-utils, pipewire, rfkill, iw, nvme-cli,
- smartmontools), plus strace, lsof and tcpdump. Recommends an SSH server (to test a machine from
- another one: it listens as soon as it is installed), stress-ng and sysstat, and carbonian-devtools
- (carbonian-cast, which streams the screen). Not part of the default system.
+ smartmontools), plus strace, lsof and tcpdump, and carbonian-devtools (carbonian-dev-restart, the
+ autologin typer, carbonian-cast). Recommends an SSH server (to test a machine from
+ another one: it listens as soon as it is installed), stress-ng and sysstat. Not part of the default system.

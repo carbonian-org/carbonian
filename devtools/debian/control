@@ -9,8 +9,13 @@ Rules-Requires-Root: no
 Package: carbonian-devtools
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Description: Carbonian developer tools
+Description: Carbonian developer tools: screen cast and the dev loop
  carbonian-cast streams the screen (Linux console framebuffer, or an carbonian-shell
  session through wlr-screencopy) to a PC, sending only the tiles that changed;
  the PC side (cast-view.py in the Carbonian repository) shows it live in a browser
  and records it. Not part of the default system.
+ .
+ The dev loop's helpers, for test machines only: carbonian-dev-restart restarts the graphical session
+ and logs in again by itself; carbonian-autologin-test (off until "on" is asked) types a login at the
+ login screen on a virtual keyboard (carbonian-type, carbonian-hold). Nothing is started or enabled
+ by installing the package.

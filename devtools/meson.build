@@ -22,3 +22,10 @@ executable('carbonian-cast', ['src/carbonian-cast.c', sc_h, sc_c],
 install_data('data/init-cast', install_dir: get_option('prefix') / 'lib/carbonian', install_mode: 'rwxr-xr-x')
 install_data('data/carbonian-cast.service', install_dir: get_option('prefix') / 'lib/systemd/system')
 install_data('data/README', install_dir: get_option('datadir') / 'doc/carbonian-devtools')
+
+# the dev loop's helpers (test machines only): the virtual keyboard that types a login, and what drives it
+executable('carbonian-type', 'autotype/carbonian-type.c', install: true, install_dir: get_option('prefix') / 'lib/carbonian')
+executable('carbonian-hold', 'autotype/hold.c', install: true, install_dir: get_option('prefix') / 'lib/carbonian')
+install_data('autotype/autologin-test-run', install_dir: get_option('prefix') / 'lib/carbonian', install_mode: 'rwxr-xr-x')
+install_data('autotype/carbonian-autologin-test', 'data/carbonian-dev-restart', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
+install_data('autotype/carbonian-autologin-test.service', install_dir: get_option('prefix') / 'lib/systemd/system')
