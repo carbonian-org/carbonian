@@ -15,7 +15,10 @@ curl -fsSL $AUTH "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
 cp config/archives/carbonian.key.chroot config/archives/carbonian.key.binary
 echo "deb $URL carbonian-x86 main" > config/archives/carbonian.list.chroot
 echo "deb $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
-A=config/includes.chroot/etc/apt/auth.conf.d/carbonian.conf
+# before the packages: carbonian-release adds the deb.carbonian.org source, and the apt update after
+# it needs the login already (includes.chroot is copied only after the packages: 401)
+A=config/includes.chroot_before_packages/etc/apt/auth.conf.d/carbonian.conf
+sudo rm -f config/includes.chroot/etc/apt/auth.conf.d/carbonian.conf 2>/dev/null || true
 if [ -f local.auth ]; then
 	install -D -m600 -o root -g root local.auth "$A"
 else

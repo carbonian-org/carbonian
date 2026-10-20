@@ -38,5 +38,6 @@ __pycache__/
 live/local.env
 live/local.auth
 live/config/includes.chroot/etc/apt/auth.conf.d/
+live/config/includes.chroot_before_packages/etc/apt/auth.conf.d/
 live/SHA256SUMS
 live/*.manifest
