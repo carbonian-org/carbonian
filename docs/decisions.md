@@ -210,7 +210,7 @@ takes for a real one.
 
 Colours lived in many places: compiled into the compositor's files, in the GTK theme, in tmux,
 in the console's vtrgb, in btop and vim themes made at build time. Now a palette is a TOML file
-(branding/palette/palettes: carbonian, forest, ocean, wine, solarized): the sixteen ANSI colours,
+(branding/palette/palettes: carbonian, forest, ocean, wine, solarized, grey): the sixteen ANSI colours,
 slot 5 the accent whatever its hue (programs that say "magenta" mean Carbonian's colour), and a few
 tones. carbonianpalette.py renders every colour file from one. On the system carbonian-palette writes
 the choice (/etc/carbonian/palette) and makes /var/lib/carbonian/palette, which every package reads:
