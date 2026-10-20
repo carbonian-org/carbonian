@@ -62,13 +62,14 @@ build_both() {   # build_both <source> <version>: armhf (factory) and amd64 (WSL
 	fi
 }
 
-# 1. the shell repository: one source per directory
-for dir in shell notify tray gears; do
-	c=~/src/shell/$dir/debian/changelog; [ -f $c ] || continue
+# 1. native sources, one per directory: the shell repository's, and carbonian's devtools
+for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
+	repo=${rd%%/*}; dir=${rd#*/}
+	c=~/src/$repo/$dir/debian/changelog; [ -f $c ] || continue
 	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
 	failed $s $v && { say "skip $s $v (failed before)"; continue; }
 	[ "$(srcv carbonian-pi2 $s)" = "$v" ] && [ "$(listv carbonian-x86 $s)" = "$v" ] && continue
-	w=$(mktemp -d); git -C ~/src/shell archive HEAD $dir | tar x -C $w
+	w=$(mktemp -d); git -C ~/src/$repo archive HEAD $dir | tar x -C $w
 	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; build_both $s $v
 	else fail $s $v "dpkg-source"; fi
 	rm -rf $w
