@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+# A Carbonian widget: what plays now (any MPRIS player: Spotatui, a browser, mpv), its progress, and
+# the keys: space play/pause, n next, p previous (when the pane has the keyboard). Only the
+# terminal's ANSI colours, so the palette decides them.   widget-nowplaying [--once]
+import json, os, select, shutil, signal, subprocess, sys, termios, threading, tty
+
+A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"
+IFACE = "org.mpris.MediaPlayer2.Player"
+PATH = "/org/mpris/MediaPlayer2"
+woke = threading.Event()
+signal.signal(signal.SIGWINCH, lambda *a: woke.set())
+
+def busctl(*args):
+    return subprocess.run(["busctl", "--user", *args], capture_output=True, text=True, timeout=3)
+
+def players():
+    out = busctl("list", "--no-legend").stdout
+    return [l.split()[0] for l in out.splitlines() if l.startswith("org.mpris.MediaPlayer2.")]
+
+def read(name):
+    r = busctl("--json=short", "get-property", name, PATH, IFACE, "PlaybackStatus", "Position", "Metadata")
+    lines = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+    status, pos, meta = (lines + [None] * 3)[:3]
+    st = status["data"] if status else "Stopped"
+    po = pos["data"] if pos else 0
+    md = {k: v["data"] for k, v in (meta["data"] if meta else {}).items()}
+    return st, po, md
+
+def pick():
+    best = None
+    for name in players():
+        try:
+            st, po, md = read(name)
+        except Exception:
+            continue
+        if st == "Playing":
+            return name, st, po, md
+        best = best or (name, st, po, md)
+    return best
+
+def fmt(us):
+    s = int(us // 1_000_000)
+    return f"{s // 60}:{s % 60:02d}"
+
+def draw(cur):
+    cols, rows = shutil.get_terminal_size((60, 8))
+    w = max(10, cols - 4)
+    out = []
+    if not cur or not cur[3].get("xesam:title"):
+        out += ["", f"  {D}nothing playing{R}", f"  {D}Spotatui, a browser or mpv show up here{R}"]
+    else:
+        name, st, pos, md = cur
+        title = md.get("xesam:title", "")
+        artist = ", ".join(md.get("xesam:artist", [])) or ""
+        album = md.get("xesam:album", "")
+        length = md.get("mpris:length", 0) or 0
+        icon = "▶" if st == "Playing" else "⏸"
+        out.append("")
+        out.append(f"  {A}{icon}{R} {B}{title[:w - 3]}{R}")
+        out.append(f"    {artist[:w - 4]}" + (f" {D}· {album}{R}"[: w + 8] if album else ""))
+        out.append("")
+        bar = max(8, w - 14)
+        fill = min(bar, int(bar * pos / length)) if length else 0
+        out.append(f"  {D}{fmt(pos):>5}{R} {A}{'━' * fill}{R}{D}{'─' * (bar - fill)}{R} {D}{fmt(length)}{R}")
+    out.append("")
+    out.append(f"  {D}space play/pause  ·  n next  ·  p previous{R}")
+    sys.stdout.write("\033[H\033[2J\033[3J" + "\n".join(out[:rows]) + "\n")
+    sys.stdout.flush()
+
+def command(cur, what):
+    if cur:
+        busctl("call", cur[0], PATH, IFACE, what)
+
+def main():
+    once = "--once" in sys.argv
+    if once:
+        draw(pick())
+        return
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd) if sys.stdin.isatty() else None
+    if old:
+        tty.setcbreak(fd)
+    sys.stdout.write("\033[?25l")
+    try:
+        while True:
+            cur = pick()
+            draw(cur)
+            r, _, _ = select.select([sys.stdin], [], [], 1.0)
+            if r:
+                k = os.read(fd, 8).decode(errors="ignore")
+                if " " in k:
+                    command(cur, "PlayPause")
+                elif "n" in k:
+                    command(cur, "Next")
+                elif "p" in k:
+                    command(cur, "Previous")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sys.stdout.write("\033[?25h")
+        if old:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+if __name__ == "__main__":
+    main()

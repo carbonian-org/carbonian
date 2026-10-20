@@ -1,0 +1,96 @@
+#!/usr/bin/python3
+# A Carbonian widget: the month, today lit, the days with something planned in bold, and what comes
+# next (calcurse's appointments and events, 14 days). Only the terminal's ANSI colours, so the
+# palette decides them.   widget-calendar [--once]
+import calendar, datetime, os, re, shutil, signal, subprocess, sys, threading
+
+A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
+REV = "\033[7;35m"                                            # today: the accent, inverted
+DAYS = 14
+woke = threading.Event()
+signal.signal(signal.SIGWINCH, lambda *a: woke.set())
+
+def planned():
+    """{date: [(when, what)]} for the next DAYS days (and the rest of this month), from calcurse."""
+    out = {}
+    if shutil.which("calcurse") is None:
+        return out
+    try:
+        txt = subprocess.run(["calcurse", "-Q", "--days", str(max(DAYS, 40))], capture_output=True,
+                             text=True, timeout=5).stdout
+    except Exception:
+        return out
+    day = None
+    for line in txt.splitlines():
+        m = re.match(r"(\d\d)/(\d\d)/(\d\d):", line)
+        if m:
+            try:
+                day = datetime.date(2000 + int(m.group(3)), int(m.group(1)), int(m.group(2)))
+            except ValueError:
+                day = None
+            continue
+        if day is None or not line.strip():
+            continue
+        if line.startswith(" - "):                       # " - 14:00 -> 15:00", the message on the next line
+            out.setdefault(day, []).append([line[3:].split("->")[0].strip(), ""])
+        elif line.startswith(" * "):                     # an event, with its message
+            out.setdefault(day, []).append(["all day", line[3:].lstrip("| ").strip()])
+        elif line.startswith("\t") and out.get(day) and not out[day][-1][1]:
+            out[day][-1][1] = line.strip()
+    return out
+
+def draw():
+    cols, rows = shutil.get_terminal_size((60, 20))
+    today = datetime.date.today()
+    plan = planned()
+    marked = {d.day for d in plan if (d.year, d.month) == (today.year, today.month)}
+    lines = []
+    title = today.strftime("%B %Y")
+    pad = lambda s, w: " " * max(0, (cols - w) // 2) + s
+    lines.append(pad(f"{A}{B}{title}{R}", len(title)))
+    lines.append(pad(f"{D}Wk  Mo Tu We Th Fr Sa Su{R}", 23))
+    cal = calendar.Calendar(firstweekday=0)
+    for week in cal.monthdatescalendar(today.year, today.month):
+        cells = []
+        for d in week:
+            t = f"{d.day:2d}"
+            if d.month != today.month:
+                cells.append(f"{D}{t}{R}")
+            elif d == today:
+                cells.append(f"{REV}{t}{R}")
+            elif d.day in marked:
+                cells.append(f"{A}{B}{t}{R}")
+            else:
+                cells.append(t)
+        wk = week[0].isocalendar()[1]
+        lines.append(pad(f"{D}{wk:2d}{R}  " + " ".join(cells), 23))
+    lines.append("")
+    lines.append(f" {D}next {DAYS} days{R}")
+    room = max(0, rows - len(lines) - 1)
+    shown = 0
+    for d in sorted(plan):
+        if d < today or d > today + datetime.timedelta(days=DAYS):
+            continue
+        for when, what in plan[d]:
+            if shown >= room:
+                break
+            name = "today" if d == today else "tomorrow" if d == today + datetime.timedelta(days=1) else d.strftime("%a %d")
+            text = f" {A}{name:<9}{R}{D}{when:<8}{R}{B}{what}{R}"
+            lines.append(text)
+            shown += 1
+    if shown == 0:
+        lines.append(f" {D}nothing planned (calcurse){R}")
+    sys.stdout.write("\033[?25l\033[H\033[2J\033[3J" + "\n".join(lines) + "\n")
+    sys.stdout.flush()
+
+def main():
+    once = "--once" in sys.argv
+    while True:
+        draw()
+        if once:
+            return
+        woke.wait(30)
+        woke.clear()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+#!/bin/sh
+# A Carbonian widget: a page of notes, one text file the editor keeps open (the palette's colours:
+# neovim takes them from the terminal). The file is ~/.local/share/carbonian/notes.md.
+f=${XDG_DATA_HOME:-$HOME/.local/share}/carbonian/notes.md
+mkdir -p "$(dirname "$f")"
+[ -e "$f" ] || printf '# Notes\n\n' > "$f"
+ed=nvim
+command -v nvim >/dev/null 2>&1 || ed=${EDITOR:-nano}
+exec $ed "$f"

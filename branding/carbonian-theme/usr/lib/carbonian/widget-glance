@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+# A Carbonian widget: the machine at a glance, in a few lines and no graphs (the hardware monitor
+# is for that): the battery, the temperature, the disk, the memory, the uptime. Only the terminal's
+# ANSI colours, so the palette decides them.   widget-glance [--once]
+import glob, os, shutil, signal, sys, threading, time
+
+A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"
+WARN, BAD = "\033[33m", "\033[31m"
+woke = threading.Event()
+signal.signal(signal.SIGWINCH, lambda *a: woke.set())
+
+def first(path, default=None):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+def battery():
+    for b in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+        cap = first(b + "/capacity")
+        if cap is None:
+            continue
+        status = (first(b + "/status") or "").lower()
+        left = ""
+        try:
+            now, full = int(first(b + "/energy_now") or 0), int(first(b + "/energy_full") or 0)
+            power = int(first(b + "/power_now") or 0)
+            if power > 0 and status in ("discharging", "charging"):
+                hours = (now / power) if status == "discharging" else ((full - now) / power)
+                left = f"{int(hours)}h {int(hours * 60) % 60:02d}m"
+        except ValueError:
+            pass
+        return int(cap), status, left
+    return None
+
+def temperature():
+    best = None
+    for z in glob.glob("/sys/class/thermal/thermal_zone*"):
+        t, kind = first(z + "/temp"), first(z + "/type") or ""
+        if t and t.lstrip("-").isdigit() and ("pkg" in kind or "cpu" in kind or "core" in kind or best is None):
+            best = int(t) // 1000
+    return best
+
+def memory():
+    info = {}
+    for line in (first("/proc/meminfo") or "").splitlines():
+        k, _, v = line.partition(":")
+        info[k] = int(v.split()[0]) if v.split() else 0
+    total, avail = info.get("MemTotal", 0), info.get("MemAvailable", 0)
+    return (total - avail) / 1024 / 1024, total / 1024 / 1024
+
+def uptime():
+    s = int(float((first("/proc/uptime") or "0").split()[0]))
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    return (f"{d}d " if d else "") + f"{h}h {m:02d}m"
+
+def bar(frac, width, colour=A):
+    n = max(0, min(width, round(frac * width)))
+    return f"{colour}{'━' * n}{R}{D}{'─' * (width - n)}{R}"
+
+def draw():
+    cols, rows = shutil.get_terminal_size((50, 8))
+    w = max(8, min(28, cols - 34))
+    lines = [""]
+    def row(label, frac, text, colour=A):
+        lines.append(f" {D}{label:<9}{R}{bar(frac, w, colour)}  {text}")
+    b = battery()
+    if b:
+        cap, status, left = b
+        colour = BAD if cap < 15 else WARN if cap < 30 else A
+        extra = " ".join(x for x in (status, left) if x)
+        row("battery", cap / 100, f"{B}{cap}%{R} {D}{extra}{R}", colour)
+    t = temperature()
+    if t is not None:
+        row("temp", (t - 30) / 65, f"{B}{t}°C{R}", BAD if t >= 85 else WARN if t >= 75 else A)
+    used, total = memory()
+    row("memory", used / total if total else 0, f"{B}{used:.1f}{R} {D}/ {total:.1f} GiB{R}")
+    du = shutil.disk_usage("/")
+    row("disk", du.used / du.total, f"{B}{du.used / 2**30:.0f}{R} {D}/ {du.total / 2**30:.0f} GiB{R}")
+    lines.append(f" {D}{'uptime':<9}{R}{uptime()}   {D}load{R} {os.getloadavg()[0]:.2f}")
+    sys.stdout.write("\033[?25l\033[H\033[2J\033[3J" + "\n".join(lines[:rows]) + "\n")
+    sys.stdout.flush()
+
+def main():
+    once = "--once" in sys.argv
+    while True:
+        draw()
+        if once:
+            return
+        woke.wait(5)
+        woke.clear()
+
+if __name__ == "__main__":
+    main()
