@@ -32,6 +32,8 @@ read all the others, they follow one convention. A new setting follows it too.
 | `drawer.conf` | the drawer | slots `name height% command`, `width <%>` |
 | `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |
 | `prompt.conf` | the zsh prompt | `duration`, `host`, `time`, `glyphs`, `symbol` (a new terminal picks it up) |
+| `rules.conf` | what happens to an app's window when it opens | `rule PATTERN space|fullscreen|console` (`carbonian-ctl rules reload`) |
+| `animations.conf` | the curve of every animation | `curve ease-out|ease-in-out|snappy|soft|linear|bezier X1 Y1 X2 Y2` (read at start) |
 | `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
 | `monitor/btop/btop.conf` | btop in the monitor panel | btop's own format (seeded from `/etc/carbonian/monitor/btop.conf`) |
 | `monitor/htop/htoprc` | htop in the monitor panel | htop's own format (seeded from `/etc/carbonian/monitor/htoprc`; `color_scheme=7` is Carbonian's, from the palette) |
