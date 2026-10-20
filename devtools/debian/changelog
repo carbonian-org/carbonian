@@ -1,3 +1,12 @@
+carbonian-devtools (0.6.0) carbonian; urgency=medium
+
+  * The other dev helpers move here too: carbonian-rec (the screen recorder, boot to shutdown, with
+    init-rec, rec-loop, rec-save, rec-nomaster.so and its service), carbonian-display (forces the
+    connectors on and off), carbonian-persist (a persistence partition on the live USB stick).
+    Their services are not enabled by installing the package.
+
+ -- Carbonian Build <carbonian@localhost>  Tue, 20 Oct 2026 11:23:19 -0300
+
 carbonian-devtools (0.5.0) carbonian; urgency=medium
 
   * The dev loop's helpers move here, so every platform has the same ones: carbonian-dev-restart (restart

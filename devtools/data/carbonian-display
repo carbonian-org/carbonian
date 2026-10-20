@@ -1,0 +1,21 @@
+#!/bin/sh
+# carbonian-display internal|external|extend|status  (Carbonian dev, until the shell has modes)
+# Forces connectors on and off in the kernel; carbonian-shell follows: its interface lives on
+# the first screen it has, a screen that comes back joins as the second.
+#   internal   the laptop's panel only (external screens forced off)
+#   external   the external screens only (the panel forced off)
+#   extend     both, the interface on the panel (the externals come back after it)
+# Needs "gpu all" in /etc/carbonian/display.conf for ports on a laptop's dedicated GPU.
+set -e
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+internal() { ls -d /sys/class/drm/card*-eDP-* /sys/class/drm/card*-LVDS-* 2>/dev/null; }
+external() { for c in /sys/class/drm/card*-*; do case ${c##*/} in *-eDP-*|*-LVDS-*|*Writeback*) ;; *) echo $c ;; esac; done; }
+set_() { for c in $2; do echo $1 > $c/status; done; }
+case "$1" in
+internal) set_ detect "$(internal)"; sleep 0.5; set_ off "$(external)" ;;
+external) set_ detect "$(external)"; sleep 0.5; set_ off "$(internal)" ;;
+extend)   set_ off "$(external)"; set_ detect "$(internal)"; sleep 1; set_ detect "$(external)" ;;
+*) for c in $(internal) $(external); do echo "${c##*/}: $(cat $c/status)"; done; exit 0 ;;
+esac
+sleep 1.5
+for c in $(internal) $(external); do echo "${c##*/}: $(cat $c/status)"; done
