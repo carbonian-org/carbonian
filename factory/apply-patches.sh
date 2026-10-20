@@ -5,6 +5,8 @@
 #   packaging: patches/<source>/*.patch          upstream code: added as quilt patches
 #   packaging: patches/<source>/*.debian.patch   packaging (debian/): applied with patch -p1
 #                                             (quilt patches may not touch debian/)
+# A directory with only REVISION (and ARCHES) rebuilds the Debian source unchanged as +carbonian<N>:
+# what the Pi's archive needs of Debian packages it never had (taskwarrior, vit...).
 # Usage: apply-patches.sh <source>
 set -e
 p=$1; B=/srv/build; D=$B/src/$p; P=$B/patches/$p
@@ -21,7 +23,8 @@ dpkg-source -x -q "$dsc" $W/src >/dev/null
 cp $D/*.orig.tar.* $W/          # dpkg-source -b wants the upstream tarball next to the tree
 cd $W/src
 grep -q quilt debian/source/format || { echo "$p: not a 3.0 (quilt) source"; exit 1; }
-for f in $P/*.patch; do
+shopt -s nullglob; patches=("$P"/*.patch); shopt -u nullglob   # none is fine: a rebuild
+for f in "${patches[@]}"; do
   case $f in
     *.debian.patch) patch -p1 -s -E --no-backup-if-mismatch < "$f" ;;
     *) mkdir -p debian/patches; cp "$f" debian/patches/; echo "$(basename "$f")" >> debian/patches/series ;;
@@ -30,7 +33,8 @@ done
 {
   echo "$p ($ver$tag) carbonian; urgency=medium"
   echo
-  for f in $P/*.patch; do echo "  * $(basename "$f" .patch): $(awk '/^Description:/{sub(/^Description: */, ""); print; exit}' "$f")"; done
+  for f in "${patches[@]}"; do echo "  * $(basename "$f" .patch): $(awk '/^Description:/{sub(/^Description: */, ""); print; exit}' "$f")"; done
+  [ ${#patches[@]} -gt 0 ] || echo "  * Rebuilt for the Carbonian archive, unchanged."
   echo
   echo " -- Carbonian Build <carbonian@localhost>  $(date -R)"
   echo
@@ -40,4 +44,4 @@ cd $W && dpkg-source -q -b src >/dev/null
 mkdir -p $D/unpatched && mv $(ls $D/*.dsc | grep -v '+carbonian') $D/unpatched/ 2>/dev/null || true
 rm -f $D/*+carbonian*.dsc $D/*+carbonian*.debian.tar.*   # an older patch revision
 mv $W/*.dsc $W/*.debian.tar.* $D/
-echo "$p: patched as $nver ($(ls $P/*.patch | wc -l) patch(es))"
+echo "$p: patched as $nver (${#patches[@]} patch(es))"
