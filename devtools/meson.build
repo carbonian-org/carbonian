@@ -33,7 +33,7 @@ install_data('autotype/carbonian-autologin-test.service', install_dir: get_optio
 # the screen recorder (boot to shutdown; `carbonian-rec on`), the display connector forcer, and the live stick's persistence
 cc = meson.get_compiler('c')
 shared_library('rec-nomaster', 'rec/nomaster.c', name_prefix: '', name_suffix: 'so',
-  c_args: ['-U_FILE_OFFSET_BITS'], dependencies: cc.find_library('dl', required: false), install: true, install_dir: get_option('prefix') / 'lib/carbonian')
+  c_args: ['-U_FILE_OFFSET_BITS', '-U_TIME_BITS'], dependencies: cc.find_library('dl', required: false), install: true, install_dir: get_option('prefix') / 'lib/carbonian')
 install_data('rec/init-rec', 'rec/rec-loop', 'rec/rec-save', install_dir: get_option('prefix') / 'lib/carbonian', install_mode: 'rwxr-xr-x')
 install_data('rec/carbonian-rec', 'data/carbonian-display', 'data/carbonian-persist', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 install_data('rec/carbonian-rec-save.service', install_dir: get_option('prefix') / 'lib/systemd/system')
