@@ -149,6 +149,29 @@ def power_mode():
         mode = slow('power_mode', 30, lambda: run('powerprofilesctl', 'get') or '')
     return {'on': mode != 'balanced', 'detail': mode}
 
+DGPU_FILE = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'dgpu')
+DGPU_MODES = ('auto', 'always', 'never')
+
+def dgpu():   # which apps the launcher starts on the dedicated GPU: auto (the performance power mode), always, never
+    if not os.path.exists('/dev/dri/other-gpu'):
+        return None
+    mode = 'auto'
+    for f in ('/etc/carbonian/power.conf', os.path.expanduser('~/.config/carbonian/power.conf')):
+        try:
+            for line in open(f):
+                w = line.split()
+                if len(w) > 1 and w[0] == 'dgpu' and w[1] in DGPU_MODES:
+                    mode = w[1]
+        except OSError:
+            pass
+    try:
+        w = open(DGPU_FILE).read().split()
+        if w and w[0] in DGPU_MODES:
+            mode = w[0]
+    except OSError:
+        pass
+    return {'on': mode != 'never', 'detail': {'auto': 'with performance', 'always': 'always', 'never': 'never'}[mode], 'mode': mode}
+
 BAR_FILE = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'bar-top')
 
 def bar():
@@ -331,6 +354,13 @@ def toggle(name, state):
         names, cur = state['names'], state['current']
         nxt = names[(names.index(cur) + 1) % len(names)] if cur in names else names[0]
         run('carbonian-palette', 'set', nxt, timeout=15)
+    elif name == 'dgpu' and state:   # the next mode, and the next apps start by it
+        nxt = DGPU_MODES[(DGPU_MODES.index(state['mode']) + 1) % len(DGPU_MODES)]
+        try:
+            os.makedirs(os.path.dirname(DGPU_FILE), exist_ok=True)
+            open(DGPU_FILE, 'w').write(nxt + '\n')
+        except OSError:
+            pass
     elif name == 'power':
         modes = (run('powerprofilesctl', 'list') or '').replace('*', ' ')
         order = [m for m in ('balanced', 'performance', 'power-saver') if m + ':' in modes]
@@ -361,11 +391,13 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('animations', 'Animations', '\U000f0d1b', animations),
          ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night),
          ('filter', 'Filter', '\U000f0232', filt)]
+if dgpu() is not None:   # only a machine with a second GPU has the tile
+    TILES.insert(4, ('dgpu', 'GPU', '\U000f0379', dgpu))
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
 COLS = 3                # tiles per row
 # tiles that choose among several values (Enter takes the next): not on or off, so they are not
 # drawn like a tile that is off (grey, which read as disabled)
-SELECTORS = ('power', 'bar', 'palette', 'display', 'scale')
+SELECTORS = ('power', 'dgpu', 'bar', 'palette', 'display', 'scale')
 ACTIONS = [('logout', 'log out'), ('reboot', 'restart'), ('poweroff', 'power off')]
 
 class Panel:
@@ -426,7 +458,7 @@ class Panel:
             s.addstr(y, x + 1, fit(f' {glyph}  {title} ', tw - 2), body)
             if st is None:
                 detail = 'unavailable'
-            elif key in ('power', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter'):
+            elif key in ('power', 'dgpu', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter'):
                 detail = st.get('detail', '')
             else:
                 detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')
