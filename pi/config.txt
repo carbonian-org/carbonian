@@ -41,4 +41,7 @@ framebuffer_height=1080
 dtparam=i2c_arm=on
 dtparam=spi=on
 kernel=kernel7-carbonian-kms.img
-dtoverlay=vc4-kms-v3d
+# 512 MB of CMA for the GPU (vc4): with the default 256 MB a dozen 1080p windows used it up and Mesa
+# crashed the compositor (GL_OUT_OF_MEMORY, then SIGSEGV in libgallium); see the control repo's
+# reports/pi-stress-0.24.24.md. The kernel lends the idle part to movable pages.
+dtoverlay=vc4-kms-v3d,cma-512
