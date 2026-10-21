@@ -8,6 +8,9 @@
 #                skip what is published
 #   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by
 #                apply-patches.sh, for the Pi (queue-one.sh) and x86 (build-amd64.sh)
+# Frozen Pi: while $S/freeze-pi exists, nothing is compiled for armhf (the shell repository's
+# sources, packaging patches); x86 goes on. The arch-all branding still enters carbonian-pi2, since
+# build-x86.sh takes it from there; the Pi itself stops following (its carbonian-sync timer off).
 # A run with nothing new takes seconds. A failure is remembered with its version and not tried
 # again until the version changes. Status: /srv/build/sync/status.txt, also published next to the
 # archive (deb.carbonian.org/status.txt). Log: /srv/build/logs/sync.log
@@ -20,6 +23,7 @@ mountpoint -q $B/chroots/tools/src || sudo mount --bind $B/src $B/chroots/tools/
 pgrep -x sbuild >/dev/null && { echo "$(date -Is) an sbuild is running (another session?): next time"; exit 0; }
 
 st=$S/status.new; : > $st
+PI_FROZEN=0; [ -e $S/freeze-pi ] && PI_FROZEN=1
 say() { echo "$*"; echo "$*" >> $st; }
 failed() { [ "$(cat $S/failed.$1 2>/dev/null)" = "$2" ]; }
 fail() { echo "$2" > $S/failed.$1; say "FAIL $1 $2 ($3)"; }
@@ -39,6 +43,7 @@ stage_src() {   # stage_src <source> <dsc dir>: the new source in the factory, t
 }
 build_both() {   # build_both <source> <version>: armhf (factory) and amd64 (WSL), then publish
 	local s=$1 v=$2 dsc
+	[ $PI_FROZEN = 1 ] && ONLY_PI=0
 	dsc=$(ls $B/src/$s/*.dsc | head -1)
 	if [ "${ONLY_PI:-1}" = 1 ] && [ "$(srcv carbonian-pi2 $s)" != "$v" ]; then
 		$B/mirror-add-bd.sh "$dsc" >/dev/null 2>&1
@@ -68,7 +73,7 @@ for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
 	c=~/src/$repo/$dir/debian/changelog; [ -f $c ] || continue
 	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
 	failed $s $v && { say "skip $s $v (failed before)"; continue; }
-	[ "$(srcv carbonian-pi2 $s)" = "$v" ] && [ "$(listv carbonian-x86 $s)" = "$v" ] && continue
+	{ [ $PI_FROZEN = 1 ] || [ "$(srcv carbonian-pi2 $s)" = "$v" ]; } && [ "$(listv carbonian-x86 $s)" = "$v" ] && continue
 	w=$(mktemp -d); git -C ~/src/$repo archive HEAD $dir | tar x -C $w
 	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; build_both $s $v
 	else fail $s $v "dpkg-source"; fi
@@ -93,6 +98,7 @@ for P in ~/src/packaging/patches/*/; do
 	need_pi=0; need_x86=0
 	case " $arches " in *" armhf "*) has "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-pi2 "\$Source (== $s)" | head -1)" || need_pi=1 ;; esac
 	case " $arches " in *" amd64 "*) has "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s)" | head -1)" || need_x86=1 ;; esac
+	[ $PI_FROZEN = 1 ] && need_pi=0
 	[ $need_pi = 0 ] && [ $need_x86 = 0 ] && continue
 	failed $s $tag && { say "skip $s $tag (failed before)"; continue; }
 	# the source: fetched and patched by the factory's own scripts (queue-one.sh does both for armhf)
@@ -104,6 +110,7 @@ for P in ~/src/packaging/patches/*/; do
 	ONLY_PI=$need_pi ONLY_X86=$need_x86 build_both $s $v
 done
 
+[ $PI_FROZEN = 1 ] && say "the Pi (armhf) is frozen: $S/freeze-pi"
 [ -s $st ] || say "nothing new"
 { echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
 rm -f $st
