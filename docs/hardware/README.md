@@ -52,6 +52,24 @@ What will not work on the Pi 2: Vulkan, colour management and HDR, explicit sync
 Fractional scaling works but is expensive on its GPU. Everything else is meant to work, and the
 hardware matrix marks what does not.
 
+
+### The Pi 2's GPU memory (CMA)
+
+The Pi 2's GPU (vc4) draws from CMA: memory set aside at boot, 256 MB by default
+(`/boot/firmware/config.txt`, `dtoverlay=vc4-kms-v3d`). It is shared, not lost. While the GPU
+does not need it, the kernel lends it to programs (page cache, movable pages), and moves them out
+when the GPU asks. `grep Cma /proc/meminfo` shows its size and what is free.
+
+- **256 MB, the default: enough for normal use.** The session, its panels and a handful of
+  terminals and apps ran for days without trouble.
+- **When it runs out, the compositor crashes.** Each 1080p window costs a few MB of GPU memory.
+  A stress test with a dozen windows opening and closing (tools/carbonian-stress) used it up: Mesa
+  logged `GL_OUT_OF_MEMORY` and then crashed the compositor (SIGSEGV in libgallium), so the session
+  ends.
+- **512 MB for heavier use.** Set `dtoverlay=vc4-kms-v3d,cma-512` in config.txt (the line is
+  there, commented) and reboot. With it, the same stress test ran four times without a crash, and
+  MemAvailable stayed at ~640 MB. The cost: the kernel cannot use that area for its own
+  structures, and handing it back to the GPU takes a moment.
 ## Machine classes
 
 | Class | Example | Default | Notes |
