@@ -104,7 +104,7 @@ for src in (BR.parent.parent / 'shell' / 'shell' / 'src', BR.parent / 'shell' / 
 write('carbonian-theme/usr/share/carbonian/foot/foot.ini', f"""# Carbonian foot defaults. {HEADER}
 # carbonian-session and the sheets use this file unless ~/.config/foot/foot.ini exists. The colours
 # (and the cursor's) are the palette's: carbonian-palette makes /var/lib/carbonian/palette/foot.ini.
-font=JetBrains Mono:size=12,Symbols Nerd Font Mono:size=12
+font=JetBrains Mono:size=12,Symbols Nerd Font Mono:size=12,Carbonian Logo:size=12
 pad=24x20
 login-shell=yes
 include=/var/lib/carbonian/palette/foot.ini
