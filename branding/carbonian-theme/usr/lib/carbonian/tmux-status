@@ -43,7 +43,7 @@ function human(b) {   # always four columns, unit included: the bar never shifts
 function item(label, value, colour) {   # a glyph (a letter on the console) in front, no word
   if (glyphs) label = (label in g) ? g[label] : label
   else label = (label == "" ? "" : substr(label, 1, 1) " ")
-  out = out sep "#[fg=brightblack]" label "#[fg=" colour "]" value
+  out = out sep "#[fg=magenta]" label "#[fg=" colour "]" value
   sep = "#[fg=brightblack] "
 }
 function first(file,   line) {   # the first line of a file, or nothing
@@ -72,20 +72,20 @@ END {
   } else {
     cpu = p["cpu"] + 0; keep = 1   # too soon after the last call: its figures again
   }
-  item("cpu", sprintf("%2d%%", cpu), cpu >= 80 ? "red" : "white")
+  item("cpu", sprintf("%2d%%", cpu), cpu >= 80 ? "red" : "default")
   mem = mt ? 100 * (mt - ma) / mt : 0
-  item("mem", sprintf("%2d%%", mem), mem >= 85 ? "yellow" : "white")
+  item("mem", sprintf("%2d%%", mem), mem >= 85 ? "yellow" : "default")
   temp = first("/sys/class/thermal/thermal_zone0/temp")
-  if (temp != "") { t = temp / 1000; item("temp", sprintf("%2d°", t), t >= 70 ? "red" : "white") }
+  if (temp != "") { t = temp / 1000; item("temp", sprintf("%2d°", t), t >= 70 ? "red" : "default") }
   dt = now - p["time"]
   if (!keep && p["rx"] != "" && dt > 0 && rx >= p["rx"]) { rr = (rx - p["rx"]) / dt; tr = (tx - p["tx"]) / dt }
   else { rr = p["rr"] + 0; tr = p["tr"] + 0 }
-  item("", "↓" human(rr) "↑" human(tr), "white")
+  item("", "↓" human(rr) "↑" human(tr), "default")
   upd = first("/var/lib/carbonian/updates")
   if (upd + 0 > 0) item("apt", upd, "yellow")
   if (bat != "") {
     cap = first(bat "/capacity"); st = first(bat "/status")
-    item(st == "Charging" ? "bat ↑" : "bat", sprintf("%3d%%", cap), cap + 0 <= 20 ? "red" : "white")
+    item(st == "Charging" ? "bat ↑" : "bat", sprintf("%3d%%", cap), cap + 0 <= 20 ? "red" : "default")
   }
   printf "%s", out
   if (keep) { now = p["time"]; idle = p["idle"]; total = p["total"]; rx = p["rx"]; tx = p["tx"] }
