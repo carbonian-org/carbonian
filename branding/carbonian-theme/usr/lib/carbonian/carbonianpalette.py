@@ -89,10 +89,9 @@ class Palette:
                 + f'\n[cursor]\ncolor={bg[1:]} {self.highlight[1:]}\n')
 
     def tmux(self):
-        """What tmux.conf cannot say by ANSI name: the panes that step back, the bar a shade apart."""
+        """What tmux.conf cannot say by ANSI name: the panes that step back."""
         return (f'# Carbonian palette "{self.name}" for tmux. Generated: do not edit.\n'
-                f'setw -g window-style "fg={self.t["idle_fg"]},bg={self.t["idle_bg"]}"\n'
-                f'set -g status-style "fg=white,bg={self.t["surface"]}"\n')
+                f'setw -g window-style "fg={self.t["idle_fg"]},bg={self.t["idle_bg"]}"\n')
 
     def btop(self):
         A, T = self.a, self.t
