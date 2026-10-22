@@ -7,6 +7,7 @@
 # Two processes per call, this shell and awk: everything else is read from files (git's HEAD
 # too), since each program started costs a Raspberry Pi 2 ~10 ms, every few seconds.
 dir=${1:-$PWD}
+case ${2:-} in linux) glyphs=0 ;; *) glyphs=1 ;; esac   # the console has no Nerd Font: letters
 if [ -n "$XDG_RUNTIME_DIR" ]; then
   state="$XDG_RUNTIME_DIR/carbonian-tmux-status"
 else
@@ -32,14 +33,18 @@ for b in /sys/class/power_supply/BAT*; do
   [ -r "$b/capacity" ] && { bat=$b; break; }
 done
 
-awk -v state="$state" -v head="$head" -v bat="$bat" '
-function human(b) {   # always six columns, unit included: the bar never shifts
-  if (b < 999.95 * 1024) return sprintf("%5.1fk", b / 1024)
-  return sprintf("%5.1fM", b / 1048576)
+awk -v glyphs="$glyphs" -v state="$state" -v head="$head" -v bat="$bat" '
+function human(b) {   # always four columns, unit included: the bar never shifts
+  if (b < 9.95 * 1024) return sprintf("%3.1fk", b / 1024)
+  if (b < 999.5 * 1024) return sprintf("%3.0fk", b / 1024)
+  if (b < 9.95 * 1048576) return sprintf("%3.1fM", b / 1048576)
+  return sprintf("%3.0fM", b / 1048576)
 }
-function item(label, value, colour) {
-  out = out sep "#[fg=brightblack]" label " #[fg=" colour "]" value
-  sep = "#[fg=brightblack]  "
+function item(label, value, colour) {   # a glyph (a letter on the console) in front, no word
+  if (glyphs) label = (label in g) ? g[label] : label
+  else label = (label == "" ? "" : substr(label, 1, 1) " ")
+  out = out sep "#[fg=brightblack]" label "#[fg=" colour "]" value
+  sep = "#[fg=brightblack] "
 }
 function first(file,   line) {   # the first line of a file, or nothing
   line = ""
@@ -56,6 +61,7 @@ FILENAME == "/proc/net/dev" && FNR > 2 {
 }
 FILENAME == state { p[$1] = $2 }
 END {
+  g["cpu"] = "\xf3\xb0\xbb\xa0 "; g["mem"] = "\xf3\xb0\x8d\x9b "; g["temp"] = "\xef\x8b\x89 "; g["bat"] = "\xf3\xb0\x81\xb9 "; g["bat ↑"] = "\xf3\xb0\x82\x84 "; g["apt"] = "\xf3\xb0\x8f\x94 "; g["git"] = "\xee\x82\xa0 "
   now = systime()
   if (head != "") {
     ref = first(head)
@@ -66,15 +72,15 @@ END {
   } else {
     cpu = p["cpu"] + 0; keep = 1   # too soon after the last call: its figures again
   }
-  item("cpu", sprintf("%3d%%", cpu), cpu >= 80 ? "red" : "white")
+  item("cpu", sprintf("%2d%%", cpu), cpu >= 80 ? "red" : "white")
   mem = mt ? 100 * (mt - ma) / mt : 0
-  item("mem", sprintf("%3d%%", mem), mem >= 85 ? "yellow" : "white")
+  item("mem", sprintf("%2d%%", mem), mem >= 85 ? "yellow" : "white")
   temp = first("/sys/class/thermal/thermal_zone0/temp")
-  if (temp != "") { t = temp / 1000; item("temp", sprintf("%3d°C", t), t >= 70 ? "red" : "white") }
+  if (temp != "") { t = temp / 1000; item("temp", sprintf("%2d°", t), t >= 70 ? "red" : "white") }
   dt = now - p["time"]
   if (!keep && p["rx"] != "" && dt > 0 && rx >= p["rx"]) { rr = (rx - p["rx"]) / dt; tr = (tx - p["tx"]) / dt }
   else { rr = p["rr"] + 0; tr = p["tr"] + 0 }
-  item("net", "↓" human(rr) " ↑" human(tr), "white")
+  item("", "↓" human(rr) "↑" human(tr), "white")
   upd = first("/var/lib/carbonian/updates")
   if (upd + 0 > 0) item("apt", upd, "yellow")
   if (bat != "") {
