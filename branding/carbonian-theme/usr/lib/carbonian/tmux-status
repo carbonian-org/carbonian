@@ -34,11 +34,8 @@ for b in /sys/class/power_supply/BAT*; do
 done
 
 awk -v glyphs="$glyphs" -v state="$state" -v head="$head" -v bat="$bat" '
-function human(b) {   # always four columns, unit included: the bar never shifts
-  if (b < 9.95 * 1024) return sprintf("%3.1fk", b / 1024)
-  if (b < 999.5 * 1024) return sprintf("%3.0fk", b / 1024)
-  if (b < 9.95 * 1048576) return sprintf("%3.1fM", b / 1048576)
-  return sprintf("%3.0fM", b / 1048576)
+function human(b) {   # always MB/s (1M = 1024 k), five columns: the bar never shifts
+  return sprintf("%4.1fM", b / 1048576)
 }
 function item(label, value, colour) {   # a glyph (a letter on the console) in front, no word
   if (glyphs) label = (label in g) ? g[label] : label
