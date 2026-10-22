@@ -80,7 +80,7 @@ END {
   dt = now - p["time"]
   if (!keep && p["rx"] != "" && dt > 0 && rx >= p["rx"]) { rr = (rx - p["rx"]) / dt; tr = (tx - p["tx"]) / dt }
   else { rr = p["rr"] + 0; tr = p["tr"] + 0 }
-  item("net", "↓" human(rr) " ↑" human(tr), "default")
+  item("net", human(tr) " " human(rr), "default")   # up, down: the icon (⇅) shows them in that order
   upd = first("/var/lib/carbonian/updates")
   if (upd + 0 > 0) item("apt", upd, "yellow")
   if (bat != "") {
