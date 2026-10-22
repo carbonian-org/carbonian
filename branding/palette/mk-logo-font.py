@@ -12,8 +12,8 @@ FACETS = [
     ((6, 40), (16, 66), (34, 50)), ((58, 44), (34, 50), (46, 70)), ((16, 66), (32, 78), (34, 50)),
     ((34, 50), (32, 78), (46, 70)),
 ]
-GAP = 1.1   # svg units kept clear between facets (each edge moves in by half)
-S = 10      # font units per svg unit
+GAP = 1.0   # svg units kept clear between facets (each edge moves in by half)
+S = 13      # font units per svg unit (the crystal is 832 wide, 1040 tall: nearly the full em)
 
 def inset(t, d):
     a, b, c = t
@@ -27,7 +27,7 @@ def inset(t, d):
     return [(ix + (x - ix) * k, iy + (y - iy) * k) for x, y in t]
 
 def pt(x, y):
-    return (round(180 + x * S), round((80 - y) * S + 20))
+    return (round(84 + x * S), round((80 - y) * S - 140))
 
 pen = TTGlyphPen(None)
 for t in FACETS:
@@ -43,7 +43,7 @@ fb.setupGlyphOrder([".notdef", "crystal"])
 fb.setupCharacterMap({0x10C000: "crystal"})
 empty = TTGlyphPen(None).glyph()
 fb.setupGlyf({".notdef": empty, "crystal": glyph})
-fb.setupHorizontalMetrics({".notdef": (1000, 0), "crystal": (1000, 180)})
+fb.setupHorizontalMetrics({".notdef": (1000, 0), "crystal": (1000, 84)})
 fb.setupHorizontalHeader(ascent=800, descent=-200)
 fb.setupNameTable({"familyName": "Carbonian Logo", "styleName": "Regular"})
 fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
