@@ -61,7 +61,7 @@ FILENAME == "/proc/net/dev" && FNR > 2 {
 }
 FILENAME == state { p[$1] = $2 }
 END {
-  g["cpu"] = "\xf3\xb0\xbb\xa0 "; g["mem"] = "\xf3\xb0\x8d\x9b "; g["temp"] = "\xef\x8b\x89 "; g["bat"] = "\xf3\xb0\x81\xb9 "; g["bat ↑"] = "\xf3\xb0\x82\x84 "; g["net"] = "\xf3\xb0\x93\xa1 "; g["apt"] = "\xf3\xb0\x8f\x94 "; g["git"] = "\xee\x82\xa0 "
+  g["cpu"] = "\xf3\xb0\xbb\xa0 "; g["mem"] = "\xf3\xb0\x8d\x9b "; g["temp"] = "\xef\x8b\x89 "; g["bat"] = "\xf3\xb0\x81\xb9 "; g["bat ↑"] = "\xf3\xb0\x82\x84 "; g["net"] = "\xf3\xb0\x93\xa2 "; g["apt"] = "\xf3\xb0\x8f\x94 "; g["git"] = "\xee\x82\xa0 "
   now = systime()
   if (head != "") {
     ref = first(head)
