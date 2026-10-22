@@ -3,9 +3,29 @@
 # session. Restarting the shell, or a login that ends some other way, keeps the tmux sessions
 # (carbonian-session moves the server out of the login's scope); only this ends them.
 # Run detached by the quick settings' "log out" (its own pane goes away with the server).
+# The programs are asked to quit first (SIGTERM, so a browser saves its session and closes its files,
+# an editor its swap), and given a few seconds; what is still there after that is stopped by force.
 # CARBONIAN_LOGOUT_DRY=1 prints what it would do.
+# This script is started from a pane, which is in one of the scopes it is about to signal: it
+# runs again as a service of its own, outside them, so the signal does not reach it.
+if [ -z "$CARBONIAN_LOGOUT_APART" ] && [ -z "$CARBONIAN_LOGOUT_DRY" ]; then
+  exec systemd-run --user --quiet --collect --setenv=CARBONIAN_LOGOUT_APART=1 "$0" "$@"
+fi
 run_it() { if [ -n "$CARBONIAN_LOGOUT_DRY" ]; then echo "$*"; else "$@" >/dev/null 2>&1; fi; }
 uid=$(id -u)
+flag=${XDG_RUNTIME_DIR:-/run/user/$uid}/carbonian-logout   # carbonian-respawn starts nothing while it exists
+if [ -z "$CARBONIAN_LOGOUT_DRY" ]; then : > "$flag"; fi
+# every pane's program (the browser, the editors, the shells) is in a scope of its own: ask them to quit
+scopes=$(systemctl --user list-units 'tmux-spawn-*.scope' --state=active --no-legend --plain 2>/dev/null | awk '{ print $1 }')
+if [ -n "$scopes" ]; then
+  run_it systemctl --user kill --signal=SIGTERM $scopes
+  # up to 8 s for them to go (a browser takes a moment to write its state)
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+    [ -n "$CARBONIAN_LOGOUT_DRY" ] && break
+    [ -z "$(systemctl --user list-units 'tmux-spawn-*.scope' --state=active --no-legend --plain 2>/dev/null)" ] && break
+    sleep 0.5
+  done
+fi
 run_it tmux kill-server
 # a program that ignores the hangup is stopped with its scope
 run_it systemctl --user stop 'tmux-spawn-*.scope' carbonian-tmux.scope
@@ -13,4 +33,5 @@ run_it systemctl --user stop 'tmux-spawn-*.scope' carbonian-tmux.scope
 for s in $(loginctl list-sessions --no-legend | awk -v u="$uid" '$2 == u { print $1 }'); do
   [ "$(loginctl show-session "$s" -p Class --value 2>/dev/null)" = user ] && run_it loginctl terminate-session "$s"
 done
+rm -f "$flag"
 exit 0
