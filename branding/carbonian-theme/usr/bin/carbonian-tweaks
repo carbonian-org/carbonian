@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# carbonian-tweaks: the settings that live in /etc/carbonian/*.conf, in one screen. The list comes from
+# the schemas in /usr/share/carbonian/tweaks (one per conf file: its keys, values, defaults and a line
+# of description), so a setting added there shows up here. Changes are written to the user's
+# ~/.config/carbonian/<file> by /usr/lib/carbonian/tweaks-set, which keeps the comments; the ones
+# marked "system" (they are read as root) are written to /etc/carbonian and ask for the password.
+# Keys: up/down or j/k move, Left/Right or Enter change, d puts the default back, q or Escape quits.
+import curses, glob, json, os, re, subprocess, sys
+
+SCHEMAS = '/usr/share/carbonian/tweaks'
+SETTER = '/usr/lib/carbonian/tweaks-set'
+
+def conf_value(path, key):
+    """the last value the file gives the key, or None"""
+    value = None
+    try:
+        for line in open(path):
+            m = re.match(r'\s*' + re.escape(key) + r'\s+(\S+)', line)
+            if m:
+                value = m.group(1)
+    except OSError:
+        pass
+    return value
+
+def load():
+    sections = []
+    for p in sorted(glob.glob(SCHEMAS + '/*.json')):
+        try:
+            sections.append(json.load(open(p)))
+        except (OSError, ValueError):
+            pass
+    return sections
+
+def current(sec, it):
+    unit = it.get('unit', '') if it['type'] == 'number' else ''
+    user = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', sec['file'])
+    files = ['/etc/carbonian/' + sec['file']] if sec.get('system') else [user, '/etc/carbonian/' + sec['file']]
+    for f in files:
+        v = conf_value(f, it['key'])
+        if v is not None:
+            return v
+    return it['default'] + unit
+
+def step(sec, it, v, direction):
+    if it['type'] == 'choice':
+        vals = it['values']
+        return vals[(vals.index(v) + direction) % len(vals)] if v in vals else it['default']
+    unit = it.get('unit', '')
+    n = int(re.match(r'\d+', v).group(0)) if re.match(r'\d+', v) else int(it['default'])
+    n = max(it['min'], min(it['max'], n + direction * it['step']))
+    return f'{n}{unit}'
+
+def write(sec, it, value):
+    cmd = [SETTER, sec['file'], it['key'], value]
+    if sec.get('system'):
+        cmd = ['pkexec', SETTER, '--system', sec['file'], it['key'], value]
+    return subprocess.run(cmd, capture_output=True, text=True).returncode == 0
+
+def main(scr):
+    curses.curs_set(0)
+    curses.use_default_colors()
+    curses.init_pair(1, curses.COLOR_MAGENTA, -1)
+    curses.init_pair(2, curses.COLOR_RED, -1)
+    sections = load()
+    rows = [(s, it) for s in sections for it in s['items']]
+    if not rows:
+        return
+    focus, msg = 0, ''
+    while True:
+        scr.erase()
+        h, w = scr.getmaxyx()
+        y, last = 1, None
+        for i, (sec, it) in enumerate(rows):
+            if sec is not last:
+                last = sec
+                y += 1 if y > 1 else 0
+                scr.addstr(y, 2, sec['title'] + ('  (asks for the password)' if sec.get('system') else ''), curses.color_pair(1) | curses.A_BOLD)
+                y += 1
+            v = current(sec, it)
+            mark = '' if v == it['default'] + (it.get('unit', '') if it['type'] == 'number' else '') else ' *'
+            line = f'  {it["key"]:<16}{v:<12}{mark}'
+            if i == focus:
+                scr.addstr(y, 1, line.ljust(w - 2)[:w - 2], curses.A_REVERSE)
+                scr.addstr(h - 4, 2, it['desc'][:w - 3])
+                scr.addstr(h - 3, 2, ('takes effect: ' + sec['applies'])[:w - 3], curses.A_DIM)
+            else:
+                scr.addstr(y, 1, line[:w - 2])
+            y += 1
+        if msg:
+            scr.addstr(h - 2, 2, msg[:w - 3], curses.color_pair(2))
+        scr.addstr(h - 1, 2, 'arrows/Enter change   d default   q quit   * differs from the default'[:w - 3], curses.A_DIM)
+        scr.refresh()
+        k = scr.getch()
+        sec, it = rows[focus]
+        msg = ''
+        if k in (ord('q'), 27):
+            return
+        elif k in (curses.KEY_UP, ord('k')):
+            focus = (focus - 1) % len(rows)
+        elif k in (curses.KEY_DOWN, ord('j')):
+            focus = (focus + 1) % len(rows)
+        elif k in (curses.KEY_LEFT, ord('h'), curses.KEY_RIGHT, ord('l'), 10, 13, ord(' '), ord('d')):
+            v = current(sec, it)
+            if k == ord('d'):
+                new = it['default'] + (it.get('unit', '') if it['type'] == 'number' else '')
+            else:
+                new = step(sec, it, v, -1 if k in (curses.KEY_LEFT, ord('h')) else 1)
+            if new != v and not write(sec, it, new):
+                msg = 'could not change it'
+
+if len(sys.argv) > 1 and sys.argv[1] in ('-h', '--help'):
+    print(__doc__.strip())
+else:
+    curses.wrapper(main)

@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+# tweaks-set [--system] FILE KEY VALUE: change one key of a Carbonian conf file, keeping its comments.
+# The writer behind carbonian-tweaks. The user's file is ~/.config/carbonian/FILE (made from the
+# /etc/carbonian one when it does not exist yet); with --system it is /etc/carbonian/FILE itself, run
+# as root through pkexec. The key must be in a tweaks schema (/usr/share/carbonian/tweaks) and its
+# value of that type, so root writes nothing else. A value equal to the default goes back to the
+# commented default line.
+import glob, json, os, re, sys
+
+SCHEMAS = '/usr/share/carbonian/tweaks'
+
+def schema_item(fname, key):
+    for p in sorted(glob.glob(SCHEMAS + '/*.json')):
+        s = json.load(open(p))
+        if s['file'] == fname:
+            for it in s['items']:
+                if it['key'] == key:
+                    return s, it
+    return None, None
+
+def valid(it, value):
+    if it['type'] == 'choice':
+        return value in it['values']
+    m = re.fullmatch(r'(\d+)(px|%|ms)?', value)
+    return bool(m) and it['min'] <= int(m.group(1)) <= it['max']
+
+def edit(text, key, value, default):
+    lines = text.split('\n')
+    active = re.compile(r'^\s*' + re.escape(key) + r'\s')
+    commented = re.compile(r'^#' + re.escape(key) + r'\s')
+    new = f'#{key} {default}' if value == default else f'{key} {value}'
+    for i, l in enumerate(lines):
+        if active.match(l):
+            lines[i] = new
+            return '\n'.join(lines)
+    for i, l in enumerate(lines):
+        if commented.match(l):
+            lines[i] = new
+            return '\n'.join(lines)
+    while lines and lines[-1] == '':
+        lines.pop()
+    lines.append(new)
+    return '\n'.join(lines) + '\n'
+
+def main(argv):
+    system = argv[:1] == ['--system']
+    if system:
+        argv = argv[1:]
+    if len(argv) != 3:
+        sys.exit('usage: tweaks-set [--system] FILE KEY VALUE')
+    fname, key, value = argv
+    if not re.fullmatch(r'[a-z]+\.conf', fname) or not re.fullmatch(r'[a-z-]+', key):
+        sys.exit('tweaks-set: bad name')
+    s, it = schema_item(fname, key)
+    if it is None or bool(s.get('system')) != system or not valid(it, value):
+        sys.exit('tweaks-set: not a setting of this kind or a bad value')
+    default = it['default'] + (it.get('unit', '') if it['type'] == 'number' else '')
+    etc = '/etc/carbonian/' + fname
+    path = etc if system else os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', fname)
+    src = path if os.path.exists(path) else etc
+    text = open(src).read() if os.path.exists(src) else ''
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        f.write(edit(text, key, value, default))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

@@ -1,0 +1,12 @@
+{
+  "title": "Sleep",
+  "file": "sleep.conf",
+  "system": true,
+  "applies": "next suspend",
+  "items": [
+    {"key": "wake-lid", "type": "choice", "values": ["yes", "no"], "default": "yes",
+     "desc": "opening the lid wakes the machine"},
+    {"key": "wake-pointer", "type": "choice", "values": ["yes", "no"], "default": "yes",
+     "desc": "the touchpad and mice wake it (a USB receiver's keyboard too)"}
+  ]
+}

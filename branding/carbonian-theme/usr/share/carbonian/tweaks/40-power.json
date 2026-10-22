@@ -1,0 +1,9 @@
+{
+  "title": "Power",
+  "file": "power.conf",
+  "applies": "next app the launcher starts",
+  "items": [
+    {"key": "dgpu", "type": "choice", "values": ["auto", "always", "never"], "default": "auto",
+     "desc": "which apps run on the dedicated GPU (auto: only in the performance power mode)"}
+  ]
+}

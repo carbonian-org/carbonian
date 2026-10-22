@@ -1,0 +1,11 @@
+{
+  "title": "Screen and layout",
+  "file": "layout.conf",
+  "applies": "next session",
+  "items": [
+    {"key": "margin-bottom", "type": "number", "unit": "px", "min": 0, "max": 200, "step": 2, "default": "0",
+     "desc": "empty space under the status line, at the screen's bottom edge"},
+    {"key": "guest-padding", "type": "number", "unit": "px", "min": 0, "max": 200, "step": 2, "default": "0",
+     "desc": "space between a docked app (browser, editor) and the edge of its pane"}
+  ]
+}

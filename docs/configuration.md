@@ -36,6 +36,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `animations.conf` | the curve of every animation | `curve ease-out|ease-in-out|snappy|soft|linear|bezier X1 Y1 X2 Y2` (read at start) |
 | `filters.conf` | colour filters (grey, e-ink...), your own too | `filter NAME m11 .. m33 [s1 s2 s3]` (`carbonian-ctl filter reload`; docs/filters.md) |
 | `power.conf` | which apps run on a laptop's dedicated GPU | `dgpu auto|always|never` (the quick settings' GPU tile writes `~/.config/carbonian/dgpu`) |
+| `sleep.conf` | what wakes the machine from a suspend (read as root before each suspend) | `wake-lid yes|no`, `wake-pointer yes|no` |
 | `layout.conf` | where the terminal and the docked apps sit | `margin-bottom 0px` (the bottom edge, under the status line), `guest-padding 0px` (a docked app inside its pane) |
 | `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
 | `monitor/btop/btop.conf` | btop in the monitor panel | btop's own format (seeded from `/etc/carbonian/monitor/btop.conf`) |
@@ -50,6 +51,15 @@ copy and point `widgets.conf` at it.
 
 State the user changes from the quick settings (`key-hints`, `dnd`, `animations`, `filter`, ...) is not
 configuration: one word in `~/.config/carbonian/<name>`, written by the shell.
+
+## carbonian-tweaks
+
+`carbonian-tweaks` shows the settings of these files in one screen. Each conf file that wants to be there has a
+schema in `/usr/share/carbonian/tweaks/NN-name.json`: the file, a title, when a change takes effect (`applies`),
+whether it is read as root (`system`), and per key its type (`choice` with `values`, or `number` with `unit`, `min`,
+`max`, `step`), its `default` and a line of `desc`. A key added to the schema shows up in the screen. The change is
+written by `/usr/lib/carbonian/tweaks-set`, which edits one line and keeps the comments; a value equal to the default
+goes back to the commented default line. The `system` files are written to `/etc/carbonian` through pkexec.
 
 ## Not configurable yet
 

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Called by systemd-sleep before and after a suspend. Before it, sets what may wake the machine from
+# /etc/carbonian/sleep.conf (wake-lid, wake-pointer). Settings are made again at every suspend, so a
+# device that came later (a USB receiver) is covered.
+[ "$1" = pre ] || exit 0
+lid=yes pointer=yes
+if [ -r /etc/carbonian/sleep.conf ]; then
+	v=$(sed -n 's/^[[:space:]]*wake-lid[[:space:]][[:space:]]*\([a-z]*\).*/\1/p' /etc/carbonian/sleep.conf | tail -n 1); [ -n "$v" ] && lid=$v
+	v=$(sed -n 's/^[[:space:]]*wake-pointer[[:space:]][[:space:]]*\([a-z]*\).*/\1/p' /etc/carbonian/sleep.conf | tail -n 1); [ -n "$v" ] && pointer=$v
+fi
+want() { [ "$1" = no ] && echo disabled || echo enabled; }
+# the ACPI switch toggles: write the name only when the state differs
+if [ -r /proc/acpi/wakeup ]; then
+	now=$(awk '$1 == "LID0" { sub(/^\*/, "", $3); print $3 }' /proc/acpi/wakeup)
+	[ -n "$now" ] && [ "$now" != "$(want "$lid")" ] && echo LID0 > /proc/acpi/wakeup
+fi
+# the touchpad (i2c) and the USB mice and receivers: not the keyboard (i8042) nor the root hubs
+for w in /sys/bus/i2c/devices/*/power/wakeup; do
+	[ -e "$w" ] && echo "$(want "$pointer")" > "$w" 2>/dev/null
+done
+for d in /sys/bus/usb/devices/*; do
+	[ -e "$d/power/wakeup" ] || continue
+	case "$(cat "$d/bDeviceClass" 2>/dev/null)" in 09) continue ;; esac   # hubs
+	echo "$(want "$pointer")" > "$d/power/wakeup" 2>/dev/null
+done
+exit 0

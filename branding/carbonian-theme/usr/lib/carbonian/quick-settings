@@ -398,7 +398,7 @@ COLS = 3                # tiles per row
 # tiles that choose among several values (Enter takes the next): not on or off, so they are not
 # drawn like a tile that is off (grey, which read as disabled)
 SELECTORS = ('power', 'dgpu', 'bar', 'palette', 'display', 'scale')
-ACTIONS = [('logout', 'log out'), ('reboot', 'restart'), ('poweroff', 'power off')]
+ACTIONS = [('more', 'more'), ('logout', 'log out'), ('suspend', 'sleep'), ('reboot', 'restart'), ('poweroff', 'power off')]
 
 class Panel:
     def __init__(self, scr):
@@ -489,10 +489,10 @@ class Panel:
                 s.addstr(y, bx + bar + 1, 'mute' if st['muted'] else f'{st["value"]:3d}%', curses.color_pair(7))
                 self.hits.append((y, y, bx, bx + bar, 'slider', j))
             y += 2
-        y = h - 2
+        y = h - 1   # the last row: the battery, a blank row, then the actions
         bat = self.state.get('battery') or ''
-        if bat:
-            s.addstr(y, lm + 1, f'\U000f0079 {bat}'[:w // 2], curses.color_pair(7))
+        if bat:   # on the row above the actions, which take the whole width
+            s.addstr(y - 2, lm + 1, f'\U000f0079 {bat}'[:w - 2 * lm - 2], curses.color_pair(7))
         x = w - lm
         for k in range(len(ACTIONS) - 1, -1, -1):
             key, title = ACTIONS[k]
@@ -527,6 +527,14 @@ class Panel:
                 mute()
         else:
             key = ACTIONS[idx - len(TILES) - len(SLIDERS)][0]
+            if key == 'more':   # every setting, in its own screen (carbonian-tweaks), in this pane
+                if have('carbonian-tweaks'):
+                    curses.endwin()
+                    subprocess.run(['carbonian-tweaks'])
+                    self.scr.refresh()
+                self.read()
+                self.pending = None
+                return
             if self.armed != key:   # once to arm it, again to do it
                 self.armed = key
                 return
@@ -534,6 +542,10 @@ class Panel:
             if key == 'logout':
                 # a real log off: the tmux server ends too (this pane with it), so it is run apart
                 subprocess.Popen(['setsid', '-f', '/usr/lib/carbonian/carbonian-logout'],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            elif key == 'suspend':
+                # locks first, then sleeps; run apart so the panel does not wait for the wake
+                subprocess.Popen(['setsid', '-f', 'carbonian-suspend'],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif key == 'reboot':
                 run('systemctl', 'reboot')

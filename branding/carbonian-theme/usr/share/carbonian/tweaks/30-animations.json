@@ -1,0 +1,9 @@
+{
+  "title": "Animations",
+  "file": "animations.conf",
+  "applies": "next session",
+  "items": [
+    {"key": "curve", "type": "choice", "values": ["ease-out", "ease-in-out", "snappy", "soft", "linear"], "default": "ease-out",
+     "desc": "the curve every animation follows"}
+  ]
+}
