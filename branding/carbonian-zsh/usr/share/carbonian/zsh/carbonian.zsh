@@ -55,6 +55,12 @@ else
   alias ls='ls --color=auto'
 fi
 alias grep='grep --color=auto'
+# the fun programs take their colour from the palette's accent (ANSI 5, "magenta" in every palette's file), not from
+# their own defaults (cmatrix is green, tty-clock and pipes.sh are every colour)
+(( $+commands[cmatrix] )) && alias cmatrix='cmatrix -b -C magenta'
+(( $+commands[tty-clock] )) && alias tty-clock='tty-clock -c -C 5'
+(( $+commands[pipes.sh] )) && alias pipes.sh='pipes.sh -c 5 -c 6'
+
 # power commands without the wall message over the console (see carbonian-theme prompt.sh)
 alias sudo='sudo '
 alias reboot='systemctl reboot --no-wall'
