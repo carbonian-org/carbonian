@@ -57,7 +57,13 @@ fi
 alias grep='grep --color=auto'
 # the fun programs take their colour from the palette's accent (ANSI 5, "magenta" in every palette's file), not from
 # their own defaults (cmatrix is green, tty-clock and pipes.sh are every colour)
-(( $+commands[cmatrix] )) && alias cmatrix='cmatrix -b -C magenta'
+# cmatrix: Carbonian's build (carbonian-palette patch) already defaults to the accent and reads cmatrix.conf, and
+# an alias with -C would override that file (the command line wins). Debian's, still on machines until the archive
+# has the patched one, is green: only that one gets -C. The test runs when cmatrix is called, not at every shell.
+(( $+commands[cmatrix] )) && cmatrix() {
+  if command cmatrix -h 2>&1 | grep -q Carbonian; then command cmatrix "$@"
+  else command cmatrix -b -C magenta "$@"; fi
+}
 (( $+commands[tty-clock] )) && alias tty-clock='tty-clock -c -C 5'
 (( $+commands[pipes.sh] )) && alias pipes.sh='pipes.sh -c 5 -c 6'
 

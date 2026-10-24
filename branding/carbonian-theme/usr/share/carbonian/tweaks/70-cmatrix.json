@@ -1,0 +1,17 @@
+{
+  "title": "Matrix rain",
+  "file": "cmatrix.conf",
+  "applies": "next time cmatrix starts (widget, screensaver, terminal)",
+  "items": [
+    {"key": "characters", "type": "choice",
+     "values": ["ascii", "binary", "hex", "dna", "katakana", "braille", "blocks", "runes", "greek", "cyrillic", "hebrew", "arabic", "devanagari", "mix", "custom"],
+     "default": "ascii",
+     "desc": "what falls (mix: katakana, digits and the world's scripts; custom: custom-characters in the file)"},
+    {"key": "color", "type": "choice", "values": ["accent", "green", "red", "blue", "white", "yellow", "cyan", "black"], "default": "accent",
+     "desc": "the rain's colour; accent follows the palette"},
+    {"key": "bold", "type": "choice", "values": ["off", "some", "all"], "default": "off",
+     "desc": "bold characters: none, every other one, or all"},
+    {"key": "speed", "type": "number", "unit": "", "min": 0, "max": 10, "step": 1, "default": "4",
+     "desc": "the delay between steps: 0 is the fastest, 10 the slowest"}
+  ]
+}
