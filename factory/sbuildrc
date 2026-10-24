@@ -26,3 +26,9 @@ $external_commands = { 'chroot-setup-commands' => [
 $maintainer_name = 'Carbonian Build <carbonian@localhost>';
 $resolve_alternatives = 1;
 1;
+# The chroot tarballs are baked by hand (Raspbian armhf with Carbonian's toolchain, trixie amd64):
+# sbuild must never decide they are too old and rebuild them from plain Debian (it did after 7
+# days, and the build failed in mmdebstrap).
+$unshare_mmdebstrap_max_age = -1;
+$unshare_mmdebstrap_auto_create = 0;
+1;
