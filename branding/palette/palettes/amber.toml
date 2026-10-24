@@ -1,0 +1,31 @@
+# Amber: one phosphor, orange-yellow on a warm black, like the targeting screens of a sentry gun in a
+# 1980s film. Every colour is a shade of amber, so the roles are told apart by lightness and by how
+# far each leans to orange (errors) or to yellow (warnings); nothing is green or blue.
+
+name = "amber"
+label = "Amber"
+
+[ansi]
+black          = "#140d05"
+red            = "#ff6a2a"   # errors: the red end of amber, burnt orange
+green          = "#c9a227"
+yellow         = "#ffd24a"
+blue           = "#c8892b"
+magenta        = "#ffb000"   # the accent: the classic amber phosphor
+cyan           = "#e0b060"
+white          = "#e8c37a"
+bright_black   = "#6e4f22"
+bright_red     = "#ff8a52"
+bright_green   = "#e0bb4a"
+bright_yellow  = "#ffe58a"
+bright_blue    = "#e3a54d"
+bright_magenta = "#ffc940"
+bright_cyan    = "#f0cc8c"
+bright_white   = "#fbe4b0"
+
+[tones]
+surface   = "#1c1308"
+surface_2 = "#27190b"
+line      = "#40290f"
+idle_bg   = "#0d0802"
+idle_fg   = "#8c6a2e"
