@@ -45,3 +45,20 @@ cmatrix, tty-clock, cbonsai, pipes.sh. Criteria: Wayland only (a terminal progra
 
 Choose areas, then for each: one program, how it looks with the palettes and styles, how it behaves in a small pane
 (the Pi's), and where it goes (rice, or a metapackage of its own such as carbonian-dev-tools).
+
+## Spotify: spotatui (user side only, not in the archive)
+
+spotatui (a Spotify client in Rust, MIT, a fork of the abandoned spotify-tui; github.com/LargeModGames/spotatui) is on the Dell
+as a binary the user downloaded (`/usr/local/bin/spotatui`). It is NOT packaged, not in `carbonian-rice` and not in the archive, on
+purpose: the MIT licence covers the code, but using it depends on Spotify's own terms (its API, a developer key of the user's, and a
+Premium account for the native streaming), which are not ours to redistribute or to answer for; if Spotify objected, nothing of the
+distribution should depend on it. The hot spot's player is the same story (see STATE.md, "Hot spot").
+
+- **Privacy:** on a first run it offers an anonymous "global song counter" with the default on (Y). Keep
+  `behavior: enable_global_song_count: false` in `~/.config/spotatui/config.yml` (the Dell has it); it is the only telemetry-like feature
+  we found, and the principle is no telemetry.
+- **Palette:** its shipped theme uses fixed RGB values, so it does not follow the palette. The `theme:` block takes colour names, which
+  are the terminal's ANSI slots. Applied on the Dell (24/10; the old file is `config.yml.bak-<date>`): active, banner, selected, playbar
+  progress and highlighted lyrics `Magenta` (the accent in every palette), hovered `LightMagenta`, inactive `DarkGray`, errors
+  `Red`/`LightRed`, hint `Yellow`, playbar progress text `White`; the rest `Reset`.
+- Not verified: how the screens look with each palette (a test run stops at the first-run question in a throw-away home).
