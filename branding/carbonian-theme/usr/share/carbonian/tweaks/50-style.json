@@ -1,0 +1,11 @@
+{
+  "title": "Style",
+  "file": "style.conf",
+  "applies": "now (the quick settings reads it again)",
+  "items": [
+    {"key": "glow", "type": "choice", "values": ["style", "off", "low", "medium", "high"], "default": "style",
+     "desc": "how much light leaks around the text, over the style in use (style: what the style says)"},
+    {"key": "boost", "type": "choice", "values": ["style", "100%", "110%", "120%", "130%", "140%"], "default": "style",
+     "desc": "a gain on the light, to pay back the scanlines, over the style in use (style: what the style says)"}
+  ]
+}

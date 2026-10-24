@@ -540,6 +540,7 @@ class Panel:
                 if have('carbonian-tweaks'):
                     curses.endwin()
                     subprocess.run(['carbonian-tweaks'])
+                    run('carbonian-ctl', 'style', 'reload')   # the style's own settings may have changed
                     self.scr.refresh()
                 self.read()
                 self.pending = None
