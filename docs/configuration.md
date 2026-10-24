@@ -38,6 +38,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `power.conf` | which apps run on a laptop's dedicated GPU | `dgpu auto|always|never` (the quick settings' GPU tile writes `~/.config/carbonian/dgpu`) |
 | `sleep.conf` | what wakes the machine from a suspend (read as root before each suspend) | `wake-lid yes|no`, `wake-pointer yes|no` |
 | `layout.conf` | where the terminal and the docked apps sit | `margin-bottom 0px` (the bottom edge, under the status line), `guest-padding 0px` (a docked app inside its pane) |
+| `wallpaper.conf` | the pattern behind the overview, coloured by the palette (carbonian-wallpapers) | `image hexes` (any file in `/usr/share/carbonian/wallpapers`, or `none`) |
 | `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
 | `monitor/btop/btop.conf` | btop in the monitor panel | btop's own format (seeded from `/etc/carbonian/monitor/btop.conf`) |
 | `monitor/htop/htoprc` | htop in the monitor panel | htop's own format (seeded from `/etc/carbonian/monitor/htoprc`; `color_scheme=7` is Carbonian's, from the palette) |

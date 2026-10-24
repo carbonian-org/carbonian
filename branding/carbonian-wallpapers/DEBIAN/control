@@ -1,0 +1,12 @@
+Package: carbonian-wallpapers
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: x11
+Priority: optional
+Description: Carbonian wallpapers: grey patterns that take the palette's colours
+ Thirteen generated patterns (fractals, a hex grid, a circuit board, cells, contours and
+ more), 8-bit greyscale PGM files made by branding/wallpapers/gen.py: nothing taken from
+ anywhere else. They carry lightness only. carbonian-shell gives them the colours of the
+ chosen palette, so a new palette is a new wallpaper from the same files. It shows one behind
+ the overview. Choose it in /etc/carbonian/wallpaper.conf or ~/.config/carbonian/wallpaper.conf.
