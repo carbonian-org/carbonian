@@ -1,0 +1,10 @@
+{
+  "title": "Wallpaper",
+  "file": "wallpaper.conf",
+  "applies": "the next time the overview opens",
+  "items": [
+    {"key": "image", "type": "choice",
+     "values": ["hexes", "voronoi", "circuit", "mandelbrot", "julia", "newton", "ship", "clouds", "topo", "truchet", "rings", "flow", "dither", "none"],
+     "default": "hexes", "desc": "the pattern behind the overview, coloured by the palette (none: the plain background)"}
+  ]
+}

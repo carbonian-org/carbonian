@@ -6,6 +6,8 @@
     {"key": "glow", "type": "choice", "values": ["style", "off", "low", "medium", "high"], "default": "style",
      "desc": "how much light leaks around the text, over the style in use (style: what the style says)"},
     {"key": "boost", "type": "choice", "values": ["style", "100%", "110%", "120%", "130%", "140%"], "default": "style",
-     "desc": "a gain on the light, to pay back the scanlines, over the style in use (style: what the style says)"}
+     "desc": "a gain on the light, to pay back the scanlines, over the style in use (style: what the style says)"},
+    {"key": "curve", "type": "choice", "values": ["style", "off", "subtle", "medium", "strong"], "default": "style",
+     "desc": "a curved screen, like a tube's, over the style in use; the pointer follows the picture"}
   ]
 }
