@@ -349,3 +349,8 @@ raster has 2.25 to 4 times fewer pixels).
 - A launcher slot (a key or tile that opens the map in a tmux pane) and a Rice package that installs
   `carbonian-map` with its data and `map.conf`.
 - Following the GPS or a route live; a `carbonian-tweaks` schema for map.conf.
+
+## Full screen
+
+`carbonian-foot -f -s 14 carbonian-map --mode pixel` opens it in a foot window of its own, full screen, in a space of
+its own (no tmux bar); `q` closes it. `carbonian-foot` takes any program and its arguments (docs: `carbonian-foot -h`).
