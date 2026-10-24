@@ -25,7 +25,7 @@ FILTERS = {
 }
 # name: (scan, period, mask, vignette)
 STYLES = {'scanlines': (0.30, 3, 0, 0), 'soft': (0.15, 2, 0, 0.20), 'crt': (0.35, 3, 0.25, 0.45),
-          'aperture': (0, 3, 0.55, 0.25), 'phosphor': (0.45, 3, 0.15, 0.55)}
+          'aperture': (0, 3, 0.55, 0.25), 'phosphor': (0.35, 4, 0.12, 0.40)}   # the boost (phosphor 118%) is not counted: it cannot lift a ratio of dark on dark much
 
 
 def rgb(h):
