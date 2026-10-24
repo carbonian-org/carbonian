@@ -57,8 +57,11 @@ distribution should depend on it. The hot spot's player is the same story (see S
 - **Privacy:** on a first run it offers an anonymous "global song counter" with the default on (Y). Keep
   `behavior: enable_global_song_count: false` in `~/.config/spotatui/config.yml` (the Dell has it); it is the only telemetry-like feature
   we found, and the principle is no telemetry.
-- **Palette:** its shipped theme uses fixed RGB values, so it does not follow the palette. The `theme:` block takes colour names, which
-  are the terminal's ANSI slots. Applied on the Dell (24/10; the old file is `config.yml.bak-<date>`): active, banner, selected, playbar
-  progress and highlighted lyrics `Magenta` (the accent in every palette), hovered `LightMagenta`, inactive `DarkGray`, errors
-  `Red`/`LightRed`, hint `Yellow`, playbar progress text `White`; the rest `Reset`.
-- Not verified: how the screens look with each palette (a test run stops at the first-run question in a throw-away home).
+- **Palette:** no repackaging or patch is needed. Its shipped theme (preset `Default (Cyan)`) is fixed RGB, and the colours under `theme:` only
+  count when `preset: Custom` (spotatui writes the preset on every save and a named preset wins); the home banner has its own animated RGB
+  gradient, `behavior.banner_gradient`. Applied on the Dell (24/10; old files `config.yml.bak-*`): `preset: Custom`, `banner_gradient: false`,
+  and a `theme:` of colour names, which are the terminal's ANSI slots: active, banner, selected, playbar progress and highlighted lyrics `Magenta`
+  (the accent in every palette), hovered `LightMagenta`, inactive `DarkGray`, errors `Red`/`LightRed`, hint `Yellow`, progress text `White`, the
+  rest `Reset`. Seen in the hot spot on the Amber palette: banner, selection and titles take the accent. spotatui also ships a preset
+  `Terminal (ANSI)` built only from the terminal's colours (not tried).
+- Not verified: the other screens (playbar, settings, lyrics) on each palette; cover art colours (`behavior.cover_art_theme`, off).
