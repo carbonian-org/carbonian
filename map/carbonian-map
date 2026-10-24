@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""carbonian-map: an offline map in the terminal, drawn with Braille dots.
+"""carbonian-map: an offline map in the terminal, drawn with Braille dots or as a sixel image.
 
-Stdlib only (it has to run on a Pi 2). Colours are the terminal's own ANSI colours (SGR 30-37,
-90-97, default), never 24-bit, so the map follows whatever carbonian-palette sets.
+Stdlib only (it has to run on a Pi 2). Two output modes share one core (layers, Mercator view,
+overlays, labels, control socket): `braille` (the default) uses the terminal's own ANSI colours
+(SGR 30-37, 90-97, default), never 24-bit, so the map follows whatever carbonian-palette sets;
+`pixel` rasterises the same view into an indexed-colour image in the palette's colours and sends
+it as sixel (foot, xterm -ti vt340, mlterm, ...).
 
     carbonian-map                    the TUI (also: tui)
     carbonian-map pin ID LAT LON [LABEL...]   a command for the running TUI (see docs/map.md)
     carbonian-map --once [--size 120x40] ... one frame on stdout, no terminal needed
+    carbonian-map --mode pixel               the sixel mode; --once --mode pixel --png FILE writes a PNG
 
 Map data: Natural Earth (public domain) and OpenStreetMap, (c) OpenStreetMap contributors (ODbL).
 """
 import errno
+import functools
+import itertools
 import json
 import math
 import os
@@ -18,8 +24,11 @@ import re
 import select
 import signal
 import socket
+import struct
 import sys
 import time
+import unicodedata
+import zlib
 
 ATTRIBUTION = '© OpenStreetMap contributors, Natural Earth'
 MAX_OVERLAYS = 500
@@ -40,16 +49,29 @@ for _n in ('black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'
     COLORS['bright-' + _n] = COLORS[_n] + 8
 COLORS['grey'] = COLORS['dim'] = 8
 
-# Drawing priority: the higher one wins the colour of a cell.
-P_COUNTRY, P_RAIL, P_RIVER, P_PRIMARY, P_MAJOR, P_OVERLAY, P_ROUTE = 1, 2, 3, 4, 5, 8, 9
+# Braille drawing priority: the higher one wins the colour of a cell.
+P_MINOR, P_TERTIARY, P_RAIL, P_RIVER, P_PRIMARY, P_MAJOR, P_OVERLAY, P_ROUTE = 1, 2, 2, 3, 4, 5, 8, 9
+P_COUNTRY = 1
 
 # name, file, kind, zoom from, zoom to (exclusive), colour, options
+# cover = S,W,N,E: where this layer is complete, so earlier layers are not drawn there (no double roads).
 DEFAULT_LAYERS = [
     ('countries-110m', 'ne_110m_admin_0_countries.geojson', 'countries', 0, 3.5, 8, {}),
     ('countries-50m', 'ne_50m_admin_0_countries.geojson', 'countries', 3.5, 12, 8, {}),
     ('places', 'ne_110m_populated_places_simple.geojson', 'places', 0, 7.5, 7, {}),
     ('saopaulo', 'saopaulo.json', 'osm', 8, 20, 7, {'labels': 11.5}),
+    ('cursino', 'cursino.json', 'osm', 12, 20, 7,
+     {'labels': 12.0, 'cover': (-23.665, -46.655, -23.585, -46.580)}),
 ]
+
+# Classes of an osm layer, in drawing order (parks, water, rail, streets from minor to major).
+CLASS_ORDER = ('park', 'stream', 'river', 'rail', 'minor', 'tertiary', 'secondary', 'primary', 'major')
+# The zoom from which a class is drawn, per output mode: Braille keeps the small streets for the
+# closest views (they are noise in dots), the pixel mode can show them earlier.
+CLASS_ZOOM = {'braille': {'primary': 9.5, 'rail': 9.5, 'secondary': 12, 'tertiary': 13, 'stream': 13,
+                          'minor': 14, 'park': 13.5},
+              'pixel': {'primary': 9.5, 'rail': 9.5, 'secondary': 11, 'tertiary': 12, 'stream': 12,
+                        'minor': 12.5, 'park': 12}}
 DEFAULT_START = (-23.55, -46.63, 11.0)
 
 
@@ -162,27 +184,42 @@ def chunks(flat, size=48):
     return out
 
 
-def draw_chunks(cv, items, vp, cx, cy, sc, prio, color):
-    """Draw the chunks that touch the viewport vp = (x0, x1, y0, y1) in Mercator units."""
+def draw_chunks(line, hw, hh, items, vp, cx, cy, sc, excl=None):
+    """Draw the chunks that touch the viewport vp = (x0, x1, y0, y1) in Mercator units with line(x0, y0, x1, y1)
+    in surface units. Segments inside excl (a Mercator rectangle) are skipped: another layer draws them."""
     vx0, vx1, vy0, vy1 = vp
-    hw, hh = cv.w / 2.0, cv.h / 2.0
-    line = cv.line
     for x0, x1, y0, y1, part in items:
         if x1 < vx0 or x0 > vx1 or y1 < vy0 or y0 > vy1:
             continue
+        edge = False
+        if excl is not None:
+            if excl[0] <= x0 and x1 <= excl[1] and excl[2] <= y0 and y1 <= excl[3]:
+                continue
+            edge = not (x1 < excl[0] or x0 > excl[1] or y1 < excl[2] or y0 > excl[3])
         last = len(part) - 2
-        lx = (part[0] - cx) * sc + hw
-        ly = (part[1] - cy) * sc + hh
+        mx, my = part[0], part[1]
+        lx = (mx - cx) * sc + hw
+        ly = (my - cy) * sc + hh
         for i in range(2, last + 2, 2):
-            px = (part[i] - cx) * sc + hw
-            py = (part[i + 1] - cy) * sc + hh
+            nx, ny = part[i], part[i + 1]
+            px = (nx - cx) * sc + hw
+            py = (ny - cy) * sc + hh
+            if edge and excl[0] <= mx <= excl[1] and excl[2] <= my <= excl[3] \
+                    and excl[0] <= nx <= excl[1] and excl[2] <= ny <= excl[3]:
+                mx, my, lx, ly = nx, ny, px, py
+                continue
             if i != last and abs(px - lx) < 0.7 and abs(py - ly) < 0.7:
                 continue            # closer than a dot: skip, the line would not show
-            line(lx, ly, px, py, prio, color)
-            lx, ly = px, py
+            line(lx, ly, px, py)
+            mx, my, lx, ly = nx, ny, px, py
 
 
 # ---- layers ---------------------------------------------------------------------------------
+
+# OSM highway values -> class (None: ignored)
+HIGHWAY_CLASS = {'motorway': 'major', 'trunk': 'major', 'primary': 'primary', 'secondary': 'secondary',
+                 'tertiary': 'tertiary', 'residential': 'minor', 'living_street': 'minor',
+                 'pedestrian': 'minor', 'unclassified': 'minor'}
 
 def read_json(path):
     with open(path, encoding='utf-8') as f:
@@ -211,10 +248,16 @@ class Layer:
     def __init__(self, name, file, kind, zmin, zmax, color, opts):
         self.name, self.file, self.kind = name, file, kind
         self.zmin, self.zmax, self.color, self.opts = zmin, zmax, color, opts
+        cov = opts.get('cover')
+        self.cover = None
+        if cov:
+            (x0, y0), (x1, y1) = to_merc(cov[2], cov[1]), to_merc(cov[0], cov[3])
+            self.cover = (x0, x1, y0, y1)       # north-west to south-east corner, Mercator
         self.enabled = True
         self.loaded = False
         self.error = None
         self.lines = {}        # class -> chunks
+        self.polys = {}        # class -> [(x0, x1, y0, y1, flat)] closed areas to fill
         self.names = []        # (mx, my, text, weight)
 
     def active(self, zoom):
@@ -260,7 +303,7 @@ class Layer:
         self.names = rows
 
     def _osm(self, path):
-        classes = {}
+        classes, polys = {}, {}
         for e in read_json(path)['elements']:
             tags = e.get('tags') or {}
             if e['type'] == 'node':
@@ -272,35 +315,51 @@ class Layer:
             if not geom or len(geom) < 2:
                 continue
             hw, rw, ww = tags.get('highway'), tags.get('railway'), tags.get('waterway')
-            if hw in ('motorway', 'trunk', 'motorway_link', 'trunk_link'):
-                cls = 'major'
-            elif hw == 'primary':
-                cls = 'primary'
+            area = False
+            if hw:
+                cls = HIGHWAY_CLASS.get(hw[:-5] if hw.endswith('_link') else hw)
             elif rw in ('rail', 'subway'):
                 cls = 'rail'
-            elif ww == 'river':
+            elif ww in ('river', 'canal'):
                 cls = 'river'
+            elif ww == 'stream':
+                cls = 'stream'
+            elif tags.get('leisure') == 'park' and len(geom) >= 4 and geom[0] == geom[-1]:
+                cls, area = 'park', True
             else:
+                continue
+            if cls is None:
                 continue
             flat = []
             for g in geom:
                 x, y = to_merc(g['lat'], g['lon'])
                 flat += (x, y)
-            classes.setdefault(cls, []).extend(chunks(flat))
-        self.lines = classes
+            ch = chunks(flat)
+            classes.setdefault(cls, []).extend(ch)
+            if area:
+                xs, ys = flat[0::2], flat[1::2]
+                polys.setdefault(cls, []).append((min(xs), max(xs), min(ys), max(ys), flat))
+        self.lines, self.polys = classes, polys
 
-    def draw(self, cv, vp, cx, cy, sc, zoom):
-        base = self.color if self.color >= 0 else 7
-        bright = base + 8 if base < 8 else base
-        for cls, items in self.lines.items():
-            if self.kind == 'osm' and zoom < 9.5 and cls in ('primary', 'rail'):
-                continue            # a region view keeps the motorways and rivers only
-            if self.kind == 'countries':
-                style = (P_COUNTRY, self.color)
-            else:
-                style = {'major': (P_MAJOR, bright), 'primary': (P_PRIMARY, base),
-                         'rail': (P_RAIL, 8), 'river': (P_RIVER, 4)}[cls]
-            draw_chunks(cv, items, vp, cx, cy, sc, style[0], style[1])
+    def draw(self, surf, vp, cx, cy, sc, zoom, excl=None):
+        """Draw this layer on a surface (Braille or pixel); excl: a rectangle another layer covers."""
+        hw, hh = surf.w / 2.0, surf.h / 2.0
+        if self.kind == 'countries':
+            items = self.lines.get('border')
+            if items:
+                draw_chunks(surf.liner('border', self.color), hw, hh, items, vp, cx, cy, sc)
+            return
+        if self.kind != 'osm':
+            return
+        zmin = CLASS_ZOOM[surf.mode]
+        for cls in CLASS_ORDER:
+            if zoom < zmin.get(cls, 0):
+                continue
+            if cls == 'park' and cls in self.polys:
+                surf.fill(self.polys[cls], vp, cx, cy, sc, excl)
+            items = self.lines.get(cls)
+            if items:
+                draw_chunks(surf.liner(cls, self.color, zoom), hw, hh, items, vp, cx, cy, sc, excl)
 
 
 # ---- overlays -------------------------------------------------------------------------------
@@ -449,6 +508,924 @@ def circle_ring(lat, lon, km, steps=96):
     return flat
 
 
+# ---- pixel font -----------------------------------------------------------------------------
+# A 5x7 bitmap font, stdlib only (no PIL, no font files): ASCII plus the letters of Portuguese.
+# Each glyph is 7 rows of 5 columns ('#' is a lit pixel); g j p q y have a tail of two rows under it. Accents
+# are composed: on a capital they sit in two rows above the glyph (the label gets taller), on a lowercase
+# letter in its two free top rows.
+
+_ASCII = {
+    ' ': '...../...../...../...../...../...../.....',
+    '!': '..#../..#../..#../..#../..#../...../..#..',
+    '"': '.#.#./.#.#./.#.#./...../...../...../.....',
+    '#': '.#.#./.#.#./#####/.#.#./#####/.#.#./.#.#.',
+    '$': '..#../.####/#.#../.###./..#.#/####./..#..',
+    '%': '##..#/##..#/...#./..#../.#.../#..##/#..##',
+    '&': '.##../#..#./#.#../.#.../#.#.#/#..#./.##.#',
+    "'": '..#../..#../.#.../...../...../...../.....',
+    '(': '...#./..#../.#.../.#.../.#.../..#../...#.',
+    ')': '.#.../..#../...#./...#./...#./..#../.#...',
+    '*': '...../..#../#.#.#/.###./#.#.#/..#../.....',
+    '+': '...../..#../..#../#####/..#../..#../.....',
+    ',': '...../...../...../...../.##../..#../.#...',
+    '-': '...../...../...../#####/...../...../.....',
+    '.': '...../...../...../...../...../.##../.##..',
+    '/': '....#/...#./...#./..#../.#.../.#.../#....',
+    '0': '.###./#...#/#..##/#.#.#/##..#/#...#/.###.',
+    '1': '..#../.##../..#../..#../..#../..#../.###.',
+    '2': '.###./#...#/....#/...#./..#../.#.../#####',
+    '3': '#####/...#./..#../...#./....#/#...#/.###.',
+    '4': '...#./..##./.#.#./#..#./#####/...#./...#.',
+    '5': '#####/#..../####./....#/....#/#...#/.###.',
+    '6': '..##./.#.../#..../####./#...#/#...#/.###.',
+    '7': '#####/....#/...#./..#../.#.../.#.../.#...',
+    '8': '.###./#...#/#...#/.###./#...#/#...#/.###.',
+    '9': '.###./#...#/#...#/.####/....#/...#./.##..',
+    ':': '...../.##../.##../...../.##../.##../.....',
+    ';': '...../.##../.##../...../.##../..#../.#...',
+    '<': '...#./..#../.#.../#..../.#.../..#../...#.',
+    '=': '...../...../#####/...../#####/...../.....',
+    '>': '.#.../..#../...#./....#/...#./..#../.#...',
+    '?': '.###./#...#/....#/...#./..#../...../..#..',
+    '@': '.###./#...#/#.###/#.#.#/#.###/#..../.###.',
+    'A': '.###./#...#/#...#/#####/#...#/#...#/#...#',
+    'B': '####./#...#/#...#/####./#...#/#...#/####.',
+    'C': '.###./#...#/#..../#..../#..../#...#/.###.',
+    'D': '###../#..#./#...#/#...#/#...#/#..#./###..',
+    'E': '#####/#..../#..../####./#..../#..../#####',
+    'F': '#####/#..../#..../####./#..../#..../#....',
+    'G': '.###./#...#/#..../#.###/#...#/#...#/.###.',
+    'H': '#...#/#...#/#...#/#####/#...#/#...#/#...#',
+    'I': '.###./..#../..#../..#../..#../..#../.###.',
+    'J': '..###/...#./...#./...#./...#./#..#./.##..',
+    'K': '#...#/#..#./#.#../##.../#.#../#..#./#...#',
+    'L': '#..../#..../#..../#..../#..../#..../#####',
+    'M': '#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#',
+    'N': '#...#/#...#/##..#/#.#.#/#..##/#...#/#...#',
+    'O': '.###./#...#/#...#/#...#/#...#/#...#/.###.',
+    'P': '####./#...#/#...#/####./#..../#..../#....',
+    'Q': '.###./#...#/#...#/#...#/#.#.#/#..#./.##.#',
+    'R': '####./#...#/#...#/####./#.#../#..#./#...#',
+    'S': '.####/#..../#..../.###./....#/....#/####.',
+    'T': '#####/..#../..#../..#../..#../..#../..#..',
+    'U': '#...#/#...#/#...#/#...#/#...#/#...#/.###.',
+    'V': '#...#/#...#/#...#/#...#/#...#/.#.#./..#..',
+    'W': '#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#',
+    'X': '#...#/#...#/.#.#./..#../.#.#./#...#/#...#',
+    'Y': '#...#/#...#/.#.#./..#../..#../..#../..#..',
+    'Z': '#####/....#/...#./..#../.#.../#..../#####',
+    '[': '.###./.#.../.#.../.#.../.#.../.#.../.###.',
+    '\\': '#..../.#.../.#.../..#../...#./...#./....#',
+    ']': '.###./...#./...#./...#./...#./...#./.###.',
+    '^': '..#../.#.#./#...#/...../...../...../.....',
+    '_': '...../...../...../...../...../...../#####',
+    '`': '.#.../..#../...../...../...../...../.....',
+    'a': '...../...../.###./....#/.####/#...#/.####',
+    'b': '#..../#..../####./#...#/#...#/#...#/####.',
+    'c': '...../...../.###./#..../#..../#...#/.###.',
+    'd': '....#/....#/.####/#...#/#...#/#...#/.####',
+    'e': '...../...../.###./#...#/#####/#..../.###.',
+    'f': '..##./.#..#/.#.../###../.#.../.#.../.#...',
+    'g': '...../...../.####/#...#/#...#/#...#/.####',
+    'h': '#..../#..../#.##./##..#/#...#/#...#/#...#',
+    'i': '..#../...../.##../..#../..#../..#../.###.',
+    'j': '...#./...../..##./...#./...#./...#./...#.',
+    'k': '#..../#..../#..#./#.#../##.../#.#../#..#.',
+    'l': '.##../..#../..#../..#../..#../..#../.###.',
+    'm': '...../...../##.#./#.#.#/#.#.#/#...#/#...#',
+    'n': '...../...../#.##./##..#/#...#/#...#/#...#',
+    'o': '...../...../.###./#...#/#...#/#...#/.###.',
+    'p': '...../...../#.##./##..#/#...#/#...#/####.',
+    'q': '...../...../.##.#/#..##/#...#/#...#/.####',
+    'r': '...../...../#.##./##..#/#..../#..../#....',
+    's': '...../...../.####/#..../.###./....#/####.',
+    't': '.#.../.#.../###../.#.../.#.../.#..#/..##.',
+    'u': '...../...../#...#/#...#/#...#/#..##/.##.#',
+    'v': '...../...../#...#/#...#/#...#/.#.#./..#..',
+    'w': '...../...../#...#/#...#/#.#.#/#.#.#/.#.#.',
+    'x': '...../...../#...#/.#.#./..#../.#.#./#...#',
+    'y': '...../...../#...#/#...#/#...#/.####/....#',
+    'z': '...../...../#####/...#./..#../.#.../#####',
+    '{': '...##/..#../..#../.#.../..#../..#../...##',
+    '|': '..#../..#../..#../..#../..#../..#../..#..',
+    '}': '##.../..#../..#../...#./..#../..#../##...',
+    '~': '...../...../.##.#/#..#./...../...../.....',
+    '°': '.##../#..#./#..#./.##../...../...../.....',
+    '·': '...../...../...../..#../...../...../.....',
+}
+_DOWN = {'g': ('....#', '.###.'), 'j': ('#..#.', '.##..'), 'p': ('#....', '#....'),
+         'q': ('....#', '....#'), 'y': ('....#', '.###.')}     # tails under the baseline
+_MARKS = {      # two rows each; 'cedilla' is one row under the glyph
+    'acute': ('...#.', '..#..'), 'grave': ('.#...', '..#..'), 'circ': ('..#..', '.#.#.'),
+    'tilde': ('.##.#', '#..#.'), 'diaer': ('.....', '.#.#.'), 'cedilla': ('..#..',),
+}
+_ACCENTED = {'á': ('a', 'acute'), 'à': ('a', 'grave'), 'â': ('a', 'circ'), 'ã': ('a', 'tilde'),
+             'é': ('e', 'acute'), 'è': ('e', 'grave'), 'ê': ('e', 'circ'),
+             'í': ('i', 'acute'), 'ó': ('o', 'acute'), 'ò': ('o', 'grave'),
+             'ô': ('o', 'circ'), 'õ': ('o', 'tilde'), 'ú': ('u', 'acute'),
+             'ü': ('u', 'diaer'), 'ç': ('c', 'cedilla'),
+             'Á': ('A', 'acute'), 'À': ('A', 'grave'), 'Â': ('A', 'circ'), 'Ã': ('A', 'tilde'),
+             'É': ('E', 'acute'), 'È': ('E', 'grave'), 'Ê': ('E', 'circ'),
+             'Í': ('I', 'acute'), 'Ó': ('O', 'acute'), 'Ò': ('O', 'grave'),
+             'Ô': ('O', 'circ'), 'Õ': ('O', 'tilde'), 'Ú': ('U', 'acute'),
+             'Ü': ('U', 'diaer'), 'Ç': ('C', 'cedilla')}
+
+
+def _build_font():
+    """FONT[ch] = (rows above the glyph, the 7 glyph rows, rows below); every row is 5 characters."""
+    font = {}
+    for ch, rows in _ASCII.items():
+        font[ch] = ((), tuple(rows.split('/')), _DOWN.get(ch, ()))
+    for ch, (base, mark) in _ACCENTED.items():
+        core = list(font[base][1])
+        rows = _MARKS[mark]
+        if mark == 'cedilla':
+            font[ch] = ((), tuple(core), rows)
+        elif base.islower():
+            core[0:2] = list(rows)          # the two free rows over the x-height
+            font[ch] = ((), tuple(core), ())
+        else:
+            font[ch] = (rows, tuple(core), ())
+    return font
+
+
+FONT = _build_font()
+FONT_W, FONT_H, FONT_ADV = 5, 7, 6          # glyph width and height, advance per character
+
+
+def glyph_for(ch):
+    """The glyph of ch; an unknown accented letter falls back to its plain letter, else '?'."""
+    g = FONT.get(ch)
+    if g is None:
+        base = ''.join(c for c in unicodedata.normalize('NFD', ch) if not unicodedata.combining(c))
+        g = FONT.get(base[:1]) or FONT['?']
+    return g
+
+
+_GLYPH_PIX = {}
+
+
+def glyph_pixels(ch):
+    """[(dx, dy)] of the lit pixels of ch; dy is negative for an accent above the capital line."""
+    px = _GLYPH_PIX.get(ch)
+    if px is None:
+        up, core, down = glyph_for(ch)
+        px = []
+        for k, rows in ((-len(up), up), (0, core), (FONT_H, down)):
+            for j, row in enumerate(rows):
+                for i, c in enumerate(row):
+                    if c == '#':
+                        px.append((i, k + j))
+        _GLYPH_PIX[ch] = px
+    return px
+
+
+def text_width(text):
+    return len(text) * FONT_ADV - 1
+
+
+def text_rows(text):
+    """(rows above, rows below) the 7-row line that this text needs."""
+    up = down = 0
+    for ch in text:
+        g = glyph_for(ch)
+        up, down = max(up, len(g[0])), max(down, len(g[2]))
+    return up, down
+
+
+# ---- palette (the pixel mode needs real RGB) --------------------------------------------------
+
+ANSI_NAMES = ('black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+              'bright_black', 'bright_red', 'bright_green', 'bright_yellow', 'bright_blue',
+              'bright_magenta', 'bright_cyan', 'bright_white')
+# Used when no palette file can be found (Forest's colours).
+BUILTIN_PALETTE = {
+    'ansi': dict(zip(ANSI_NAMES, ('#0c1310', '#e0716c', '#93cf7e', '#dcc37a', '#73a6c9', '#4fbf8a', '#6cc6b6',
+                                  '#c3d0c6', '#4d6357', '#f28d88', '#b0e39c', '#f0da98', '#95c2e2', '#86e0b2',
+                                  '#93e4d6', '#edf5ef'))),
+    'tones': {'idle_bg': '#09100c', 'idle_fg': '#829686'},
+}
+PALETTE_DIRS = ('~/.config/carbonian/palettes', '/etc/carbonian/palettes', '/usr/share/carbonian/palettes')
+HEX_RE = re.compile(r'^#?([0-9a-fA-F]{6})$')
+
+
+def parse_hex(s):
+    mt = HEX_RE.match(str(s).strip())
+    if not mt:
+        raise ValueError('bad colour: %s' % str(s)[:20])
+    v = int(mt.group(1), 16)
+    return (v >> 16) & 255, (v >> 8) & 255, v & 255
+
+
+def mini_toml(text):
+    """Just enough TOML for a palette file ([section] and key = "string"), for Pythons without tomllib."""
+    out, cur = {}, None
+    for raw in text.splitlines():
+        line = raw.split('#', 1)[0].strip() if '"' not in raw else re.sub(r'\s+#.*$', '', raw).strip()
+        if not line:
+            continue
+        mt = re.match(r'^\[([A-Za-z0-9_.-]+)\]$', line)
+        if mt:
+            cur = out.setdefault(mt.group(1), {})
+            continue
+        mt = re.match(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"]*)"$', line)
+        if mt:
+            (cur if cur is not None else out)[mt.group(1)] = mt.group(2)
+    return out
+
+
+def read_toml(path):
+    with open(path, 'rb') as f:
+        raw = f.read(1 << 20)
+    try:
+        import tomllib
+    except ImportError:
+        return mini_toml(raw.decode('utf-8', 'replace'))
+    return tomllib.loads(raw.decode('utf-8'))
+
+
+def first_line(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.readline().strip()
+    except OSError:
+        return ''
+
+
+def palette_path(choice=None):
+    """The palette file to use: an explicit file (--palette, CARBONIAN_PALETTE_FILE or `palette` in map.conf),
+    else the name the system chose (user's ~/.config/carbonian/palette, /etc/carbonian/palette). Returns
+    (path or None, name)."""
+    choice = choice or os.environ.get('CARBONIAN_PALETTE_FILE') or ''
+    if choice in ('auto', ''):
+        home = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+        choice = (first_line(os.path.join(home, 'carbonian', 'palette'))
+                  or first_line('/etc/carbonian/palette') or 'oliva')
+    if '/' in choice or choice.endswith('.toml'):
+        path = os.path.expanduser(choice)
+        return (path if os.path.isfile(path) else None), os.path.basename(choice)
+    if not re.match(r'^[A-Za-z0-9_.-]+$', choice):
+        return None, choice[:30]
+    for d in PALETTE_DIRS:
+        p = os.path.join(os.path.expanduser(d), choice + '.toml')
+        if os.path.isfile(p):
+            return p, choice
+    return None, choice
+
+
+def mix(a, b, t):
+    """The colour t of the way from a to b."""
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+
+class Pal:
+    """Colour table of the pixel mode: index 0 is the land (idle_bg), 1..16 the ANSI colours, then the
+    derived tones. Roles name the indexes the rasteriser uses."""
+
+    def __init__(self, data, name='', source=''):
+        self.name, self.source = name, source
+        ansi = data.get('ansi') or {}
+        tones = data.get('tones') or {}
+        base = BUILTIN_PALETTE['ansi']
+        a = [parse_hex(ansi.get(n) or base[n]) for n in ANSI_NAMES]
+        bg = parse_hex(tones.get('idle_bg') or ansi.get('black') or base['black'])
+        fg = parse_hex(tones.get('idle_fg') or ansi.get('bright_black') or base['bright_black'])
+        self.rgb = [bg] + a
+        white, bright = a[7], a[15]
+        self.role = {'bg': 0, 'primary': 8, 'major': 16, 'river': 5, 'rail': 9, 'text': 16, 'halo': 0}
+        for role, col in (('park', mix(bg, a[2], 0.20)), ('park_edge', mix(bg, a[2], 0.42)),
+                          ('minor', mix(bg, white, 0.26)), ('tertiary', mix(bg, white, 0.44)),
+                          ('secondary', mix(bg, white, 0.68)), ('stream', mix(bg, a[4], 0.65)),
+                          ('name', fg), ('help_bg', mix(bg, bright, 0.10))):
+            self.role[role] = len(self.rgb)
+            self.rgb.append(col)
+
+    def ansi(self, c):
+        """Palette index of an ANSI colour 0..15 (-1, the terminal's default, is white)."""
+        return 1 + (c if 0 <= c <= 15 else 7)
+
+
+def load_pal(choice=None):
+    """(Pal, problem or None). A missing or broken palette file gives the built-in one and says why."""
+    path, name = palette_path(choice)
+    if path is None:
+        return Pal(BUILTIN_PALETTE, name, 'built-in'), 'palette %s not found, using the built-in one' % name
+    try:
+        return Pal(read_toml(path), name, path), None
+    except (OSError, ValueError, UnicodeDecodeError) as e:
+        return Pal(BUILTIN_PALETTE, name, 'built-in'), 'palette %s unreadable (%s)' % (name, str(e)[:40])
+
+
+# ---- pixel surface --------------------------------------------------------------------------
+
+def clip_line(x0, y0, x1, y1, w, h):
+    """Liang-Barsky: the part of the segment inside 0..w x 0..h as ints, or None."""
+    w, h = w - 1e-6, h - 1e-6
+    dx, dy = x1 - x0, y1 - y0
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x0), (dx, w - x0), (-dy, y0), (dy, h - y0)):
+        if p == 0:
+            if q < 0:
+                return None
+        else:
+            r = q / p
+            if p < 0:
+                if r > t1:
+                    return None
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return None
+                if r < t1:
+                    t1 = r
+    return int(x0 + t0 * dx), int(y0 + t0 * dy), int(x0 + t1 * dx), int(y0 + t1 * dy)
+
+
+def line_style(role, zoom):
+    """(width in logical pixels, dashed) of a line role. Widths grow a pixel when zoomed far in."""
+    z = zoom if zoom is not None else 0
+    near = 1 if z >= 16 else 0
+    if role in ('major', 'primary'):
+        return 2 + near, False
+    if role == 'secondary':
+        return (2 if z >= 13.5 else 1) + near, False
+    if role == 'river':
+        return 2 if z >= 13 else 1, False
+    if role == 'route':
+        return 2 + near, False
+    if role == 'rail':
+        return 1, True
+    return 1, False
+
+
+PIN = ('...ooo...',
+       '.oofffoo.',
+       '.offfffo.',
+       'offfffffo',
+       'offfwfffo',
+       'offfffffo',
+       '.offfffo.',
+       '.oofffoo.',
+       '...ooo...')
+
+
+class PixelSurface:
+    """An indexed-colour raster: one byte (a palette index) per logical pixel."""
+    mode = 'pixel'
+
+    def __init__(self, w, h, pal, buf=None):
+        self.w, self.h, self.pal = w, h, pal
+        self.buf = buf if buf is not None else bytearray(w * h)       # 0 = land
+
+    def copy(self):
+        return PixelSurface(self.w, self.h, self.pal, bytearray(self.buf))
+
+    def liner(self, role, color, zoom=None):
+        pal = self.pal
+        if role in ('border', 'overlay', 'route'):
+            c = pal.ansi(color)
+        elif role == 'park':
+            c = pal.role['park_edge']
+        else:
+            c = pal.role[role]
+        width, dash = line_style(role, zoom)
+        buf, W, H = self.buf, self.w, self.h
+        step = [0]
+
+        def line(x0, y0, x1, y1):
+            if 0 <= x0 < W and 0 <= x1 < W and 0 <= y0 < H and 0 <= y1 < H:
+                ax, ay, bx, by = int(x0), int(y0), int(x1), int(y1)
+            else:
+                r = clip_line(x0, y0, x1, y1, W, H)
+                if r is None:
+                    return
+                ax, ay, bx, by = r
+            adx, ady = abs(bx - ax), -abs(by - ay)
+            sx = 1 if ax < bx else -1
+            sy = 1 if ay < by else -1
+            err = adx + ady
+            if width == 1 and not dash:
+                while True:
+                    buf[ay * W + ax] = c
+                    if ax == bx and ay == by:
+                        break
+                    e2 = 2 * err
+                    if e2 >= ady:
+                        err += ady
+                        ax += sx
+                    if e2 <= adx:
+                        err += adx
+                        ay += sy
+                return
+            # thick or dashed: the extra pixels go across the line's main direction
+            shallow = adx >= -ady
+            offs = ((0, 0), (0, 1)) if width == 2 else (((0, -1), (0, 0), (0, 1)) if width >= 3 else ((0, 0),))
+            if not shallow:
+                offs = tuple((o[1], o[0]) for o in offs)
+            while True:
+                n = step[0]
+                step[0] = n + 1
+                if not dash or n % 7 < 4:
+                    for ox, oy in offs:
+                        px, py = ax + ox, ay + oy
+                        if 0 <= px < W and 0 <= py < H:
+                            buf[py * W + px] = c
+                if ax == bx and ay == by:
+                    break
+                e2 = 2 * err
+                if e2 >= ady:
+                    err += ady
+                    ax += sx
+                if e2 <= adx:
+                    err += adx
+                    ay += sy
+
+        return line
+
+    def fill(self, polys, vp, cx, cy, sc, excl=None):
+        """Fill closed rings (even-odd, scanlines) with the park colour; the outline is drawn as a line."""
+        vx0, vx1, vy0, vy1 = vp
+        hw, hh = self.w / 2.0, self.h / 2.0
+        W, H, buf = self.w, self.h, self.buf
+        c = self.pal.role['park']
+        for x0, x1, y0, y1, flat in polys:
+            if x1 < vx0 or x0 > vx1 or y1 < vy0 or y0 > vy1:
+                continue
+            if excl is not None and excl[0] <= x0 and x1 <= excl[1] and excl[2] <= y0 and y1 <= excl[3]:
+                continue
+            pts = [((flat[i] - cx) * sc + hw, (flat[i + 1] - cy) * sc + hh) for i in range(0, len(flat), 2)]
+            top = max(0, int(math.ceil((y0 - cy) * sc + hh - 0.5)))
+            bot = min(H - 1, int(math.floor((y1 - cy) * sc + hh - 0.5)))
+            if top > bot:
+                continue
+            rows = {}
+            for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+                if ya == yb:
+                    continue
+                if ya > yb:
+                    xa, ya, xb, yb = xb, yb, xa, ya
+                k = (xb - xa) / (yb - ya)
+                for y in range(max(top, int(math.ceil(ya - 0.5))), min(bot, int(math.floor(yb - 0.5))) + 1):
+                    if ya <= y + 0.5 < yb:
+                        rows.setdefault(y, []).append(xa + (y + 0.5 - ya) * k)
+            for y, xs in rows.items():
+                xs.sort()
+                for i in range(0, len(xs) - 1, 2):
+                    a = max(0, int(math.ceil(xs[i] - 0.5)))
+                    b = min(W, int(math.ceil(xs[i + 1] - 0.5)))
+                    if b > a:
+                        buf[y * W + a:y * W + b] = bytes((c,)) * (b - a)
+
+    # -- sprites and text
+
+    def put(self, x, y, c):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.buf[y * self.w + x] = c
+
+    def rect(self, x0, y0, x1, y1, c):
+        """Fill x0 <= x < x1, y0 <= y < y1."""
+        x0, x1 = max(0, x0), min(self.w, x1)
+        for y in range(max(0, y0), min(self.h, y1)):
+            self.buf[y * self.w + x0:y * self.w + x1] = bytes((c,)) * max(0, x1 - x0)
+
+    def pin(self, x, y, color):
+        fill = self.pal.ansi(color)
+        cols = {'o': self.pal.role['text'], 'f': fill, 'w': self.pal.role['halo']}
+        for j, row in enumerate(PIN):
+            for i, ch in enumerate(row):
+                if ch != '.':
+                    self.put(x - 4 + i, y - 4 + j, cols[ch])
+
+    def text(self, x, y, s, c, halo=True):
+        """Draw s with its glyphs' top-left at x, y; a 1 px halo in the land colour keeps it legible."""
+        W, H, buf = self.w, self.h, self.buf
+        pix = []
+        for k, ch in enumerate(s):
+            ox = x + k * FONT_ADV
+            for dx, dy in glyph_pixels(ch):
+                pix.append((ox + dx, y + dy))
+        if halo:
+            around = set()
+            for px, py in pix:
+                for yy in (py - 1, py, py + 1):
+                    if 0 <= yy < H:
+                        for xx in (px - 1, px, px + 1):
+                            if 0 <= xx < W:
+                                around.add(yy * W + xx)
+            h = self.pal.role['halo']
+            for i in around:
+                buf[i] = h
+        for px, py in pix:
+            if 0 <= px < W and 0 <= py < H:
+                buf[py * W + px] = c
+
+    def dot(self, x, y, c):
+        """A 2x2 mark (a town)."""
+        for ox in (0, 1):
+            for oy in (0, 1):
+                self.put(x + ox, y + oy, c)
+
+
+# ---- sixel and PNG --------------------------------------------------------------------------
+
+def sixel_rle(ch, n):
+    return '!%d%s' % (n, ch) if n > 3 else ch * n
+
+
+def encode_sixel(buf, w, h, rgb, sx=1, sy=1, maxcolors=64):
+    """The bytes of a sixel image (DCS ... ST) of a w x h raster of palette indexes, each pixel drawn sx wide
+    and sy high. Only the colours in use are defined (at most maxcolors; extra ones take the nearest used
+    colour). The scaling is done here, not in the raster: a column is repeated with the RLE count and a
+    band is built from the logical rows it covers."""
+    buf = bytes(buf)
+    used = sorted(set(buf))
+    if len(used) > maxcolors:
+        count = {}
+        for i in used:
+            count[i] = buf.count(bytes((i,)))
+        keep = sorted(sorted(used, key=lambda i: -count[i])[:maxcolors])
+        table = bytearray(range(256))
+        for i in used:
+            if i not in keep:
+                table[i] = min(keep, key=lambda k: sum((rgb[i][j] - rgb[k][j]) ** 2 for j in range(3)))
+        buf = buf.translate(bytes(table))
+        used = keep
+    reg = {idx: n for n, idx in enumerate(used)}
+    W, H = w * sx, h * sy
+    out = ['\x1bP0;1;0q"1;1;%d;%d' % (W, H)]
+    for idx in used:
+        r, g, b = rgb[idx]
+        out.append('#%d;2;%d;%d;%d' % (reg[idx], round(r * 100 / 255), round(g * 100 / 255), round(b * 100 / 255)))
+    cache = {}
+    for top in range(0, H, 6):
+        nk = min(6, H - top)
+        lrows = [(top + k) // sy for k in range(nk)]
+        distinct = sorted(set(lrows))
+        pattern = tuple(distinct.index(r) for r in lrows)
+        slices = [buf[r * w:(r + 1) * w] for r in distinct]
+        per = {}
+        x = 0
+        for sig, grp in itertools.groupby(zip(*slices)):
+            n = sum(1 for _ in grp) * sx
+            masks = cache.get((pattern, sig))
+            if masks is None:
+                m = {}
+                for k, p in enumerate(pattern):
+                    m[sig[p]] = m.get(sig[p], 0) | (1 << k)
+                masks = cache[(pattern, sig)] = [(reg[i], chr(63 + v)) for i, v in m.items()]
+            for rg, ch in masks:
+                lst = per.setdefault(rg, [])
+                if lst and lst[-1][2] == ch and lst[-1][0] + lst[-1][1] == x:
+                    lst[-1][1] += n
+                else:
+                    lst.append([x, n, ch])
+            x += n
+        first = True
+        for rg in sorted(per):
+            out.append('' if first else '$')
+            first = False
+            out.append('#%d' % rg)
+            pos = 0
+            for x0, n, ch in per[rg]:
+                if x0 > pos:
+                    out.append(sixel_rle('?', x0 - pos))
+                out.append(sixel_rle(ch, n))
+                pos = x0 + n
+        out.append('-')
+    out.append('\x1b\\')
+    return ''.join(out).encode('ascii')
+
+
+def tmux_wrap(data):
+    """Wrap a sequence for tmux's passthrough (allow-passthrough on): every ESC doubled."""
+    return b'\x1bPtmux;' + data.replace(b'\x1b', b'\x1b\x1b') + b'\x1b\\'
+
+
+def png_bytes(buf, w, h, rgb, scale=1):
+    """A palette-indexed PNG of the raster, every pixel scale x scale."""
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack('>I', len(data)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+
+    rows = []
+    for y in range(h):
+        row = bytes(buf[y * w:(y + 1) * w])
+        if scale > 1:
+            wide = bytearray(w * scale)
+            for k in range(scale):
+                wide[k::scale] = row
+            row = bytes(wide)
+        rows.append(b'\x00' + row)
+    raw = b''.join(r for r in rows for _ in range(scale))
+    plte = b''.join(bytes(c) for c in rgb)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w * scale, h * scale, 8, 3, 0, 0, 0))
+            + chunk(b'PLTE', plte) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+
+# ---- terminal probing -------------------------------------------------------------------------
+
+DA1_RE = re.compile(rb'\x1b\[\?([0-9;]*)c')
+CELL_RE = re.compile(rb'\x1b\[6;(\d+);(\d+)t')
+PROBE = b'\x1b[16t\x1b[c'          # cell size in pixels, then the device attributes (always answered)
+
+
+def parse_probe(buf):
+    """(sixel, cell) from a terminal's answer to PROBE: sixel is True/False, None without an answer; cell is
+    (width, height) in pixels or None."""
+    mt = DA1_RE.search(buf)
+    sixel = None if mt is None else b'4' in mt.group(1).split(b';')
+    cm_ = CELL_RE.search(buf)
+    cell = (int(cm_.group(2)), int(cm_.group(1))) if cm_ and int(cm_.group(1)) > 0 and int(cm_.group(2)) > 0 else None
+    return sixel, cell
+
+
+def probe_terminal(fd_in, fd_out, timeout=0.4):
+    """Ask the terminal (raw mode) for its cell size and whether it does sixel; waits at most timeout."""
+    os.write(fd_out, PROBE)
+    end = time.monotonic() + timeout
+    buf = b''
+    while time.monotonic() < end and not DA1_RE.search(buf):
+        r, _, _ = select.select([fd_in], [], [], max(0.0, end - time.monotonic()))
+        if not r:
+            break
+        data = os.read(fd_in, 4096)
+        if not data:
+            break
+        buf += data
+    return parse_probe(buf)
+
+
+def cell_from_ioctl(fd, cols=None):
+    """Cell size in pixels from TIOCGWINSZ, or None when the terminal does not say."""
+    try:
+        import fcntl
+        import termios
+        rows_, cols_, xp, yp = struct.unpack('HHHH', fcntl.ioctl(fd, termios.TIOCGWINSZ, b'\0' * 8))
+    except (ImportError, OSError, struct.error):
+        return None
+    if xp and yp and cols_ and rows_:
+        return xp // cols_, yp // rows_
+    return None
+
+
+def sixel_env():
+    """CARBONIAN_MAP_SIXEL=yes|no forces the answer (tests, terminals that do not answer DA1)."""
+    v = os.environ.get('CARBONIAN_MAP_SIXEL', 'auto').lower()
+    return {'yes': True, 'no': False}.get(v)
+
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while len(view):
+        try:
+            n = os.write(fd, view)
+        except BlockingIOError:
+            select.select([], [fd], [], 1.0)
+            continue
+        view = view[n:]
+
+
+# ---- output backends --------------------------------------------------------------------------
+#
+# The core (Map) never knows which backend draws. A backend provides:
+#   dims(m)          the drawing surface in logical units (Braille dots, or logical pixels)
+#   cell_dots(m)     logical units per terminal column and row (input: mouse, pan)
+#   surface(m)       a fresh surface with liner(role, colour, zoom) -> line(x0, y0, x1, y1), fill(...)
+#   cacheable        True if the base layers can be reused while only overlays change
+#   finish(m, surf, vp, active, labels) -> Frame   labels, status, help
+#   emit(frame, ui)  the bytes for the terminal
+# A GL backend in carbonian-shell would be a third one: surface = a vertex buffer, emit = a draw call.
+
+# Braille style per role: (priority, colour). The layer's colour decides the shade of the roads.
+def braille_style(role, color):
+    base = color if color >= 0 else 7
+    bright = base + 8 if base < 8 else base
+    return {'major': (P_MAJOR, bright), 'primary': (P_PRIMARY, base), 'secondary': (P_PRIMARY, base),
+            'tertiary': (P_TERTIARY, 8), 'minor': (P_MINOR, 8), 'rail': (P_RAIL, 8),
+            'river': (P_RIVER, 4), 'stream': (P_RIVER, 4), 'park': (P_MINOR, 2),
+            'border': (P_COUNTRY, color), 'overlay': (P_OVERLAY, color), 'route': (P_ROUTE, color)}[role]
+
+
+class BrailleSurface:
+    """The Braille canvas behind the surface interface."""
+    mode = 'braille'
+
+    def __init__(self, cols, rows):
+        self.cv = Canvas(cols, rows)
+        self.w, self.h = self.cv.w, self.cv.h
+
+    def liner(self, role, color, zoom=None):
+        prio, col = braille_style(role, color)
+        return functools.partial(self.cv.line, prio=prio, color=col)
+
+    def fill(self, polys, vp, cx, cy, sc, excl=None):
+        pass                        # dots only outline a park
+
+
+class TextGrid:
+    """Character cells with the collision rule of the labels."""
+
+    def __init__(self, cols, rows):
+        self.cols, self.rows = cols, rows
+        self.cells = [[(' ', -1)] * cols for _ in range(rows)]
+        self.occupied = set()
+
+    def put(self, r, c, text, col, claim=True):
+        for i, ch in enumerate(text):
+            if 0 <= r < self.rows and 0 <= c + i < self.cols:
+                self.cells[r][c + i] = (ch, col)
+                if claim:
+                    self.occupied.add((r, c + i))
+
+    def free(self, r, c, n):
+        if not (0 <= r < self.rows) or c < 0 or c + n > self.cols:
+            return False
+        return not any((r, k) in self.occupied for k in range(c - 1, c + n + 1))
+
+    def place(self, labels, at, cell_of):
+        """Lay out the labels (Map.labels order) by cells: pins and their text first, then free text,
+        then the names of the data layers. at: Mercator -> surface units; cell_of: surface units -> (row, col)."""
+        shown = {}
+        for kind, x, y, text, color, ly in labels:
+            r, c = cell_of(*at(x, y))
+            if kind == 'pin':
+                if 0 <= r < self.rows and 0 <= c < self.cols:
+                    self.put(r, c, '●', color)
+                    if text and self.free(r, c + 2, len(text)):
+                        self.put(r, c + 2, text, 15)
+            elif kind == 'text':
+                if text and self.free(r, c, len(text)):
+                    self.put(r, c, text, color if color >= 0 else 15)
+            elif kind == 'place':
+                n = shown.get(ly.name, 0)
+                if n < 200 and 0 <= r < self.rows and 0 <= c < self.cols - 2 and text \
+                        and self.free(r, c, len(text) + 2):
+                    self.put(r, c, '·' + text, color)
+                    shown[ly.name] = n + 1
+            else:
+                c -= len(text) // 2
+                if self.free(r, c, len(text)):
+                    self.put(r, c, text, color)
+
+
+class Frame:
+    """One drawn frame: cells (text rows, the last is the status line) and, in the pixel mode, the raster."""
+
+    def __init__(self, mode, cells=None, surf=None, status=None):
+        self.mode, self._cells, self.surf, self.status = mode, cells, surf, status
+
+    @property
+    def cells(self):
+        return self._cells
+
+
+class BrailleBackend:
+    name = 'braille'
+    cacheable = False
+
+    def dims(self, m):
+        return m.cols * 2, (m.rows - 1) * 4
+
+    def cell_dots(self, m):
+        return 2.0, 4.0
+
+    def surface(self, m, key=None):
+        return BrailleSurface(m.cols, m.rows - 1)
+
+    def finish(self, m, surf, vp, active, labels):
+        cols, mrows = m.cols, m.rows - 1
+        grid = TextGrid(cols, mrows)
+        cells = grid.cells
+        mask, color = surf.cv.mask, surf.cv.color
+        for r in range(mrows):
+            row = cells[r]
+            base = r * cols
+            for c in range(cols):
+                mk = mask[base + c]
+                if mk:
+                    row[c] = (chr(0x2800 + mk), color[base + c])
+        sc, cx, cy = scale(m.zoom), m.cx, m.cy
+        grid.place(labels, lambda x, y: (int(round((x - cx) * sc + cols)), int(round((y - cy) * sc + mrows * 2))),
+                   lambda dx, dy: (dy >> 2, dx >> 1))
+        if m.help:
+            m.help_cells(cells, cols, mrows)
+        cells.append(m.status_row())
+        return Frame('braille', cells)
+
+    def emit(self, frame, ui):
+        """Only the rows that changed since the last frame."""
+        buf = []
+        for r, row in enumerate(frame.cells):
+            if r >= len(ui.prev) or ui.prev[r] != row:
+                buf.append('\x1b[%d;1H%s' % (r + 1, ansi_row(row)))
+        ui.prev = frame.cells
+        return ''.join(buf).encode()
+
+
+class PixelFrame(Frame):
+    def __init__(self, m, surf, status):
+        Frame.__init__(self, 'pixel', None, surf, status)
+        self.m = m
+
+    @property
+    def cells(self):
+        if self._cells is None:
+            self._cells = self.m.text_cells()
+        return self._cells
+
+
+class PixelBackend:
+    name = 'pixel'
+    cacheable = True
+
+    def dims(self, m):
+        cw, ch = m.cell
+        W, H = m.px_area or (m.cols * cw, (m.rows - 1) * ch)
+        return max(16, W // m.pixel_scale), max(16, H // m.pixel_scale)
+
+    def cell_dots(self, m):
+        return m.cell[0] / float(m.pixel_scale), m.cell[1] / float(m.pixel_scale)
+
+    def surface(self, m, key=None):
+        w, h = self.dims(m)
+        return PixelSurface(w, h, m.palette())
+
+    def finish(self, m, surf, vp, active, labels):
+        """Labels on top of the raster: a rectangle list does the collisions."""
+        pal, sc, cx, cy = surf.pal, scale(m.zoom), m.cx, m.cy
+        hw, hh = surf.w / 2.0, surf.h / 2.0
+        boxes = []
+
+        def free(x0, y0, x1, y1):
+            if x0 < 0 or y0 < 0 or x1 > surf.w or y1 > surf.h:
+                return False
+            for a, b, c, d in boxes:
+                if x0 - 1 < c and x1 + 1 > a and y0 - 1 < d and y1 + 1 > b:
+                    return False
+            return True
+
+        def put_text(x, y, text, col):
+            up, down = text_rows(text)
+            box = (x, y - up, x + text_width(text), y + FONT_H + down)
+            if not free(*box):
+                return False
+            surf.text(x, y, text, col)
+            boxes.append(box)
+            return True
+
+        shown = {}
+        for kind, mx, my, text, color, ly in labels:
+            px, py = int(round((mx - cx) * sc + hw)), int(round((my - cy) * sc + hh))
+            text = text.replace('©', '(c)')
+            tcol = pal.ansi(color) if color >= 0 else pal.role['text']
+            if kind == 'pin':
+                if -4 <= px < surf.w + 4 and -4 <= py < surf.h + 4:
+                    surf.pin(px, py, color)
+                    boxes.append((px - 5, py - 5, px + 6, py + 6))
+                    if text:            # right of the pin, else left, above, below
+                        tw = text_width(text)
+                        for lx, ly_ in ((px + 7, py - 3), (px - 7 - tw, py - 3), (px - tw // 2, py - 15),
+                                        (px - tw // 2, py + 8)):
+                            if put_text(lx, ly_, text, pal.role['text']):
+                                break
+            elif kind == 'text':
+                if text:
+                    put_text(px, py - 3, text, tcol if color >= 0 else pal.role['text'])
+            elif kind == 'place':
+                n = shown.get(ly.name, 0)
+                if n < 200 and text and 0 <= px < surf.w and 0 <= py < surf.h \
+                        and free(px - 1, py - 1, px + 3, py + 3):
+                    if put_text(px + 5, py - 3, text, tcol):
+                        surf.dot(px, py, tcol)
+                        boxes.append((px, py, px + 2, py + 2))
+                        shown[ly.name] = n + 1
+            else:
+                put_text(px - text_width(text) // 2, py - 3, text, pal.role['name'])
+        if m.help:
+            m.help_pixels(surf)
+        return PixelFrame(m, surf, m.status_row())
+
+    def emit(self, frame, ui):
+        """The sixel image at the top left, then the status line as text; nothing scrolls."""
+        m = ui.m
+        surf = frame.surf
+        key = (zlib.crc32(surf.buf), surf.w, surf.h, m.pixel_scale)
+        parts = [b'\x1b[?2026h']
+        if key != ui.sent:
+            img = encode_sixel(surf.buf, surf.w, surf.h, surf.pal.rgb, m.pixel_scale, m.pixel_scale)
+            if m.passthrough:
+                img = tmux_wrap(img)
+            parts += [b'\x1b[1;1H', img]
+            ui.sent = key
+        parts.append(('\x1b[%d;1H%s' % (m.rows, ansi_row(frame.status))).encode())
+        parts.append(b'\x1b[?2026l')
+        return b''.join(parts)
+
+
+BACKENDS = {'braille': BrailleBackend, 'pixel': PixelBackend}
+
+
 # ---- the map --------------------------------------------------------------------------------
 
 def read_conf(path, out):
@@ -485,6 +1462,20 @@ class Map:
         self.overlays = {}
         self.cols, self.rows = 120, 40
         self.help = False
+        self.mode = 'braille'
+        self.pixel_scale = 2
+        self.passthrough = False
+        self.palette_choice = ''        # '' = what the system chose; a name or a file
+        self.cell = (8, 16)             # terminal cell in pixels
+        self.px_area = None             # (width, height) in pixels, for --png: instead of the cells
+        self.backends = {n: cls() for n, cls in BACKENDS.items()}
+        self.sixel_ok = None            # None: not asked yet
+        self.sixel_probe = None         # set by the TUI: () -> (ok, why)
+        self.notice = ''
+        self._pal = None
+        self.pal_token = 0
+        self.pal_problem = None
+        self._base = None
         self.here = os.path.dirname(os.path.realpath(__file__))
         start = DEFAULT_START
         entries = []
@@ -507,11 +1498,21 @@ class Map:
                     for ly in self.layers:
                         if ly.name == args[0]:
                             ly.enabled = args[1] == 'on'
+                elif key == 'mode' and args and args[0] in BACKENDS:
+                    self.mode = args[0]
+                elif key == 'pixel-scale' and args:
+                    self.pixel_scale = max(1, min(4, int(args[0])))
+                elif key == 'passthrough' and args:
+                    self.passthrough = args[0] in ('yes', 'on', 'true', '1')
+                elif key == 'palette' and args:
+                    self.palette_choice = '' if args[0] == 'auto' else ' '.join(args)
                 elif key == 'layer' and len(args) >= 6:
                     opts = {}
                     for o in args[6:]:
                         k, _, v = o.partition('=')
-                        opts[k] = float(v)
+                        opts[k] = tuple(float(t) for t in v.split(',')) if k == 'cover' else float(v)
+                        if k == 'cover' and len(opts[k]) != 4:
+                            raise ValueError(o)
                     new = Layer(args[0], args[1], args[2], float(args[3]), float(args[4]),
                                 COLORS.get(args[5], int(args[5]) if args[5].isdigit() else 7), opts)
                     if new.kind not in ('countries', 'places', 'osm'):
@@ -543,10 +1544,11 @@ class Map:
         self.cy = min(1.0, max(0.0, self.cy + dy / sc))
 
     def zoom_to(self, z, at=None):
-        """Set the zoom; at = (dot x, dot y) of the canvas stays under the pointer."""
+        """Set the zoom; at = (x, y) of the surface stays under the pointer."""
         z = max(0.0, min(MAX_ZOOM, z))
         if at is not None:
-            hw, hh = self.cols, (self.rows - 1) * 2
+            w, h = self.dims()
+            hw, hh = w / 2.0, h / 2.0
             mx = self.cx + (at[0] - hw) / scale(self.zoom)
             my = self.cy + (at[1] - hh) / scale(self.zoom)
             self.zoom = z
@@ -567,7 +1569,7 @@ class Map:
         x0, x1 = min(b[0] for b in boxes), max(b[1] for b in boxes)
         y0, y1 = min(b[2] for b in boxes), max(b[3] for b in boxes)
         self.cx, self.cy = (x0 + x1) / 2, (y0 + y1) / 2
-        w, h = self.cols * 2 * 0.8, (self.rows - 1) * 4 * 0.8
+        w, h = (v * 0.8 for v in self.dims())
         dx, dy = x1 - x0, y1 - y0
         if dx < 1e-9 and dy < 1e-9:
             z = 14.0
@@ -576,120 +1578,176 @@ class Map:
         self.zoom = max(0.0, min(15.0, z))
         return True
 
+    # -- output mode
+
+    @property
+    def backend(self):
+        return self.backends[self.mode]
+
+    def dims(self):
+        """The drawing surface in logical units: Braille dots or logical pixels."""
+        return self.backend.dims(self)
+
+    def cell_dots(self):
+        return self.backend.cell_dots(self)
+
+    def pixel_ok(self):
+        if self.sixel_ok is None:
+            self.sixel_ok, self.sixel_why = self.sixel_probe() if self.sixel_probe else (True, '')
+        return self.sixel_ok
+
+    def set_mode(self, mode):
+        if mode not in BACKENDS:
+            raise CmdError('mode must be braille or pixel')
+        if mode == 'pixel' and not self.pixel_ok():
+            raise CmdError('no sixel in this terminal (%s)' % getattr(self, 'sixel_why', '?'))
+        self.mode = mode
+        self.notice = ''
+
+    def palette(self):
+        if self._pal is None:
+            self._pal, self.pal_problem = load_pal(self.palette_choice)
+            self.pal_token += 1
+        return self._pal
+
+    def reload_palette(self):
+        """Read the palette again (SIGUSR1, the r key, the reload command): carbonian-palette changed it."""
+        self._pal = None
+        self._base = None
+        return self.palette()
+
     # -- render
 
-    def render(self):
-        """One frame: a list of rows, each a list of (char, colour) cells; the last row is the status."""
-        cols, mrows = self.cols, self.rows - 1
-        cv = Canvas(cols, mrows)
+    def view(self, be):
+        """w, h, scale and the visible rectangle (Mercator) for a backend, and the layers active at this zoom."""
+        w, h = be.dims(self)
         sc = scale(self.zoom)
-        cx, cy = self.cx, self.cy
-        vp = (cx - cols / sc, cx + cols / sc, cy - mrows * 2 / sc, cy + mrows * 2 / sc)
-        # a viewport in dots is cols*2 x mrows*4, so half of it in Mercator units is cols/sc, mrows*2/sc
-        zoom = self.zoom
-        active = [ly for ly in self.layers if ly.active(zoom)]
+        hw, hh = w / 2.0, h / 2.0
+        vp = (self.cx - hw / sc, self.cx + hw / sc, self.cy - hh / sc, self.cy + hh / sc)
+        return w, h, sc, vp, [ly for ly in self.layers if ly.active(self.zoom)]
+
+    def exclusion(self, ly, active):
+        """The rectangle a later, more detailed osm layer covers: this layer does not draw there."""
+        if ly.kind == 'osm':
+            for later in active[active.index(ly) + 1:]:
+                if later.kind == 'osm' and later.cover:
+                    return later.cover
+        return None
+
+    def frame(self):
+        """Draw the viewport with the current backend: layers (cached when the backend allows), overlays,
+        labels. Returns a Frame."""
+        be = self.backend
+        w, h, sc, vp, active = self.view(be)
+        cx, cy, zoom = self.cx, self.cy, self.zoom
+        hw, hh = w / 2.0, h / 2.0
         for ly in active:
             ly.load(self.dirs)
-            if ly.error is None:
-                ly.draw(cv, vp, cx, cy, sc, self.zoom)
+        active = [ly for ly in active if ly.error is None]
+        if be.cacheable:
+            self.palette()                  # loaded first: the cache key holds its token
+        surf = None
+        key = (cx, cy, zoom, w, h, self.pal_token, tuple(ly.name for ly in active)) if be.cacheable else None
+        if key is not None and self._base is not None and self._base[0] == key:
+            surf = self._base[1].copy()
+        if surf is None:
+            surf = be.surface(self)
+            for ly in active:
+                ly.draw(surf, vp, cx, cy, sc, zoom, self.exclusion(ly, active))
+            if key is not None:
+                self._base = (key, surf)
+                surf = surf.copy()
         for ov in self.overlays.values():
-            draw_chunks(cv, ov.lines, vp, cx, cy, sc,
-                        P_ROUTE if ov.kind == 'route' else P_OVERLAY, ov.color)
+            draw_chunks(surf.liner('route' if ov.kind == 'route' else 'overlay', ov.color, zoom),
+                        hw, hh, ov.lines, vp, cx, cy, sc)
+        return be.finish(self, surf, vp, active, list(self.labels(vp, active)))
 
-        cells = [[(' ', -1)] * cols for _ in range(mrows)]
-        mask, color = cv.mask, cv.color
-        for r in range(mrows):
-            row = cells[r]
-            base = r * cols
-            for c in range(cols):
-                m = mask[base + c]
-                if m:
-                    row[c] = (chr(0x2800 + m), color[base + c])
+    def render(self):
+        """The frame as rows of (char, colour) cells; the last row is the status. In the pixel mode this is
+        the text of the labels (what `snapshot` returns), not the picture."""
+        if self.mode == 'pixel':
+            return self.text_cells()
+        return self.frame().cells
 
-        occupied = set()
+    def text_cells(self):
+        be = self.backends['pixel']
+        w, h, sc, vp, active = self.view(be)
+        for ly in active:
+            ly.load(self.dirs)
+        active = [ly for ly in active if ly.error is None]
+        cols, mrows = self.cols, self.rows - 1
+        grid = TextGrid(cols, mrows)
+        cw, chh = be.cell_dots(self)
+        hw, hh = w / 2.0, h / 2.0
+        grid.place(list(self.labels(vp, active)),
+                   lambda x, y: ((x - self.cx) * sc + hw, (y - self.cy) * sc + hh),
+                   lambda dx, dy: (int(dy // chh), int(dx // cw)))
+        if self.help:
+            self.help_cells(grid.cells, cols, mrows)
+        grid.cells.append(self.status_row())
+        return grid.cells
 
-        def put(r, c, text, col, claim=True):
-            for i, ch in enumerate(text):
-                if 0 <= r < mrows and 0 <= c + i < cols:
-                    cells[r][c + i] = (ch, col)
-                    if claim:
-                        occupied.add((r, c + i))
-
-        def free(r, c, n):
-            if not (0 <= r < mrows) or c < 0 or c + n > cols:
-                return False
-            return not any((r, k) in occupied for k in range(c - 1, c + n + 1))
-
-        def at(x, y):
-            return int(round((x - cx) * sc + cols)) , int(round((y - cy) * sc + mrows * 2))
-
-        # pins and their labels first, then free text, then the names of the data layers
+    def labels(self, vp, active):
+        """Everything with a text, in the order that wins the space: (kind, x, y, text, colour, layer) with
+        kind pin, text, place or name (Mercator x, y)."""
         for ov in self.overlays.values():
             for x, y, label in ov.pins:
-                dx, dy = at(x, y)
-                r, c = dy >> 2, dx >> 1
-                if 0 <= r < mrows and 0 <= c < cols:
-                    put(r, c, '●', ov.color)
-                    if label and free(r, c + 2, len(label)):
-                        put(r, c + 2, label, 15)
+                yield 'pin', x, y, label, ov.color, None
         for ov in self.overlays.values():
             for x, y, label in ov.texts:
-                dx, dy = at(x, y)
-                r, c = dy >> 2, dx >> 1
-                if label and free(r, c, len(label)):
-                    put(r, c, label, ov.color if ov.color >= 0 else 15)
+                yield 'text', x, y, label, ov.color, None
         for ly in active:
             if ly.error is not None:
                 continue
             if ly.kind == 'places':
-                shown = 0
                 for x, y, name, _pop in ly.names:
-                    dx, dy = at(x, y)
-                    r, c = dy >> 2, dx >> 1
-                    if 0 <= r < mrows and 0 <= c < cols - 2 and name and free(r, c, len(name) + 2):
-                        put(r, c, '·' + name, ly.color)
-                        shown += 1
-                        if shown >= 200:
-                            break
-            elif ly.kind == 'osm' and zoom >= ly.opts.get('labels', 11.5):
+                    yield 'place', x, y, name, ly.color, ly
+            elif ly.kind == 'osm' and self.zoom >= ly.opts.get('labels', 11.5):
+                excl = self.exclusion(ly, active)
                 for x, y, name, _w in ly.names:
                     if not (vp[0] <= x <= vp[1] and vp[2] <= y <= vp[3]):
                         continue
-                    dx, dy = at(x, y)
-                    r, c = dy >> 2, (dx >> 1) - len(name) // 2
-                    if free(r, c, len(name)):
-                        put(r, c, name, ly.color)
+                    if excl is not None and excl[0] <= x <= excl[1] and excl[2] <= y <= excl[3]:
+                        continue
+                    yield 'name', x, y, name, ly.color, ly
 
-        if self.help:
-            self._help(cells, cols, mrows)
+    def status_row(self):
+        cols = self.cols
         lat, lon = self.centre()
-        left = ' %s %s  z%.1f  %d overlay%s  ? help' % (
-            fmt_lat(lat), fmt_lon(lon), zoom, len(self.overlays), '' if len(self.overlays) == 1 else 's')
+        tag = '' if self.mode == 'braille' else '  [pixel x%d]' % self.pixel_scale
+        left = ' %s %s  z%.1f  %d overlay%s%s  ? help' % (
+            fmt_lat(lat), fmt_lon(lon), self.zoom, len(self.overlays), '' if len(self.overlays) == 1 else 's', tag)
+        if self.notice:
+            left += '  ' + self.notice
         status = left
         if len(left) + len(ATTRIBUTION) + 3 <= cols:
             status = left + ' ' * (cols - len(left) - len(ATTRIBUTION) - 1) + ATTRIBUTION + ' '
         status = status[:cols].ljust(cols)
-        cells.append([(ch, 8 if i >= len(left) else 7) for i, ch in enumerate(status)])
-        return cells
+        return [(ch, 8 if i >= len(left) else 7) for i, ch in enumerate(status)]
 
-    def _help(self, cells, cols, mrows):
-        lines = [
+    def help_lines(self):
+        return [
             'carbonian-map',
             '',
             'arrows, hjkl   pan            + - =  _   zoom',
             '0  reset view  f  fit all overlays',
             'c  clear overlays    q  quit',
+            'm  braille / pixel (sixel)   s  pixel scale',
+            'r  redraw, re-read the palette',
             'mouse: wheel zooms, left drag pans',
             '',
             'control socket: ' + socket_path(),
             'other programs draw here: pin, route, circle,',
-            'geojson, label, rm, goto, zoom (docs/map.md)',
+            'geojson, label, rm, goto, zoom, mode (docs/map.md)',
             '',
             'Map data: ' + ATTRIBUTION,
             'OpenStreetMap data is under the ODbL.',
             '',
             'any key closes this',
         ]
+
+    def help_cells(self, cells, cols, mrows):
+        lines = self.help_lines()
         w = min(cols - 2, max(len(s) for s in lines) + 4)
         top = max(0, (mrows - len(lines) - 2) // 2)
         left = max(0, (cols - w) // 2)
@@ -702,6 +1760,16 @@ class Map:
             for k, ch in enumerate(text):
                 if left + k < cols:
                     cells[r][left + k] = (ch, 15 if i == 1 else 7)
+
+    def help_pixels(self, surf):
+        lines = [ln.replace('©', '(c)') for ln in self.help_lines()]
+        pal = surf.pal
+        w = max(text_width(s) for s in lines) + 16
+        h = len(lines) * 10 + 12
+        x0, y0 = max(0, (surf.w - w) // 2), max(0, (surf.h - h) // 2)
+        surf.rect(x0, y0, x0 + w, y0 + h, pal.role['help_bg'])
+        for i, ln in enumerate(lines):
+            surf.text(x0 + 8, y0 + 8 + i * 10, ln, pal.role['text'] if i == 0 else pal.role['primary'], halo=False)
 
 
 # ---- frames as text -------------------------------------------------------------------------
@@ -885,6 +1953,18 @@ def _execute(m, line):
         return ' %.6f %.6f %.2f %d %d' % (lat, lon, m.zoom, m.cols, m.rows)
     if cmd == 'snapshot':
         return '\n' + plain(m.render())
+    if cmd == 'mode':
+        if not a:
+            return ' ' + m.mode
+        m.set_mode(a[0])
+        return ' ' + m.mode
+    if cmd == 'scale':
+        need(a, 1, 'scale 1..4')
+        m.pixel_scale = int(num(a[0], 'scale', 1, 4))
+        return ''
+    if cmd == 'reload':
+        m.reload_palette()
+        return ''
     raise CmdError('unknown command: %s' % cmd[:30])
 
 
@@ -942,6 +2022,9 @@ class Tui:
         self.m = m
         self.clients = {}
         self.prev = []
+        self.sent = None            # what the pixel backend last sent
+        self.shown = m.mode         # the mode on the screen
+        self.probed_cell = None     # cell size from CSI 16 t
         self.drag = None
         self.dirty = True
         self.quit = False
@@ -955,19 +2038,21 @@ class Tui:
             return
         if e[0] == 'mouse':
             _, b, col, row, down = e
+            kx, ky = m.cell_dots()
             if b & 64:                      # wheel
-                m.zoom_to(m.zoom + (0.5 if b & 1 == 0 else -0.5), (col * 2 + 1, row * 4 + 2))
+                m.zoom_to(m.zoom + (0.5 if b & 1 == 0 else -0.5), ((col + 0.5) * kx, (row + 0.5) * ky))
             elif b == 0 and down:
                 self.drag = (col, row)
             elif b == 0 and not down:
                 self.drag = None
             elif b == 32 and self.drag:
-                m.pan_dots(-(col - self.drag[0]) * 2, -(row - self.drag[1]) * 4)
+                m.pan_dots(-(col - self.drag[0]) * kx, -(row - self.drag[1]) * ky)
                 self.drag = (col, row)
             self.dirty = True
             return
         k = e[1]
-        w, h = m.cols * 2, (m.rows - 1) * 4
+        m.notice = ''
+        w, h = m.dims()
         if k in ('left', 'h'):
             m.pan_dots(-w * 0.1, 0)
         elif k in ('right', 'l'):
@@ -988,6 +2073,15 @@ class Tui:
             m.overlays.clear()
         elif k == '?':
             m.help = True
+        elif k == 'm':
+            try:
+                m.set_mode('braille' if m.mode == 'pixel' else 'pixel')
+            except CmdError as e:
+                m.notice = str(e)
+        elif k == 's':
+            m.pixel_scale = m.pixel_scale % 4 + 1
+        elif k == 'r':
+            self.refresh()
         elif k in ('q', 'Q'):
             self.quit = True
         else:
@@ -995,14 +2089,30 @@ class Tui:
         self.dirty = True
 
     def draw(self, out):
-        rows = self.m.render()
-        buf = []
-        for r, row in enumerate(rows):
-            if r >= len(self.prev) or self.prev[r] != row:
-                buf.append('\x1b[%d;1H%s' % (r + 1, ansi_row(row)))
-        self.prev = rows
-        if buf:
-            os.write(out, ''.join(buf).encode())
+        m = self.m
+        frame = m.frame()
+        if m.mode != self.shown:                # the other backend starts on a clean screen
+            self.shown = m.mode
+            self.prev, self.sent = [], None
+            write_all(out, b'\x1b[2J')
+        data = m.backend.emit(frame, self)
+        if data:
+            write_all(out, data)
+
+    def refresh(self):
+        """Read the palette again and measure the cell again; repaint everything."""
+        self.m.reload_palette()
+        self.measure()
+        self.prev, self.sent = [], None
+        write_all(1, b'\x1b[2J')
+
+    def measure(self):
+        """Terminal size and cell size in pixels (TIOCGWINSZ, else 8x16)."""
+        size = os.get_terminal_size(sys.stdout.fileno())
+        self.m.set_size(size.columns, size.lines)
+        cell = cell_from_ioctl(sys.stdout.fileno()) or self.probed_cell
+        if cell:
+            self.m.cell = cell
 
     def serve(self, srv):
         """Accept clients; nothing here blocks the UI."""
@@ -1073,10 +2183,13 @@ class Tui:
                     self.close(c)
             if wake in r:
                 try:
-                    os.read(wake, 4096)
+                    sigs = os.read(wake, 4096)
                 except OSError:
-                    pass
-                self.resize()
+                    sigs = b''
+                if signal.SIGUSR1 in sigs:
+                    self.refresh()              # a palette hook can send this (docs/map.md)
+                if any(b != signal.SIGUSR1 for b in sigs):
+                    self.resize()
             if srv in r:
                 self.serve(srv)
             for c in list(self.clients.values()):
@@ -1093,11 +2206,26 @@ class Tui:
                     self.handle(e)
 
     def resize(self):
-        size = os.get_terminal_size(sys.stdout.fileno())
-        self.m.set_size(size.columns, size.lines)
-        self.prev = []
+        self.measure()
+        self.prev, self.sent = [], None
         self.dirty = True
-        os.write(sys.stdout.fileno(), b'\x1b[2J')
+        write_all(sys.stdout.fileno(), b'\x1b[2J')
+
+    def probe(self):
+        """Is there sixel here? One answer per run, asked when the pixel mode is first wanted. Returns (ok, why)."""
+        forced = sixel_env()
+        if forced is not None:
+            return forced, 'CARBONIAN_MAP_SIXEL'
+        if os.environ.get('TMUX') and self.m.passthrough:
+            return True, 'tmux passthrough: assumed'        # DA1 would only show tmux's own answer
+        sixel, cell = probe_terminal(sys.stdin.fileno(), sys.stdout.fileno())
+        if cell and not cell_from_ioctl(sys.stdout.fileno()):
+            self.probed_cell = cell
+            self.m.cell = cell
+        if sixel:
+            return True, 'device attributes'
+        return False, 'the terminal did not report sixel (DA1 without 4)' if sixel is False else \
+            'the terminal did not answer the device attributes query'
 
 
 def bind_socket():
@@ -1124,12 +2252,13 @@ def bind_socket():
     return srv, path
 
 
-def run_tui():
+def run_tui(opts=None):
     import termios
     import tty
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit('carbonian-map: needs a terminal (use --once for one frame on stdout)')
     m = Map()
+    apply_opts(m, opts or {})
     srv, path = bind_socket()
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
@@ -1143,17 +2272,25 @@ def run_tui():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     signal.signal(signal.SIGWINCH, lambda *_: None)
+    signal.signal(signal.SIGUSR1, lambda *_: None)      # the wake-up pipe tells the loop
     signal.set_wakeup_fd(wpipe, warn_on_full_buffer=False)
     ui = Tui(m)
     try:
         tty.setraw(fd)
         os.write(1, b'\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[2J')
-        size = os.get_terminal_size(1)
-        m.set_size(size.columns, size.lines)
+        m.sixel_probe = ui.probe
+        ui.measure()
+        if m.mode == 'pixel':
+            try:
+                m.set_mode('pixel')
+            except CmdError as e:
+                m.mode, m.notice = 'braille', 'braille: ' + str(e)
+            ui.shown = m.mode
+        os.write(1, b'\x1b[?80h')           # a sixel image does not scroll the screen
         ui.loop(srv, rpipe)
     finally:
         try:
-            os.write(1, b'\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l\x1b[0m')
+            os.write(1, b'\x1b[?80l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l\x1b[0m')
         except OSError:
             pass
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
@@ -1167,7 +2304,45 @@ def run_tui():
 # ---- command line ---------------------------------------------------------------------------
 
 CLIENT_CMDS = ('pin', 'route', 'circle', 'geojson', 'label', 'rm', 'clear', 'goto', 'zoom', 'fit',
-               'list', 'get', 'snapshot')
+               'list', 'get', 'snapshot', 'mode', 'scale', 'reload')
+
+VALUE_OPTS = ('--mode', '--palette', '--pixel-scale', '--png')
+
+
+def split_opts(argv):
+    """Take the options both the TUI and --once understand out of argv: (opts, the rest)."""
+    opts, rest, i = {}, [], 0
+    while i < len(argv):
+        o = argv[i]
+        if o in VALUE_OPTS:
+            if i + 1 >= len(argv):
+                sys.exit('carbonian-map: %s needs a value' % o)
+            opts[o[2:]] = argv[i + 1]
+            i += 2
+        elif o == '--passthrough':
+            opts['passthrough'] = True
+            i += 1
+        else:
+            rest.append(o)
+            i += 1
+    return opts, rest
+
+
+def apply_opts(m, opts):
+    """Command-line options win over map.conf."""
+    if 'mode' in opts:
+        if opts['mode'] not in BACKENDS:
+            sys.exit('carbonian-map: --mode is braille or pixel')
+        m.mode = opts['mode']
+    if 'pixel-scale' in opts:
+        try:
+            m.pixel_scale = max(1, min(4, int(opts['pixel-scale'])))
+        except ValueError:
+            sys.exit('carbonian-map: --pixel-scale is 1 to 4')
+    if 'palette' in opts:
+        m.palette_choice = opts['palette']
+    if opts.get('passthrough'):
+        m.passthrough = True
 
 
 def send(argv):
@@ -1199,7 +2374,8 @@ def send(argv):
     return 0 if text.startswith('ok') else 1
 
 
-def once(argv):
+def once(argv, opts=None):
+    opts = opts or {}
     size, centre, zoom, pins, routes, circles, geos, color = None, None, None, [], [], [], [], False
     i = 0
     try:
@@ -1232,11 +2408,21 @@ def once(argv):
     except (IndexError, ValueError, AssertionError):
         sys.exit('usage: carbonian-map --once [--size COLSxROWS] [--center LAT,LON] [--zoom Z] '
                  '[--pin LAT,LON,LABEL]... [--route LAT,LON:LAT,LON:...]... '
-                 '[--circle LAT,LON,KM,LABEL]... [--geojson PATH]... [--ansi]')
+                 '[--circle LAT,LON,KM,LABEL]... [--geojson PATH]... [--ansi] '
+                 '[--mode braille|pixel] [--pixel-scale 1..4] [--palette NAME|FILE] [--png FILE]')
     m = Map()
+    if 'png' in opts:
+        opts.setdefault('mode', 'pixel')
+    apply_opts(m, opts)
+    if opts.get('png') and size is not None:        # with --png the size is in pixels: WIDTHxHEIGHT
+        m.px_area = (max(64, size[0]), max(64, size[1]))
+        size = (max(10, size[0] // m.cell[0]), size[1] // m.cell[1] + 1)
     if size is None:
         t = os.get_terminal_size(1) if sys.stdout.isatty() else None
         size = (t.columns, t.lines) if t else (120, 40)
+        cell = cell_from_ioctl(1) if t else None
+        if cell:
+            m.cell = cell
     m.set_size(*size)
     if centre or zoom is not None:
         m.goto(*(centre or m.centre()), zoom)
@@ -1255,6 +2441,19 @@ def once(argv):
         reply = execute(m, c)
         if reply.startswith('error'):
             print('carbonian-map: %s: %s' % (c.split()[0], reply), file=sys.stderr)
+    if m.mode == 'pixel':
+        frame = m.frame()
+        if m.pal_problem:
+            print('carbonian-map: %s' % m.pal_problem, file=sys.stderr)
+        surf = frame.surf
+        if opts.get('png'):
+            with open(opts['png'], 'wb') as f:
+                f.write(png_bytes(surf.buf, surf.w, surf.h, surf.pal.rgb, m.pixel_scale))
+            return 0
+        img = encode_sixel(surf.buf, surf.w, surf.h, surf.pal.rgb, m.pixel_scale, m.pixel_scale)
+        sys.stdout.buffer.write(tmux_wrap(img) if m.passthrough else img)
+        sys.stdout.buffer.flush()
+        return 0
     rows = m.render()
     if color:
         print('\n'.join(ansi_row(r) for r in rows))
@@ -1264,18 +2463,20 @@ def once(argv):
 
 
 def main(argv):
+    opts, argv = split_opts(argv)
     if not argv or argv[0] == 'tui':
-        run_tui()
+        run_tui(opts)
         return 0
     if '--once' in argv:
-        return once(argv)
+        return once(argv, opts)
     if argv[0] in CLIENT_CMDS:
         return send(argv)
-    print('usage: carbonian-map [tui]\n'
+    print('usage: carbonian-map [tui] [--mode braille|pixel] [--pixel-scale 1..4] [--palette NAME|FILE] [--passthrough]\n'
           '       carbonian-map %s ...\n'
           '       carbonian-map --once [--size COLSxROWS] [--center LAT,LON] [--zoom Z] '
-          '[--pin LAT,LON,LABEL] [--route LAT,LON:LAT,LON] [--ansi]' % '|'.join(CLIENT_CMDS),
-          file=sys.stderr)
+          '[--pin LAT,LON,LABEL] [--route LAT,LON:LAT,LON] [--ansi]\n'
+          '       carbonian-map --once --mode pixel [--png FILE] [--size WIDTHxHEIGHT with --png]'
+          % '|'.join(CLIENT_CMDS), file=sys.stderr)
     return 2
 
 
