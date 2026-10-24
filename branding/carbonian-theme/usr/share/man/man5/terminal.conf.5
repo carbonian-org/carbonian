@@ -1,0 +1,26 @@
+.TH TERMINAL.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+terminal.conf \- the session terminal's own font size
+.SH DESCRIPTION
+One \fBkey value\fR per line.
+/etc/carbonian/terminal.conf is read first, then ~/.config/carbonian/terminal.conf, which wins.
+It is read by
+.BR carbonian\-session (1)
+when the session starts.
+.SH KEYS
+.TP
+.B font\-size 12
+The points of the font of this terminal (the tmux session) only, one or two digits with an optional decimal, such as 14 or 11.5.
+The panels (drawer, widgets, quick settings, launcher) and the compositor's own text keep the font of foot.ini.
+Docked applications follow the new cell size.
+Ctrl+plus and Ctrl+minus change it for one window until it closes.
+Anything else is ignored.
+.SH FILES
+.I /etc/carbonian/terminal.conf
+.br
+.I ~/.config/carbonian/terminal.conf
+.br
+.I ~/.config/foot/foot.ini
+.SH SEE ALSO
+.BR carbonian\-session (1),
+.BR carbonian\-foot (1)

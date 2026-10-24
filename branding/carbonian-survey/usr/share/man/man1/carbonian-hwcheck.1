@@ -1,0 +1,49 @@
+.TH CARBONIAN-HWCHECK 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-hwcheck \- test what this machine does under carbonian-shell, and write a report
+.SH SYNOPSIS
+.B carbonian\-hwcheck
+[\fB\-\-quick\fR] [\fB\-\-no\-lock\fR] [\fB\-\-out\fR \fIDIR\fR]
+.SH DESCRIPTION
+The test battery run on the development machines, as a script.
+Run it inside a Carbonian session: it drives the shell through
+.BR carbonian\-ctl (1),
+looks at the screens with
+.BR grim (1),
+and puts back every setting it touches.
+The full run takes about a minute and the screens blink.
+.PP
+Nothing leaves the machine: sending a report is
+.BR carbonian\-survey (1)'s
+job, and only on a yes.
+.TP
+.B \-\-quick
+Only what changes nothing on screen (the machine, the shell's capabilities, a capture).
+.TP
+.B \-\-no\-lock
+Everything but the lock.
+It never unlocks a lock it did not make.
+.TP
+.BI \-\-out " DIR"
+Where the report goes.
+.SH FILES
+.TP
+.I ~/.cache/carbonian/hwcheck/DATE/
+The default report directory.
+.B report.txt
+is to read,
+.B report.json
+is for the test drive and
+.BR carbonian\-survey ,
+and the screenshots taken sit beside them.
+Each check is
+.BR pass ,
+.BR fail ,
+.B skip
+or
+.BR info .
+.SH EXIT STATUS
+The number of checks that failed (at most 125); 0 when all passed or were skipped.
+.SH SEE ALSO
+.BR carbonian\-survey (1),
+.BR carbonian\-ctl (1)

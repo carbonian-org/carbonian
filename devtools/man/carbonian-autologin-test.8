@@ -1,0 +1,38 @@
+.TH CARBONIAN-AUTOLOGIN-TEST 8 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-autologin-test \- log in at the login screen with no one at the keyboard (test machines only)
+.SH SYNOPSIS
+.B carbonian\-autologin\-test
+.RB [ on " \fIUSER\fR | " off " | " status ]
+.SH DESCRIPTION
+At every boot, once the login screen is up, types the user name, a wrong password and then the right one on a virtual keyboard: the whole path from boot to login screen, error and session, with no one at the keyboard.
+It is for the development and test machines (the dev loop, the screen recorder).
+Do not leave it on in a machine that leaves the house.
+It runs itself again through
+.BR sudo (8)
+when not root.
+.TP
+.BI on " USER"
+Ask for the user's password (it is not shown; ask twice), keep it in /etc/carbonian/autologin\-test (root only, mode 600) and enable carbonian\-autologin\-test.service.
+USER defaults to the user who ran sudo.
+Only the user can run this: the password is typed in.
+.TP
+.B off
+Delete the password file and disable the service.
+.TP
+.B status
+(the default) Print
+.B on
+or
+.BR off .
+.SH FILES
+.I /etc/carbonian/autologin\-test
+.br
+.I /usr/lib/carbonian/autologin\-test\-run
+.br
+.I /usr/lib/carbonian/carbonian\-type
+.SH EXIT STATUS
+1 if the passwords differ, contain control characters, or the user does not exist.
+.SH SEE ALSO
+.BR carbonian\-dev\-restart (8),
+.BR carbonian\-fresh (1)

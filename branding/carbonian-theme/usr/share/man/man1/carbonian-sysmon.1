@@ -1,0 +1,29 @@
+.TH CARBONIAN-SYSMON 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-sysmon \- the system monitor of the widgets and of the monitor panel
+.SH SYNOPSIS
+.B carbonian\-sysmon
+[\fBwidget\fR|\fBmonitor\fR]
+.SH DESCRIPTION
+Runs btop, or htop on a small machine (on a Pi 2 btop's redraws keep a core busy), or top, as chosen by
+.BR sysmon.conf (5).
+.TP
+.B widget
+(the default) For a widgets pane: btop with preset 0, htop as a tree refreshed every 3 seconds, or top every 3 seconds.
+.TP
+.B monitor
+For the hardware monitor panel (see
+.BR carbonian\-monitor (1)):
+btop or htop with a configuration of its own in ~/.config/carbonian/monitor, made from /etc/carbonian/monitor the first time.
+.PP
+If none of btop, htop and top is installed it says so and waits.
+.SH FILES
+.I /etc/carbonian/sysmon.conf
+.br
+.I ~/.config/carbonian/sysmon.conf
+.br
+.I ~/.config/carbonian/monitor/
+.SH SEE ALSO
+.BR sysmon.conf (5),
+.BR carbonian\-monitor (1),
+.BR widgets.conf (5)

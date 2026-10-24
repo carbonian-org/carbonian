@@ -1,0 +1,35 @@
+.TH CARBONIAN-DISPLAY 8 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-display \- force screens on and off in the kernel (development)
+.SH SYNOPSIS
+.B carbonian\-display
+[\fBinternal\fR|\fBexternal\fR|\fBextend\fR|\fBstatus\fR]
+.SH DESCRIPTION
+Forces the connectors on and off in the kernel; carbonian\-shell follows.
+Its interface lives on the first screen it has, and a screen that comes back joins as the second.
+It is a development tool from before the shell had display modes: use
+.B "carbonian\-ctl display"
+in a session.
+It runs itself again through
+.BR sudo (8)
+when not root.
+.TP
+.B internal
+The laptop's panel only (external screens forced off).
+.TP
+.B external
+The external screens only (the panel forced off).
+.TP
+.B extend
+Both, the interface on the panel.
+.TP
+.B status
+(the default) The state of each connector.
+.PP
+Ports on a laptop's dedicated GPU need
+.B gpu all
+in
+.BR display.conf (5).
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR display.conf (5)

@@ -1,0 +1,23 @@
+.TH CARBONIAN-PERSIST 8 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-persist \- keep what the live system changes on its USB stick
+.SH SYNOPSIS
+.B carbonian\-persist
+.SH DESCRIPTION
+The stick holds the ISO (read only) and free space after it.
+This makes a partition there, ext4, labelled
+.BR persistence ,
+with "/ union" in persistence.conf.
+The live system boots with live\-boot's persistence: at the next boot that partition takes every change (packages, files, settings); without it the system runs in RAM as before.
+It needs at least 256 MiB free after the system, tells what it will write and asks for
+.B yes
+before it writes anything; nothing else on the disk is touched.
+It runs itself again through
+.BR sudo (8)
+when not root.
+.PP
+It does nothing if persistence is already in use, and refuses to run when not booted from a Carbonian live medium or when the medium is a CD or an image.
+.SH EXIT STATUS
+1 when it refuses or the answer is not yes.
+.SH SEE ALSO
+.BR carbonian (7)

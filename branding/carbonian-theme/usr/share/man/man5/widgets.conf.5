@@ -1,0 +1,85 @@
+.TH WIDGETS.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+widgets.conf \- the widgets screen
+.SH DESCRIPTION
+The widgets are a tmux session, one pane per widget, that the compositor pulls down from the top over the current space (Super+W or Super+Down, Ctrl+Alt+W or Ctrl+Alt+Down, three fingers down on a touchpad, or a click on the session name in the status line).
+See
+.BR carbonian\-widgets (1).
+.PP
+~/.config/carbonian/widgets.conf is used if it exists, otherwise /etc/carbonian/widgets.conf (the files are not merged).
+Lines starting with
+.B #
+and blank lines are ignored.
+There are two kinds of line:
+.TP
+.BI column " WIDTH"
+Start a column, left to right.
+.I WIDTH
+is its share of the width, such as \fB34%\fR; the last column takes what is left.
+.TP
+.I NAME HEIGHT COMMAND
+A widget in the current column, top to bottom.
+.I NAME
+is the pane's title,
+.I HEIGHT
+its share of the column (the last widget takes what is left), and
+.I COMMAND
+a terminal application, or a graphical one (it docks into its pane).
+If the program is not installed the pane says so.
+A widget whose program exits is started again.
+.PP
+Widgets do not scroll: each shows what fits its pane.
+Give each the room its content needs.
+A change takes effect when the session is rebuilt:
+.BR "tmux kill\-session \-t widgets" .
+.SH THE WIDGETS THAT SHIP
+They are programs in /usr/lib/carbonian; to change what one does, copy it, edit the copy and point the file at it.
+Each takes the palette through the terminal's 16 colours.
+.TP
+.B widget\-calendar
+The month, today lit, the days with something planned in bold, and what comes in the next 14 days (from calcurse).
+.TP
+.B widget\-nowplaying
+What plays now (any MPRIS player) with its progress. Space play/pause, n next, p previous.
+.TP
+.B widget\-glance
+The machine at a glance: battery, temperature, disk, memory, uptime.
+.TP
+.B widget\-notes
+A page of notes: ~/.local/share/carbonian/notes.md in neovim (or $EDITOR).
+.TP
+.B widget\-clock
+tmux's big clock.
+.TP
+.B widget\-weather
+The weather from wttr.in for the place named in ~/.config/carbonian/weather, refreshed every 30 minutes.
+Nothing is asked of the network until a place is set.
+.TP
+.B widget\-todo
+Taskwarrior tasks.
+j and k or the arrows move, space or x marks done, a adds (Taskwarrior syntax), D deletes (asks), v opens VIT, r refreshes.
+.TP
+.B widget\-about
+A card about this computer.
+.PP
+Several of them take
+.B \-\-once
+to draw once and exit.
+Other things fit as well, for example \fBcarbonian\-sysmon\fR, \fBcbonsai \-l \-i \-w 2 \-L 36\fR or \fBcmatrix \-b \-C magenta\fR.
+.SH FILES
+.I ~/.config/carbonian/widgets.conf
+.br
+.I /etc/carbonian/widgets.conf
+.SH EXAMPLES
+.nf
+column 50%
+calendar  40%  /usr/lib/carbonian/widget\-calendar
+notes     60%  /usr/lib/carbonian/widget\-notes
+
+column 50%
+system    100% carbonian\-sysmon
+.fi
+.SH SEE ALSO
+.BR carbonian\-widgets (1),
+.BR drawer.conf (5),
+.BR sysmon.conf (5)

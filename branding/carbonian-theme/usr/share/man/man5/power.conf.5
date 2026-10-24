@@ -1,0 +1,31 @@
+.TH POWER.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+power.conf \- which applications run on a laptop's dedicated GPU
+.SH DESCRIPTION
+For a laptop with two GPUs (NVIDIA or AMD next to the Intel).
+/etc/carbonian/power.conf is read first, then ~/.config/carbonian/power.conf, which wins.
+One \fBkey value\fR per line.
+The GPU tile of the quick settings (shown only on such a machine) writes ~/.config/carbonian/dgpu, which wins over this file.
+Applications the launcher starts after a change take it; the ones already open stay where they are.
+.SH KEYS
+.TP
+.B dgpu auto
+The default for the GPU tile:
+.TP
+.B auto
+the dedicated GPU only while the power mode is performance;
+.TP
+.B always
+every application the launcher starts;
+.TP
+.B never
+none: the integrated GPU draws everything.
+.SH FILES
+.I /etc/carbonian/power.conf
+.br
+.I ~/.config/carbonian/power.conf
+.br
+.I ~/.config/carbonian/dgpu
+.SH SEE ALSO
+.BR carbonian\-dgpu (1),
+.BR display.conf (5)

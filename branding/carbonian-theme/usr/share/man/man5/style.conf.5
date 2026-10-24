@@ -1,0 +1,119 @@
+.TH STYLE.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+style.conf \- styles: a look over everything the screens show
+.SH DESCRIPTION
+A style is scanlines, a tube's colour mask, darker corners, a glow, a curved screen, or a shader of your own, drawn over everything the screens show.
+It is a setting of its own, apart from the palette, the colour filter (\fBfilters.conf\fR(5)) and the night light.
+Choose one with
+.BR "carbonian\-ctl style" " " \fINAME\fR
+or the Style tile of the quick settings.
+.PP
+/etc/carbonian/style.conf is read first and ~/.config/carbonian/style.conf after it; a name defined twice takes the last definition.
+At most 16 styles exist, the built\-in ones included.
+A style needs Carbonian's wlroots (the GLES2 patch); without it the answer is
+.BR unavailable .
+.B "carbonian\-ctl style reload"
+reads the files again.
+.SS Style lines
+.PP
+.RS
+.B style
+.I NAME
+[\fBscan\fR \fIP\fR] [\fBperiod\fR \fIN\fR] [\fBmask\fR \fIP\fR] [\fBvignette\fR \fIP\fR] [\fBboost\fR \fIP\fR] [\fBglow\fR \fIP\fR] [\fBcurve\fR \fIP\fR] [\fBshader\fR \fINAME\fR]
+.RE
+.PP
+Percentages are written
+.BR 30% .
+What is left out is zero, except
+.B period
+(3) and
+.B boost
+(100%).
+.TP
+.B scan
+How dark the dark row of the scanlines is (0%: none).
+.TP
+.B period
+One dark row in every this many pixel rows (2 to 8).
+.TP
+.B mask
+The red, green and blue columns of a tube (0%: none).
+.TP
+.B vignette
+How much darker the corners are (0%: none).
+.TP
+.B boost
+A gain on the light, to pay back what the scanlines take away (100%: none, up to 200%).
+.TP
+.B glow
+The light of a pixel leaks into its neighbours: red to the right, blue to the left (0%: none).
+.TP
+.B curve
+A curved screen, a tube's: the sides bow in towards the corners (0%: flat; 4% is a gentle one, up to 20%).
+It costs a texture of the screen's size and one more pass; the scanlines, mask and corners are then done on the curved picture.
+The pointer is mapped to what the picture shows; touch and pen are not.
+.TP
+.B shader
+A fragment shader of yours for the screen, shaders/NAME.frag (see
+.BR carbonian (7)
+and /usr/share/carbonian/shaders/README).
+.SS Settings of their own
+Four settings, each on a line by itself, replace that value of whatever style is on (the "more" screen of the quick settings writes them).
+The word
+.B style
+gives the value back to the style:
+.TP
+.B glow \fIVALUE\fR
+.B style
+or
+.BR off ,
+.BR low " (15%)," medium " (30%)," high " (50%),"
+or a percentage.
+.TP
+.B boost \fIVALUE\fR
+.B style
+or a gain from 50% to 200%, such as 120%.
+.TP
+.B curve \fIVALUE\fR
+.B style
+or
+.BR off ,
+.BR subtle " (2.5%)," medium " (5%)," strong " (8%),"
+or a percentage from 0% to 20%.
+.TP
+.B shader \fIVALUE\fR
+.BR style ,
+.BR off ,
+or the name of a shader.
+.SS Built-in styles
+They can be redefined, except
+.BR off :
+.nf
+style scanlines  scan 30%  period 3
+style soft       scan 15%  period 2  vignette 20%
+style crt        scan 35%  period 3  mask 25%  vignette 45%
+style aperture   period 3  mask 55%  vignette 25%
+style phosphor   scan 35%  period 4  mask 12%  vignette 40%  boost 118%  glow 30%
+style tube       scan 35%  period 4  mask 12%  vignette 40%  boost 118%  glow 30%  curve 4%
+.fi
+.PP
+.B "carbonian\-ctl style toggle"
+switches between off and crt.
+.SH FILES
+.I /etc/carbonian/style.conf
+.br
+.I ~/.config/carbonian/style.conf
+.br
+.I ~/.config/carbonian/style
+(the style in use, see
+.BR carbonian\-state (5))
+.SH EXAMPLES
+.nf
+style mine  scan 20%  period 2  glow 15%  shader chromatic
+glow low
+.fi
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR filters.conf (5),
+.BR carbonian\-tweaks (1),
+.BR carbonian (7)

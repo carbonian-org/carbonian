@@ -1,0 +1,21 @@
+.TH CARBONIAN-DEV-RESTART 8 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-dev-restart \- restart the graphical session and log in again (test machines only)
+.SH SYNOPSIS
+.B carbonian\-dev\-restart
+.SH DESCRIPTION
+The dev loop: it ends the user's graphical session and then restarts carbonian\-autologin\-test.service, which types the login again once the login screen is up.
+The tmux sessions and everything in their panes stay, because
+.BR carbonian\-session (1)
+keeps the tmux server in the user's manager.
+For a real log off use the "log out" action of the quick settings.
+.PP
+It needs
+.B "carbonian\-autologin\-test on"
+once (the password stays in a root\-only file).
+It runs detached, since the shell it is run from may be a child of the session being ended.
+.SH EXIT STATUS
+1 when the user has no graphical session on seat0, or autologin is off.
+.SH SEE ALSO
+.BR carbonian\-autologin\-test (8),
+.BR carbonian\-fresh (1)

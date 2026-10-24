@@ -1,0 +1,41 @@
+.TH CARBONIAN-SURVEY 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-survey \- tell the Carbonian project what hardware it runs on, if you want to
+.SH SYNOPSIS
+.B carbonian\-survey
+[\fB\-\-show\fR|\fB\-\-yes\fR]
+.br
+.B carbonian\-survey \-\-delete
+.I CODE
+.SH DESCRIPTION
+Carbonian collects nothing on its own: no telemetry, no background reports, no identifiers.
+This program does nothing until it is run, shows every field it would send, and sends it only if the answer is yes.
+.PP
+What it sends is the hardware and what works on it: the Carbonian version, the architecture, the kernel's major and minor, the kind and model of the machine (as its maker names it), the CPU model and thread count, the memory (rounded up to a size class), the GPUs and their drivers, the screens, the renderer and the shell's capabilities (from
+.BR "carbonian\-ctl caps" ),
+and whether there is a touchpad, a touchscreen and a pen.
+Never the user's name, host name, user name, addresses, serial numbers or files.
+The server keeps no IP address and no exact time (only the month), and gives a code to delete the report later.
+.TP
+(no option)
+Show the report and ask
+.BR "Send it? [y/N]" .
+.TP
+.B \-\-show
+Print the report as JSON and send nothing.
+.TP
+.B \-\-yes
+Send without asking (after reading it once).
+.TP
+.BI \-\-delete " CODE"
+Delete a report that was sent.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SURVEY
+Another server. Default
+.IR https://survey.carbonian.org .
+.SH EXIT STATUS
+1 if the report could not be sent.
+.SH SEE ALSO
+.BR carbonian\-hwcheck (1),
+.BR carbonian (7)

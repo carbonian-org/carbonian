@@ -38,3 +38,7 @@ install_data('rec/init-rec', 'rec/rec-loop', 'rec/rec-save', install_dir: get_op
 install_data('rec/carbonian-rec', 'data/carbonian-display', 'data/carbonian-persist', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 install_data('rec/carbonian-rec-save.service', install_dir: get_option('prefix') / 'lib/systemd/system')
 install_data('rec/README', rename: 'README.rec', install_dir: get_option('datadir') / 'doc/carbonian-devtools')
+
+# manual pages
+install_man('man/carbonian-autologin-test.8', 'man/carbonian-dev-restart.8', 'man/carbonian-rec.8',
+  'man/carbonian-display.8', 'man/carbonian-persist.8')

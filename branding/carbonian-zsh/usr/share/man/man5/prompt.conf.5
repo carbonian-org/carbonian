@@ -1,0 +1,43 @@
+.TH PROMPT.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+prompt.conf \- the Carbonian zsh prompt
+.SH DESCRIPTION
+The prompt of Carbonian's zsh shows
+.IR user@host ,
+the path, the git branch, and on the right how long the last command took and its exit status.
+/etc/carbonian/prompt.conf is read first, then ~/.config/carbonian/prompt.conf, which wins.
+One \fBkey value\fR per line (a \fB=\fR between them also works); \fB#\fR starts a comment.
+Open a new terminal to see a change.
+.PP
+Setting the variable
+.B CARBONIAN_PROMPT=0
+in ~/.zshrc turns the prompt off.
+.SH KEYS
+In the order when, what, how it looks.
+.TP
+.B duration 2s
+When: show the last command's time on the right once it took this long (\fB2s\fR, \fB1500ms\fR, or a bare number of seconds; \fB0s\fR: never).
+.TP
+.B host always
+What: \fBuser@host\fR always, only over ssh (\fBssh\fR), or never (\fBnever\fR or \fBoff\fR).
+.TP
+.B time off
+What: \fBon\fR shows the clock on the right.
+.TP
+.B glyphs auto
+How it looks: Nerd Font glyphs.
+.B on
+or
+.BR off ;
+.B auto
+turns them on except on the text console (TERM=linux).
+.TP
+.B symbol
+The prompt's symbol (the default is a heavy right angle bracket, U+276F).
+.SH FILES
+.I /etc/carbonian/prompt.conf
+.br
+.I ~/.config/carbonian/prompt.conf
+.SH SEE ALSO
+.BR zsh (1),
+.BR carbonian (7)

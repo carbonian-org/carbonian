@@ -65,6 +65,22 @@ whether it is read as root (`system`), and per key its type (`choice` with `valu
 written by `/usr/lib/carbonian/tweaks-set`, which edits one line and keeps the comments; a value equal to the default
 goes back to the commented default line. The `system` files are written to `/etc/carbonian` through pkexec.
 
+## Manual pages
+
+Every program and every conf file has a manual page: `man carbonian` is the overview (the pieces, the keys, this
+convention, the debug probes), `man carbonian-ctl` lists every verb of the control socket, and `man style.conf`,
+`man rules.conf`, `man widgets.conf` and the like describe each file (section 5), with `man carbonian-state` for the
+one-word state files and `man carbonian-palettes` for the palette format. The pages are hand-written man(7) in
+the package that ships the thing: the compositor's programs in `shell/shell/man` (installed by `install_man` in
+`meson.build`; the notify, tray and gears packages have a `man/` of their own), the files and tools of the theme,
+zsh, wallpapers and survey packages in `branding/<package>/usr/share/man/manN/` (plain, not compressed: the packages
+are built with dpkg-deb from the directory), the dev tools in `devtools/man`, the map in `map/man`.
+
+A new program or conf file needs its page in the same change, written to the same layout (NAME, SYNOPSIS or
+DESCRIPTION, keys with their defaults, FILES, EXAMPLES, SEE ALSO; the footer `Carbonian` / `Carbonian Manual`), and a
+line in the list of `carbonian(7)`. Check it with `groff -man -ww -z -t PAGE` (no output) and read it with
+`man -l PAGE`. A new key goes in the file's page as well as in the shipped file and the tweaks schema.
+
 ## Not configurable yet
 
 The quick settings' tiles, the key hints' list, the widgets' refresh rates, the keys of the compositor.

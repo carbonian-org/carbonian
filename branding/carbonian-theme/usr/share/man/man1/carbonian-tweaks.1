@@ -1,0 +1,59 @@
+.TH CARBONIAN-TWEAKS 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-tweaks \- the settings of the conf files, in one screen
+.SH SYNOPSIS
+.B carbonian\-tweaks
+.SH DESCRIPTION
+A terminal screen (it is the "more" action of the quick settings) that shows the settings of the Carbonian conf files and changes them.
+It takes no arguments.
+The list comes from the schemas in /usr/share/carbonian/tweaks, one per conf file, so a setting added to a schema shows up here.
+.PP
+Keys: up and down (or j and k) move; left and right (or Enter) change the value; d puts the default back; q or Escape quits.
+.PP
+A change is written by
+.I /usr/lib/carbonian/tweaks\-set
+\fIFILE KEY VALUE\fR, which edits one line and keeps the comments; a value equal to the default goes back to the commented default line.
+It writes ~/.config/carbonian/FILE, made from the /etc copy when it does not exist yet.
+Files marked system (they are read as root, such as
+.BR sleep.conf (5))
+are written to /etc/carbonian through
+.BR pkexec (1),
+and ask for the password.
+tweaks\-set refuses a key that is not in a schema, or a value not of its type.
+.SH SCHEMAS
+Each file in /usr/share/carbonian/tweaks is JSON, named
+.IR NN\-name.json :
+.TP
+.B title, file
+The heading, and the conf file in /etc/carbonian it edits.
+.TP
+.B applies
+When a change takes effect (shown to the user).
+.TP
+.B system
+True if the file is read as root.
+.TP
+.B items
+A list of keys, each with
+.BR key ,
+.B type
+(\fBchoice\fR with a list of
+.BR values ,
+or \fBnumber\fR with
+.BR unit ,
+.BR min ,
+.B max
+and
+.BR step ),
+.B default
+and a line of
+.BR desc .
+.PP
+The schemas that ship cover layout.conf, sleep.conf, animations.conf, power.conf, style.conf, wallpaper.conf and cmatrix.conf.
+.SH FILES
+.I /usr/share/carbonian/tweaks/*.json
+.br
+.I /usr/lib/carbonian/tweaks\-set
+.SH SEE ALSO
+.BR carbonian (7),
+.BR carbonian\-quick (1)

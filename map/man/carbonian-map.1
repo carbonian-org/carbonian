@@ -1,0 +1,223 @@
+.TH CARBONIAN-MAP 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-map \- an offline map in the terminal
+.SH SYNOPSIS
+.B carbonian\-map
+[\fBtui\fR] [\fB\-\-mode\fR \fBbraille\fR|\fBpixel\fR] [\fB\-\-pixel\-scale\fR \fIN\fR] [\fB\-\-palette\fR \fINAME\fR|\fIFILE\fR] [\fB\-\-passthrough\fR]
+.br
+.B carbonian\-map
+.I COMMAND
+[\fIARGUMENT\fR ...]
+.br
+.B carbonian\-map \-\-once
+[\fB\-\-size\fR \fISIZE\fR] [\fB\-\-center\fR \fILAT,LON\fR] [\fB\-\-zoom\fR \fIZ\fR] [\fB\-\-pin\fR \fILAT,LON,LABEL\fR] [\fB\-\-route\fR \fILAT,LON:LAT,LON:...\fR] [\fB\-\-circle\fR \fILAT,LON,KM,LABEL\fR] [\fB\-\-geojson\fR \fIPATH\fR] [\fB\-\-ansi\fR] [\fB\-\-png\fR \fIFILE\fR]
+.SH DESCRIPTION
+Draws a map in the terminal, from data on the disk; it never touches the network.
+It is one Python 3 file with no dependencies (it runs on the Pi 2).
+There are two output modes, with the same data, view and commands:
+.TP
+.B braille
+(the default) Braille characters (2x4 dots per cell) in any terminal, using only the terminal's own 16 ANSI colours, so the map follows whatever
+.BR carbonian\-palette (1)
+sets.
+.TP
+.B pixel
+A raster image in the palette's real colours, sent as sixel (foot, tmux 3.4 or newer built with sixel).
+Without sixel the map falls back to braille.
+.PP
+The view is Web Mercator with continuous zoom: at zoom 0 the world is 256 dots wide and every step doubles it (about 3 is a continent, 7 a region, 11 a city, 15 a neighbourhood; the maximum is 19).
+.PP
+Other programs can draw on the running map through a control socket, with the same words as the commands below.
+The map is not packaged yet.
+.SS Options
+.TP
+.BI \-\-mode " MODE"
+.B braille
+or
+.BR pixel .
+.TP
+.BI \-\-pixel\-scale " N"
+Screen pixels per logical pixel in the pixel mode, 1 to 4 (default 2).
+.TP
+.BI \-\-palette " NAME|FILE"
+The palette of the pixel mode (also the variable
+.BR CARBONIAN_PALETTE_FILE ).
+.TP
+.B \-\-passthrough
+Send the sixel through tmux's passthrough (needs
+.B "set \-g allow\-passthrough on"
+in tmux).
+.TP
+.B \-\-once
+Draw one frame on standard output and exit, with no terminal needed.
+.B \-\-size
+is COLSxROWS (default the terminal's, else 120x40),
+.BR \-\-pin ,
+.B \-\-route
+,
+.B \-\-circle
+and
+.B \-\-geojson
+may be repeated,
+.B \-\-ansi
+adds colours (plain text by default).
+With
+.B "\-\-mode pixel"
+it writes the sixel image; with
+.BI \-\-png " FILE"
+it writes a PNG of the same raster instead, and
+.B \-\-size
+is then WIDTHxHEIGHT in pixels.
+.SS Keys and mouse
+.TP
+arrows, h j k l
+Pan.
+.TP
++ = / \- _
+Zoom in and out (half a step).
+.TP
+0
+Back to the start view.
+.TP
+f
+Fit all overlays.
+.TP
+c
+Clear all overlays.
+.TP
+m
+Toggle braille and pixel.
+.TP
+s
+Pixel scale 1, 2, 3, 4.
+.TP
+r
+Repaint: read the palette again and measure the terminal's cells.
+.TP
+?
+Help and the attribution; any key closes it.
+.TP
+q
+Quit.
+.TP
+mouse wheel, left drag
+Zoom around the pointer; pan.
+.SH COMMANDS
+Sent to the running map through its control socket.
+The reply starts with
+.B ok
+or
+.BR "error: REASON" ;
+the program prints it and exits 0 on
+.BR ok ,
+1 on an error or when no map is running.
+A relative geojson path is made absolute first.
+.TP
+.BI pin " ID LAT LON " [color=N] " [LABEL...]"
+A pin with an optional label.
+.TP
+.BI route " ID " [color=N] " LAT,LON LAT,LON ..."
+A polyline (2 to 20000 points).
+.TP
+.BI circle " ID LAT LON RADIUS_KM " [color=N] " [LABEL...]"
+A circle (0.001 to 20000 km).
+.TP
+.BI geojson " ID " [color=N] " PATH"
+A GeoJSON file (Point, LineString, Polygon, Multi*, GeometryCollection, Feature, FeatureCollection) of at most 5 MB; the name of a Point is its label.
+Polygons are outlines.
+.TP
+.BI label " ID LAT LON " [color=N] " TEXT..."
+Text without a pin.
+.TP
+.BI rm " ID"
+Remove an overlay.
+.TP
+.B clear
+Remove all overlays.
+.TP
+.BI goto " LAT LON " [ZOOM]
+Move the view.
+.TP
+.BI zoom " Z"
+Set the zoom (0 to 19).
+.TP
+.B fit
+Fit all overlays in the window.
+.TP
+.B list
+.B "ok N"
+and one line per overlay.
+.TP
+.B get
+.BR "ok LAT LON ZOOM COLS ROWS" .
+.TP
+.B snapshot
+.BR ok ,
+then the current frame as plain text lines.
+.TP
+.B mode " [braille|pixel]"
+Report or switch the mode.
+.TP
+.BI scale " N"
+The pixel scale.
+.TP
+.B reload
+Read the palette again.
+.PP
+.I ID
+is 1 to 32 letters, digits, dots, underscores or hyphens; adding an existing ID replaces it.
+.BI color= N
+is 0 to 15 or a name such as
+.B red
+or
+.BR bright\-cyan .
+At most 500 overlays.
+Latitudes are \-90 to 90, longitudes \-180 to 180.
+Control characters are stripped from labels.
+.SH ENVIRONMENT
+.TP
+.B XDG_RUNTIME_DIR
+Where the socket is. Without it
+.I /tmp/carbonian\-map\-UID.sock
+is used.
+.TP
+.B CARBONIAN_MAP_CONF
+Read only that file as the configuration (used by the tests).
+.TP
+.B CARBONIAN_MAP_SIXEL
+.B yes
+or
+.B no
+overrides the question to the terminal whether it has sixel.
+.TP
+.B CARBONIAN_PALETTE_FILE
+A palette file for the pixel mode.
+.SH FILES
+.TP
+.I $XDG_RUNTIME_DIR/carbonian\-map.sock
+The control socket (mode 600).
+.TP
+.I /etc/carbonian/map.conf
+.TP
+.I ~/.config/carbonian/map.conf
+The settings (see
+.BR map.conf (5)).
+.TP
+.I ~/.local/share/carbonian/map/, /usr/share/carbonian/map/
+Where layer files are looked up, after the
+.B data
+folders of map.conf.
+.SH EXAMPLES
+.nf
+carbonian\-map
+carbonian\-map pin home \-23.5505 \-46.6333 Home
+carbonian\-map route to\-work color=bright\-green \-23.5505,\-46.6333 \-23.5614,\-46.6559
+carbonian\-map \-\-once \-\-size 120x40 \-\-pin \-23.55,\-46.63,Home
+carbonian\-foot \-f carbonian\-map \-\-mode pixel
+.fi
+.SH LICENCE
+Map data: Natural Earth (public domain), and OpenStreetMap, \(co OpenStreetMap contributors (ODbL).
+.SH SEE ALSO
+.BR map.conf (5),
+.BR carbonian\-foot (1),
+.BR carbonian\-palette (1)

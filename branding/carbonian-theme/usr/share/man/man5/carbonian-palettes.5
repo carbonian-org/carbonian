@@ -1,0 +1,85 @@
+.TH CARBONIAN-PALETTES 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-palettes \- the format of Carbonian palettes
+.SH DESCRIPTION
+A palette is a TOML file named
+.IR NAME .toml
+(the name is lower\-case letters, digits and hyphens) in /usr/share/carbonian/palettes, or in /etc/carbonian/palettes for your own; a palette of the same name in /etc wins.
+.BR carbonian\-palette (1)
+lists and applies them.
+The one in use is named in the single line of /etc/carbonian/palette.
+The palettes that ship are amber, forest, grey, lilac, ocean, oliva, solarized and wine.
+.SS Keys
+.TP
+.B name
+The palette's name; the file name is used if it is left out.
+.TP
+.B label
+Its display name; the capitalized name if left out.
+.TP
+.B [ansi]
+The 16 colours, as
+.BR "\(dq#rrggbb\(dq" :
+.BR black ,
+.BR red ,
+.BR green ,
+.BR yellow ,
+.BR blue ,
+.BR magenta ,
+.BR cyan ,
+.B white
+and the same with
+.B bright_
+before.
+All 16 are required.
+.TP
+.B [tones]
+Optional.
+Any left out is mixed from the others:
+.BR surface ,
+.BR surface_2 ,
+.B line
+(from the background towards the text and the accent),
+.B idle_bg
+(the background, darker),
+.B idle_fg
+(the text, towards the background),
+.BR ramp_1 ", " ramp_2 ", " ramp_3
+(the background towards the accent),
+.BR second_1 ", " second_2
+(the background towards cyan).
+.SS Roles
+Everything else is written in roles taken from the ANSI colours:
+background is
+.BR black ,
+text is
+.BR white ,
+the accent is
+.BR magenta ,
+the highlight is
+.BR bright_magenta ,
+muted text is
+.BR bright_black ,
+titles are
+.BR bright_white .
+Every palette therefore makes magenta its accent, whatever its hue.
+.SH EXAMPLES
+.nf
+name = "mine"
+label = "Mine"
+[ansi]
+black = "#101010"
+red = "#c05050"
+# ... all 16 ...
+[tones]
+surface = "#1a1a1a"
+.fi
+.SH FILES
+.I /usr/share/carbonian/palettes/*.toml
+.br
+.I /etc/carbonian/palettes/*.toml
+.br
+.I /etc/carbonian/palette
+.SH SEE ALSO
+.BR carbonian\-palette (1),
+.BR carbonian (7)

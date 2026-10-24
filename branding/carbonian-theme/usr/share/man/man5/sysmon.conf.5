@@ -1,0 +1,36 @@
+.TH SYSMON.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+sysmon.conf \- the system monitor
+.SH DESCRIPTION
+/etc/carbonian/sysmon.conf is read first, then ~/.config/carbonian/sysmon.conf, which wins.
+One \fBkey value\fR per line (\fBprogram=auto\fR also works).
+It is read by
+.BR carbonian\-sysmon (1)
+each time it starts.
+.SH KEYS
+.TP
+.B program auto
+What runs:
+.B auto
+(btop, or htop on a machine with less than 2 GiB of memory),
+.BR btop ,
+.B htop
+or
+.BR top .
+If the program asked for is not installed, the next one that is installed (btop, htop, top) runs.
+.SH FILES
+.I /etc/carbonian/sysmon.conf
+.br
+.I ~/.config/carbonian/sysmon.conf
+.br
+.I ~/.config/carbonian/monitor/btop/btop.conf
+.br
+.I ~/.config/carbonian/monitor/htop/htoprc
+.PP
+The last two are the monitor panel's own copies of btop's and htop's settings, made from /etc/carbonian/monitor/btop.conf and /etc/carbonian/monitor/htoprc the first time.
+They are the user's from then on, in the format of btop and htop.
+.SH SEE ALSO
+.BR carbonian\-sysmon (1),
+.BR carbonian\-monitor (1),
+.BR btop (1),
+.BR htop (1)

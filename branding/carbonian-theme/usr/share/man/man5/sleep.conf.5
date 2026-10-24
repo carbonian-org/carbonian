@@ -1,0 +1,27 @@
+.TH SLEEP.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+sleep.conf \- what wakes the machine from a suspend
+.SH DESCRIPTION
+The keyboard and the power button always wake it.
+This file is read as root, before every suspend, by the systemd sleep hook
+.I /usr/lib/systemd/system\-sleep/carbonian\-wake
+(so a device that came later, such as a USB receiver, is covered).
+Edit /etc/carbonian/sleep.conf; the copy in ~/.config/carbonian is not read.
+One \fBkey value\fR per line.
+.SH KEYS
+.TP
+.B wake\-lid yes
+.B no
+stops opening the lid from waking the machine.
+.TP
+.B wake\-pointer yes
+.B no
+stops moving or clicking the touchpad and the mice from waking it.
+A USB receiver also carries its keyboard: with
+.B no
+that keyboard does not wake it either.
+.SH FILES
+.I /etc/carbonian/sleep.conf
+.SH SEE ALSO
+.BR carbonian\-suspend (1),
+.BR carbonian\-tweaks (1)

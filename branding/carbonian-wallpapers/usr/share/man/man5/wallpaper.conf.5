@@ -1,0 +1,24 @@
+.TH WALLPAPER.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+wallpaper.conf \- the pattern behind the overview
+.SH DESCRIPTION
+The overview of all spaces shows a grey pattern, coloured by the chosen palette: the grey levels are mapped onto a ramp of the palette's own tones, so a new palette is a new wallpaper from the same files.
+/etc/carbonian/wallpaper.conf is read first, then ~/.config/carbonian/wallpaper.conf, which wins.
+One \fBkey value\fR per line.
+.SH KEYS
+.TP
+.BI image " NAME"
+One of the files in /usr/share/carbonian/wallpapers, without the .pgm: circuit, clouds, dither, flow, hexes, julia, mandelbrot, newton, rings, ship, topo, truchet, voronoi.
+.B none
+leaves the plain background.
+.PP
+The files are 8\-bit greyscale PGM (P5) images generated for Carbonian; any other file of that kind put in that directory can be named too.
+.SH FILES
+.I /etc/carbonian/wallpaper.conf
+.br
+.I ~/.config/carbonian/wallpaper.conf
+.br
+.I /usr/share/carbonian/wallpapers/*.pgm
+.SH SEE ALSO
+.BR carbonian\-tweaks (1),
+.BR carbonian (7)

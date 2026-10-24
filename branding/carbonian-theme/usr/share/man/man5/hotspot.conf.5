@@ -1,0 +1,51 @@
+.TH HOTSPOT.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+hotspot.conf \- the hot spot panel
+.SH DESCRIPTION
+The hot spot is a panel over a shadow, opened by resting the pointer in a corner of a screen; the same again closes it, and so does a click outside.
+The hardware monitor panel takes the same size.
+See
+.BR carbonian\-hotspot (1).
+.PP
+/etc/carbonian/hotspot.conf is read first, then ~/.config/carbonian/hotspot.conf, which wins.
+One \fBkey value\fR per line (\fBkey=value\fR is also read), in the order when, what, how it looks.
+\fBcarbonian\-ctl hotspot reload\fR reads the compositor's keys again; \fBtmux kill\-session \-t hotspot\fR starts the program again.
+.SH KEYS
+.TP
+.B corner bottom\-left
+When: the corner. One of
+.BR bottom\-left ,
+.BR bottom\-right ,
+.BR top\-left ,
+.BR top\-right ,
+or
+.B none
+(also
+.BR off ).
+.TP
+.B dwell 280ms
+When: how long the pointer rests there, 100ms to 3000ms (\fB280ms\fR, \fB0.3s\fR, or a bare number of milliseconds).
+.TP
+.BI program " COMMAND"
+What: the program, a terminal application (a graphical one docks into the panel).
+It starts again if it exits.
+A shell when there is none.
+.TP
+.B size 80%
+How it looks: its share of the screen, 50% to 100% (also for the hardware monitor).
+.TP
+.B glow on
+How it looks: the faint glow that grows in the corner as the pointer nears it; \fBoff\fR to remove it.
+.SH FILES
+.I /etc/carbonian/hotspot.conf
+.br
+.I ~/.config/carbonian/hotspot.conf
+.SH EXAMPLES
+.nf
+corner top\-right
+dwell 0.4s
+program btop
+.fi
+.SH SEE ALSO
+.BR carbonian\-hotspot (1),
+.BR carbonian\-monitor (1)

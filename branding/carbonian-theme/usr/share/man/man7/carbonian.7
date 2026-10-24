@@ -1,0 +1,324 @@
+.TH CARBONIAN 7 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian \- a Wayland and tmux centred Linux distribution
+.SH DESCRIPTION
+Carbonian is a Linux distribution based on Debian 13 (trixie), built around tmux and a compositor of its own.
+It is Wayland only (no X11 applications unless one is evaluated case by case), collects no telemetry (the hardware survey is opt\-in:
+.BR carbonian\-survey (1)),
+and is built once per architecture, with features switched on by what the machine has.
+It is published as private Debian archives for x86\-64 and for the Raspberry Pi 2 (armhf, rebuilt for Cortex\-A7), which stays supported even where parts cannot run.
+.SH THE PIECES
+.TP
+.BR carbonian\-shell (1)
+The compositor, written in C on wlroots.
+It draws one full\-screen terminal, a foot window attached to the tmux session
+.BR carbonian ,
+and docks graphical applications into the panes of that session.
+A space is a tmux window; moving between spaces slides the screen.
+Gestures use three fingers on a touchpad.
+The login screen is the same program in greeter mode
+.RB ( carbonian\-greeter (1)),
+and
+.BR carbonian\-session (1)
+starts the session after the login.
+.TP
+Panels
+The drawer, the widgets, the quick settings, the launcher, the hot spot and the hardware monitor are terminals on tmux sessions of their own (named
+.BR drawer ,
+.BR widgets ,
+.BR quick ,
+.BR launcher ,
+.B hotspot
+and
+.BR monitor ),
+which the compositor slides over the screen.
+A shell script per panel starts the session and asks the compositor to show it:
+.BR carbonian\-drawer (1),
+.BR carbonian\-widgets (1),
+.BR carbonian\-quick (1),
+.BR carbonian\-launch (1),
+.BR carbonian\-hotspot (1),
+.BR carbonian\-monitor (1).
+A program that exits in a panel is started again by
+.BR carbonian\-respawn (1).
+.TP
+The control socket
+.BR carbonian\-shell (1)
+listens on
+.IR $XDG_RUNTIME_DIR/carbonian\-shell.sock ;
+.BR carbonian\-ctl (1)
+sends it one line and prints the answer.
+Everything the quick settings change, and everything that can be done from a script, goes through it.
+.TP
+The quick settings and
+.BR carbonian\-tweaks (1)
+The quick settings are a panel of tiles (Wi\-Fi, palette, screens, night light, colour filter, style, ...).
+Its "more" action opens carbonian\-tweaks, one screen for the settings of the conf files, built from schemas in /usr/share/carbonian/tweaks.
+.TP
+The status line, tray and notifications
+The tmux status line is Carbonian's (/etc/tmux.conf, the helpers tmux\-status, tmux\-menus and tmux\-switch in /usr/lib/carbonian).
+.BR carbonian\-tray (1)
+puts the StatusNotifier icons in it as glyphs.
+.BR carbonian\-notify (1)
+is the notification server and the top slot of the drawer.
+.TP
+Palettes
+All colours come from one palette (see
+.BR carbonian\-palettes (5)):
+the console, the compositor, the login screen, foot, tmux, btop, vim, the GTK theme and the lock.
+.BR carbonian\-palette (1)
+chooses it.
+Applications that use the terminal's 16 ANSI colours follow it for free; every palette makes ANSI magenta its accent.
+.TP
+Colour filters, styles, night light
+Three independent looks over everything the screens show.
+A colour filter is a matrix on the colours (grey, e\-ink, sepia, invert, your own:
+.BR filters.conf (5)).
+A style is scanlines, a tube mask, a vignette, a glow, a curved screen or a shader (see
+.BR style.conf (5)).
+The night light changes the colour temperature (\fBcarbonian\-ctl night\fR).
+The filter and the style need Carbonian's wlroots build (a patch to the GLES2 renderer); without it they answer
+.BR unavailable .
+.TP
+Wallpapers
+The overview shows a grey pattern coloured by the palette
+.RB ( wallpaper.conf (5)).
+.TP
+Window rules
+.BR rules.conf (5)
+says what happens to an application's window when it opens: its own space, full screen, or minimized in its pane's console.
+.TP
+Idle and power
+.BR carbonian\-idle (1)
+locks and turns the screens off after a time and can run a screensaver;
+.BR carbonian\-lock (1)
+and
+.BR carbonian\-suspend (1)
+lock and sleep;
+.BR carbonian\-rescue (8)
+is the way out of a hung graphics session (Ctrl+Alt+Backspace).
+.TP
+GPUs
+.BR display.conf (5)
+says which GPUs the compositor drives;
+.BR carbonian\-dgpu (1)
+runs a program on a laptop's dedicated GPU, and
+.BR carbonian\-gpu\-driver (1)
+chooses the NVIDIA driver.
+.SH KEYS
+The shell's own shortcuts (hold Super alone for a moment to see them on screen):
+.TS
+l l.
+Super+Space	launcher
+Super+Enter	new space
+Super+Left, Right	previous, next space
+Super+Up	every space (overview)
+Super+A	quick settings
+Super+W, Super+Down	widgets
+Super+N	notifications (the drawer)
+Super+P	screens
+Super+F	maximize
+Super+Q	close
+Super+M	a space of its own
+Super+`	the application, or its console
+Super+Shift+Left, Right	space to the other screen
+Super+Alt+Left, Right	go to the other screen
+Super+L	lock
+Print	screenshot (pick an area)
+Ctrl+Alt+Bksp (held)	rescue
+.TE
+.SH CONFIGURATION
+Every setting of a system item follows one convention.
+.IP \(bu 2
+The system's default is
+.IR /etc/carbonian/<thing>.conf ;
+the user's is
+.IR ~/.config/carbonian/<thing>.conf ,
+and wins.
+(A few files are read from one place only; their pages say which.)
+.IP \(bu 2
+One setting per line,
+.BR "key value" .
+.B #
+starts a comment; blank lines are ignored.
+.B key=value
+is also read in older files but is not written any more.
+.IP \(bu 2
+Units are in the value:
+.BR 80% ,
+.BR 280ms ,
+.BR 8px .
+.IP \(bu 2
+Inside a file the order is when, what, how it looks.
+.IP \(bu 2
+What runs is
+.BR program .
+A slot line (widgets, drawer) is
+.IR "name height command" .
+.IP \(bu 2
+The shipped file shows every setting with its default as a comment, so the file is its own documentation.
+A bad value is ignored, never fatal.
+.IP \(bu 2
+A change takes effect without a restart when it can:
+.B carbonian\-ctl THING reload
+or
+.BR "tmux kill\-session \-t SESSION" ;
+the page of the file says which.
+.PP
+State that the user changes from the quick settings is not configuration: it is one word in a file without extension in ~/.config/carbonian (see
+.BR carbonian\-state (5)).
+.SS The files
+.TS
+l l.
+widgets.conf(5)	the widgets screen
+drawer.conf(5)	the drawer
+hotspot.conf(5)	the hot spot panel and the monitor panel's size
+sysmon.conf(5)	btop, htop or top for the monitor
+rules.conf(5)	window rules
+animations.conf(5)	the curve of the animations
+filters.conf(5)	colour filters
+style.conf(5)	styles
+wallpaper.conf(5)	the overview's pattern
+layout.conf(5)	margins of the terminal
+terminal.conf(5)	the session terminal's font size
+input.conf(5)	touchpad and keyboard
+idle.conf(5)	lock, screens off, screensaver
+display.conf(5)	which GPUs
+power.conf(5)	the dedicated GPU policy
+sleep.conf(5)	what wakes the machine
+prompt.conf(5)	the zsh prompt
+cmatrix.conf(5)	the matrix rain
+tray-glyphs.conf(5)	the tray's glyphs
+map.conf(5)	carbonian\-map
+carbonian-palettes(5)	the palette format
+carbonian-state(5)	the state files
+.TE
+.SS User shaders
+A style can name a fragment shader that draws the screen: the scene of each frame goes into a texture, and the shader draws that texture in place of the built\-in picture.
+Put
+.I NAME.frag
+in
+.I ~/.config/carbonian/shaders/
+(it is looked for there first, then in /etc/carbonian/shaders, then in /usr/share/carbonian/shaders) and use it either with a style that has
+.BR "shader NAME" ,
+or with a line
+.B shader NAME
+on its own in style.conf (\fBshader off\fR and \fBshader style\fR give it back).
+The file is GLSL ES 1.00, at most 64 KB, and is only
+.BR main() ;
+the uniforms
+.BR tex ,
+.BR crt ,
+.BR crt2 ,
+.BR crt_res ,
+.B curve
+and
+.B time
+are already declared, and it must write an opaque
+.BR gl_FragColor .
+A shader that mentions
+.B time
+gets 30 frames a second even when nothing moves.
+One that does not compile is logged and the built\-in one is used;
+.B "carbonian\-ctl style"
+shows the error.
+The names are letters, digits and \- _ . only.
+The full text, with seven examples (template, chromatic, bloom, vhs, pixelate, daltonize, crt), is /usr/share/carbonian/shaders/README.
+.SH THE HELPERS
+Programs in /usr/lib/carbonian that are not commands, and have no pages of their own:
+.TP
+.B quick\-settings
+The panel of
+.BR carbonian\-quick (1).
+.TP
+.B tweaks\-set
+The writer behind
+.BR carbonian\-tweaks (1).
+.TP
+.B tmux\-status, tmux\-menus, tmux\-switch
+The status line, its menus and the space switcher.
+.TP
+.B widget\-*, drawer\-calendar
+The widgets (see
+.BR widgets.conf (5)).
+.TP
+.B carbonian\-logout
+A real log off: asks the programs of the panes to quit, ends the user's tmux server and the login session.
+Restarting the shell does not do that.
+.TP
+.B carbonian\-greet, carbonian\-login, console\-fetch, console\-font, carbonian\-splash
+The text console's login, banner, font and the boot splash.
+.TP
+.B carbonian\-sync
+Installs the archive's upgrades on a schedule.
+.TP
+.B carbonian\-gpu\-env
+Read by the session scripts: the GPUs, from display.conf.
+.SH DEBUGGING
+The compositor logs to the journal under the tag of its session:
+.PP
+.RS
+.B journalctl \-\-user \-t carbonian\-session
+.RE
+.PP
+Touching a file turns a probe on (remove it to turn it off):
+.TP
+.I /tmp/carbonian\-debug\-commits
+Each client's surface commits per 2 seconds.
+.TP
+.I /tmp/carbonian\-debug\-frames
+Bursts of frames.
+.TP
+.I /tmp/carbonian\-debug\-slide
+The slide between spaces.
+.TP
+.I /tmp/carbonian\-debug\-geometry
+What a client said about its window, and what is used.
+.TP
+.I /tmp/carbonian\-debug\-toasts
+The life of a toast.
+.TP
+.I /tmp/carbonian\-debug\-startup
+Start up times.
+.SH DEVELOPMENT AND TEST TOOLS
+.BR carbonian\-hwcheck (1)
+tests the machine under the shell;
+.BR carbonian\-survey (1)
+sends its result on a yes.
+On test machines
+.BR carbonian\-autologin\-test (8)
+and
+.BR carbonian\-dev\-restart (8)
+make the restart loop hands\-free.
+.PP
+.B carbonian\-stress
+and
+.B carbonian\-appbench
+are not installed.
+They live in the control repository (tools/): the first pushes a nested carbonian\-shell with many windows, panels, spaces and input until it breaks and reports crashes, stalls and growth; the second starts an application in the session and measures its start up, idle, typing, scrolling and hidden cost.
+.SH FILES
+.TP
+.I /etc/carbonian/
+The system's settings.
+.TP
+.I ~/.config/carbonian/
+The user's settings and state.
+.TP
+.I /usr/share/carbonian/palettes/, /usr/share/carbonian/shaders/, /usr/share/carbonian/tweaks/, /usr/share/carbonian/wallpapers/
+What the packages ship.
+.TP
+.I /var/lib/carbonian/palette/
+Files generated from the chosen palette.
+.TP
+.I $XDG_RUNTIME_DIR/carbonian\-shell.sock
+The control socket.
+.SH SEE ALSO
+.BR carbonian\-shell (1),
+.BR carbonian\-ctl (1),
+.BR carbonian\-palette (1),
+.BR carbonian\-tweaks (1),
+.BR carbonian\-session (1),
+.BR carbonian\-map (1),
+.BR carbonian\-rescue (8),
+.BR tmux (1),
+.BR foot (1)

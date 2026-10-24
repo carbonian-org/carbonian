@@ -1,0 +1,28 @@
+.TH TRAY-GLYPHS.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+tray-glyphs.conf \- the tray's glyphs
+.SH DESCRIPTION
+Lines of three fields:
+.PP
+.RS
+.I APP\-ID GLYPH LETTER
+.RE
+.PP
+.I APP\-ID
+is the application's StatusNotifierItem Id,
+.I GLYPH
+a Nerd Font glyph (from fonts\-carbonian\-symbols), and
+.I LETTER
+the letter shown where the font is missing (the bare console).
+An application that is not listed shows the first letter of its name.
+Lines starting with
+.B #
+are comments.
+.PP
+~/.config/carbonian/tray-glyphs.conf is read first and can add or change any entry; /etc/carbonian/tray-glyphs.conf follows.
+.SH FILES
+.I ~/.config/carbonian/tray-glyphs.conf
+.br
+.I /etc/carbonian/tray-glyphs.conf
+.SH SEE ALSO
+.BR carbonian\-tray (1)

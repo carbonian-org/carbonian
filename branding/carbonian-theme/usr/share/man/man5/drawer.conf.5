@@ -1,0 +1,44 @@
+.TH DRAWER.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+drawer.conf \- the drawer
+.SH DESCRIPTION
+The drawer is a tmux session that the compositor slides in from the right edge (Super+N, or a click on the clock in the status line).
+See
+.BR carbonian\-drawer (1).
+.PP
+~/.config/carbonian/drawer.conf is used if it exists, otherwise /etc/carbonian/drawer.conf (the files are not merged).
+Lines starting with
+.B #
+and blank lines are ignored.
+.TP
+.I NAME HEIGHT COMMAND
+A slot, top to bottom.
+.I NAME
+is the pane's title,
+.I HEIGHT
+its share of the drawer (the last slot takes what is left), and
+.I COMMAND
+a terminal application, or a graphical one (it docks into its slot).
+A slot whose program exits is started again.
+.TP
+.BI width " PERCENT"
+The drawer's share of the screen's width, 10% to 90% (default 31%).
+.PP
+A change of the slots takes effect when the session is rebuilt:
+.BR "tmux kill\-session \-t drawer" .
+The width is read by the compositor.
+.SH FILES
+.I ~/.config/carbonian/drawer.conf
+.br
+.I /etc/carbonian/drawer.conf
+.SH EXAMPLES
+The shipped default:
+.nf
+notifications   40%     carbonian\-notify
+calendar        60%     /usr/lib/carbonian/drawer\-calendar
+width 31%
+.fi
+.SH SEE ALSO
+.BR carbonian\-drawer (1),
+.BR carbonian\-notify (1),
+.BR widgets.conf (5)

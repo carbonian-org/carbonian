@@ -1,0 +1,35 @@
+.TH CARBONIAN-REC 8 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-rec \- record the screen from boot to shutdown (development)
+.SH SYNOPSIS
+.B carbonian\-rec
+[\fBon\fR|\fBoff\fR|\fBstatus\fR]
+.SH DESCRIPTION
+Records the screen from before systemd to the shutdown, on real hardware, in two\-second pieces.
+It runs itself again through
+.BR sudo (8)
+when not root.
+.TP
+.B on
+Add
+.B init=/usr/lib/carbonian/init\-rec
+to the kernel command line (a file in /etc/default/grub.d), enable carbonian\-rec\-save.service, set
+.B WLR_DRM_NO_MODIFIERS=1
+in /etc/environment (the capture reads the picture as it is, without render compression) and run update\-grub.
+Recording starts at the next boot.
+.TP
+.B off
+Undo the above; effective from the next boot.
+.TP
+.B status
+(the default) Print
+.B on
+or
+.BR off ,
+the pieces of this boot if it is recording, and the last recordings.
+.SH FILES
+.TP
+.I /var/lib/carbonian\-rec/DATE\-BOOT/
+The recordings, mkv; "latest" links to the last boot.
+.SH SEE ALSO
+.BR carbonian (7)

@@ -1,0 +1,63 @@
+.TH FILTERS.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+filters.conf \- colour filters over everything the screens show
+.SH DESCRIPTION
+One filter per line:
+.PP
+.RS
+.B filter
+.I NAME m11 m12 m13  m21 m22 m23  m31 m32 m33
+[\fIs1 s2 s3\fR]
+.RE
+.PP
+The colour of every pixel becomes
+.IR "rgb' = M * rgb + S * alpha" ,
+in premultiplied values from 0 to 1, in the screen's own encoding.
+The three rows of the matrix give the new red, green and blue; the shift
+.I S
+is zero when left out.
+.PP
+/etc/carbonian/filters.conf is read first, then ~/.config/carbonian/filters.conf; a name defined twice takes the last definition.
+At most 24 filters exist, the built\-in ones included.
+The names
+.BR off ,
+.BR next ,
+.B toggle
+and
+.B reload
+cannot be defined.
+.PP
+The built\-in filters, which can be redefined except
+.B off
+(the colours as they are):
+.nf
+filter grayscale  0.2126 0.7152 0.0722  0.2126 0.7152 0.0722  0.2126 0.7152 0.0722
+filter eink       0.1701 0.5722 0.0578  0.1701 0.5722 0.0578  0.1637 0.5507 0.0556  0.100 0.095 0.080
+filter sepia      0.291 0.569 0.140  0.258 0.508 0.124  0.201 0.395 0.097
+filter invert     \-1 0 0  0 \-1 0  0 0 \-1  1 1 1
+.fi
+.PP
+Use a filter with
+.BR "carbonian\-ctl filter" " " \fINAME\fR
+or the Filter tile of the quick settings (which goes to the next one);
+.B "carbonian\-ctl filter reload"
+reads the files again.
+The filter needs Carbonian's wlroots (the GLES2 colour filter patch): without it the answer is
+.BR unavailable .
+.SH FILES
+.I /etc/carbonian/filters.conf
+.br
+.I ~/.config/carbonian/filters.conf
+.br
+.I ~/.config/carbonian/filter
+(the filter in use, see
+.BR carbonian\-state (5))
+.SH EXAMPLES
+A dimmer screen, a quarter of the light taken away:
+.nf
+filter dim  0.75 0 0  0 0.75 0  0 0 0.75
+.fi
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR style.conf (5),
+.BR carbonian (7)

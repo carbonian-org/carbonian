@@ -1,0 +1,32 @@
+.TH ANIMATIONS.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+animations.conf \- the curve every animation follows
+.SH DESCRIPTION
+Settings are one \fBkey value\fR per line.
+/etc/carbonian/animations.conf is read first and ~/.config/carbonian/animations.conf after it, so the user's wins.
+The shell reads them when it starts; a change applies at the next login.
+How much animation there is (normal, fast, reduced, off) is not set here but by the Animations tile of the quick settings or
+.BR "carbonian\-ctl animations" .
+.SH KEYS
+.TP
+.B curve ease\-out
+The curve of the sheets, the spaces sliding and the notifications.
+One of
+.BR ease\-out " (the default)," ease\-in\-out ,
+.BR snappy ,
+.BR soft ,
+.BR linear ,
+or
+.BI "bezier " "X1 Y1 X2 Y2" ,
+a CSS cubic\-bezier whose four numbers are clamped between 0 and 1 (no overshoot).
+.SH FILES
+.I /etc/carbonian/animations.conf
+.br
+.I ~/.config/carbonian/animations.conf
+.SH EXAMPLES
+.nf
+curve bezier 0.2 0.9 0.1 1
+.fi
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR carbonian\-state (5)

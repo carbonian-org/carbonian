@@ -1,0 +1,57 @@
+.TH MAP.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+map.conf \- settings of carbonian-map
+.SH DESCRIPTION
+/etc/carbonian/map.conf is read first, then ~/.config/carbonian/map.conf, which wins.
+One \fBkey value\fR per line; \fB#\fR starts a comment; a bad line is ignored.
+It is read when the map starts.
+Options on the command line win over it.
+.SH KEYS
+.TP
+.BI start " LAT LON " [ZOOM]
+Where it opens, such as \fB23.55S 46.63W 11\fR or \fB\-23.55 \-46.63 11\fR.
+.TP
+.B mode braille
+.B braille
+or
+.BR pixel .
+.TP
+.B pixel\-scale 2
+1 to 4.
+.TP
+.B palette auto
+.BR auto " (the system's), a name, or a .toml file."
+.TP
+.B passthrough no
+.B yes
+wraps the sixel for tmux's passthrough.
+.TP
+.BI data " DIR"
+A folder where layer files are looked up; repeatable, the first match wins.
+.TP
+.BI layer " NAME " on | off
+Turn a built\-in layer on or off: countries\-110m, countries\-50m, places, saopaulo, cursino.
+.TP
+.BI layer " NAME FILE KIND ZOOM\-FROM ZOOM\-TO COLOUR " "[labels=ZOOM] [cover=S,W,N,E]"
+Add or replace a layer.
+.I KIND
+is
+.B countries
+(GeoJSON polygons),
+.B places
+(GeoJSON points with name and pop_max) or
+.B osm
+(Overpass JSON).
+The layer is drawn from ZOOM\-FROM up to, not including, ZOOM\-TO.
+.I COLOUR
+is a colour name, grey, default or 0 to 15 (braille only for osm).
+.B labels=
+is the zoom from which an osm layer writes suburb names;
+.B cover=
+is the box where the layer is complete, so the layers before it are not drawn inside it.
+.SH FILES
+.I /etc/carbonian/map.conf
+.br
+.I ~/.config/carbonian/map.conf
+.SH SEE ALSO
+.BR carbonian\-map (1)

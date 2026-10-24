@@ -1,0 +1,64 @@
+.TH CARBONIAN-PALETTE 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-palette \- the colours of the whole system, from one palette
+.SH SYNOPSIS
+.B carbonian\-palette
+[\fBlist\fR|\fBcurrent\fR]
+.br
+.B carbonian\-palette set
+.I NAME
+.br
+.B carbonian\-palette apply
+[\fB\-\-quiet\fR]
+.SH DESCRIPTION
+A palette is a TOML file (see
+.BR carbonian\-palettes (5)).
+.B carbonian\-palette
+makes every colour file the system uses from the chosen one, in /var/lib/carbonian/palette: the console (vtrgb, also the boot splash), the compositor and the login screen, the lock (swaylock), foot, tmux, btop, vim and neovim, the GTK theme.
+What runs is refreshed at once: the consoles, every terminal on a tmux session, the compositor.
+Programs that read their colours at start (btop, GTK applications) take them the next time they start.
+.SH COMMANDS
+.TP
+.B list
+(the default) The palettes, the one in use marked with a star, with their labels.
+.TP
+.B current
+The name of the one in use.
+.TP
+.BI set " NAME"
+Use
+.I NAME
+everywhere.
+As root it writes /etc/carbonian/palette and applies it.
+Anyone at the seat can run it: it starts
+.B carbonian\-palette@NAME.service
+(which polkit allows).
+.TP
+.B apply
+Make the files from the chosen palette again and refresh what runs.
+Needs root; the package scripts call it after an upgrade.
+.B \-\-quiet
+silences it.
+.SH FILES
+.TP
+.I /usr/share/carbonian/palettes/*.toml
+.TP
+.I /etc/carbonian/palettes/*.toml
+The palettes; yours go in /etc.
+.TP
+.I /etc/carbonian/palette
+The choice: one line, the name. The default is oliva.
+.TP
+.I /var/lib/carbonian/palette/
+The generated files. Do not edit them.
+.SH EXIT STATUS
+0 on success; 2 for an unknown command; 1 for an unknown palette name, with a message.
+.SH EXAMPLES
+.nf
+carbonian\-palette list
+carbonian\-palette set grey
+.fi
+.SH SEE ALSO
+.BR carbonian\-palettes (5),
+.BR carbonian\-ctl (1),
+.BR carbonian (7)

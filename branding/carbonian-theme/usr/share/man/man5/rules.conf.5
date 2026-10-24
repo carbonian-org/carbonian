@@ -1,0 +1,63 @@
+.TH RULES.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+rules.conf \- window rules: what happens to an application's window when it opens
+.SH DESCRIPTION
+One rule per line, in the order when, what:
+.PP
+.RS
+.B rule
+.I PATTERN ACTION
+.RE
+.PP
+Lines starting with
+.B #
+and blank lines are ignored.
+The first rule that matches a new window wins.
+The user's
+.I ~/.config/carbonian/rules.conf
+is read
+.I before
+.IR /etc/carbonian/rules.conf ,
+so the user's rules come first.
+At most 64 rules are kept.
+.B "carbonian\-ctl rules reload"
+reads the files again; windows already open are left alone.
+.PP
+.I PATTERN
+is a glob (see
+.BR glob (7))
+on the application's app id, case ignored, or
+.BI title: GLOB
+on the window's title.
+A pattern is one word, so it cannot contain a space: use
+.B *
+for it.
+.B "wlrctl toplevel list"
+shows the app ids of what is open.
+.PP
+.I ACTION
+is one of
+.TP
+.B space
+The window goes to a space of its own (a tmux window).
+.TP
+.B fullscreen
+It opens full screen, in a space of its own.
+.TP
+.B console
+It starts minimized, in its pane's console.
+.PP
+A line that does not parse is ignored.
+.SH FILES
+.I ~/.config/carbonian/rules.conf
+.br
+.I /etc/carbonian/rules.conf
+.SH EXAMPLES
+.nf
+rule mpv fullscreen
+rule gimp* space
+rule title:*Picture\-in\-Picture* console
+.fi
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR carbonian\-foot (1)

@@ -1,0 +1,29 @@
+.TH LAYOUT.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+layout.conf \- where the terminal and the docked applications sit
+.SH DESCRIPTION
+One \fBkey value\fR per line.
+/etc/carbonian/layout.conf is read first, then ~/.config/carbonian/layout.conf, which wins.
+The shell reads them once when the session starts.
+Values are in pixels, 0 to 200; a value outside that range is ignored.
+.SH KEYS
+.TP
+.B margin\-bottom 0px
+Leave that much of the screen's bottom edge empty, under the status line (the status line rises and the palette's background shows below it).
+0px: the terminal reaches the edge.
+.TP
+.B guest\-padding 0px
+Keep a docked application (a browser, an editor) that far inside its pane, all round.
+0px: it fills the pane to its edge.
+.SH FILES
+.I /etc/carbonian/layout.conf
+.br
+.I ~/.config/carbonian/layout.conf
+.SH EXAMPLES
+.nf
+margin\-bottom 8px
+guest\-padding 4px
+.fi
+.SH SEE ALSO
+.BR carbonian\-tweaks (1),
+.BR terminal.conf (5)
