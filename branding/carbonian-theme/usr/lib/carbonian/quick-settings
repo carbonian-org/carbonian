@@ -251,6 +251,13 @@ def filt():   # colour filter over the whole screen: off, grayscale, eink, sepia
     mode = out.split()[1]
     return {'on': mode != 'off', 'detail': mode}
 
+def style():   # a look over the whole screen (scanlines, tube mask, corners): off, scanlines, soft, crt, aperture
+    out = ctl('style')
+    if not out or not out.startswith('ok '):
+        return None   # a wlroots without Carbonian's CRT look: the tile says unavailable
+    mode = out.split()[1]
+    return {'on': mode != 'off', 'detail': mode}
+
 def scale():   # the scale of the screen in use (fractional), round the ones that fit its mode
     out = ctl('scale')
     if not out or not out.startswith('ok '):
@@ -336,6 +343,8 @@ def toggle(name, state):
         run('carbonian-ctl', 'night', 'next')
     elif name == 'filter':
         run('carbonian-ctl', 'filter', 'next')
+    elif name == 'style':
+        run('carbonian-ctl', 'style', 'next')
     elif name == 'scale':
         run('carbonian-ctl', 'scale', 'next')
     elif name == 'awake':
@@ -390,7 +399,7 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('hints', 'Key hints', '\U000f030c', hints),
          ('animations', 'Animations', '\U000f0d1b', animations),
          ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night),
-         ('filter', 'Filter', '\U000f0232', filt)]
+         ('filter', 'Filter', '\U000f0232', filt), ('style', 'Style', '\U000f07f4', style)]
 if dgpu() is not None:   # only a machine with a second GPU has the tile
     TILES.insert(4, ('dgpu', 'GPU', '\U000f0379', dgpu))
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
@@ -458,7 +467,7 @@ class Panel:
             s.addstr(y, x + 1, fit(f' {glyph}  {title} ', tw - 2), body)
             if st is None:
                 detail = 'unavailable'
-            elif key in ('power', 'dgpu', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter'):
+            elif key in ('power', 'dgpu', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter', 'style'):
                 detail = st.get('detail', '')
             else:
                 detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')
