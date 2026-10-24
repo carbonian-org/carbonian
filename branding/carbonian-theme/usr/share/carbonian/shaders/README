@@ -1,0 +1,30 @@
+Post-processing shaders for Carbonian.
+
+A style can name a fragment shader that draws the screen: the scene of each frame goes into a texture, and your
+shader draws that texture into the screen (in place of the built-in one, which curves the picture and applies the
+CRT look). Put NAME.frag in ~/.config/carbonian/shaders/ (it is looked for there first, then in
+/etc/carbonian/shaders, then here) and use it:
+
+    carbonian-ctl style NAME            if a style has that name (style.conf), or
+    style mine  shader NAME             a style of ~/.config/carbonian/style.conf that uses it, then
+    carbonian-ctl style reload ; carbonian-ctl style mine
+
+or, over whatever style is on, a line `shader NAME` on its own in style.conf (`shader off` and `shader style` give
+it back). The quick settings' more screen does not list shaders yet.
+
+The file is GLSL ES 1.00 and is only main(): these are already declared for you
+    varying   vec2      uv;        0..1 over the screen; uv.y = 0 is the bottom edge of the buffer
+    uniform   sampler2D tex;       the scene
+    uniform   vec4      crt;       the CRT look's numbers: scan depth, period (px), mask depth, vignette depth
+    uniform   vec2      crt2;      crt2.x the light gain (boost)
+    uniform   vec2      crt_res;   the screen's size in px
+    uniform   vec2      curve;     curve.x: the curve of the style (a shader that bows the picture the way the
+                                   built-in does uses the same formula, so the pointer stays right: see crt.frag)
+    uniform   float     time;      seconds (wraps every hour). A shader that mentions `time` gets 30 frames a second
+                                   even when nothing moves, which costs power.
+and has to write gl_FragColor (opaque: alpha 1). There is one texture and no other input: no previous frame, no
+pointer, nothing about the windows. A shader that does not compile is logged (journalctl --user -t carbonian-session)
+and the built-in one is used; `carbonian-ctl style` shows the error. The file is at most 64 KB; loops need constant
+bounds. A heavy shader slows every frame: the Pi 2 has little to spare.
+
+Examples here: template, chromatic, bloom, vhs (moves), pixelate, daltonize, crt (the built-in look, in the open).
