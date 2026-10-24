@@ -1,0 +1,1288 @@
+#!/usr/bin/env python3
+"""carbonian-map: an offline map in the terminal, drawn with Braille dots.
+
+Stdlib only (it has to run on a Pi 2). Colours are the terminal's own ANSI colours (SGR 30-37,
+90-97, default), never 24-bit, so the map follows whatever carbonian-palette sets.
+
+    carbonian-map                    the TUI (also: tui)
+    carbonian-map pin ID LAT LON [LABEL...]   a command for the running TUI (see docs/map.md)
+    carbonian-map --once [--size 120x40] ... one frame on stdout, no terminal needed
+
+Map data: Natural Earth (public domain) and OpenStreetMap, (c) OpenStreetMap contributors (ODbL).
+"""
+import errno
+import json
+import math
+import os
+import re
+import select
+import signal
+import socket
+import sys
+import time
+
+ATTRIBUTION = '© OpenStreetMap contributors, Natural Earth'
+MAX_OVERLAYS = 500
+MAX_POINTS = 20000
+MAX_FILE = 5 * 1024 * 1024
+MAX_LINE = 2 * 1024 * 1024
+MAX_ZOOM = 19.0
+LAT_LIMIT = 85.05112878
+ID_RE = re.compile(r'^[A-Za-z0-9_.-]{1,32}$')
+
+# Braille: bit of the dot at (x in cell, y in cell)
+BITS = (0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80)   # index (y << 1) | x, y < 3
+BIT_ROW3 = (0x40, 0x80)
+
+COLORS = {'black': 0, 'red': 1, 'green': 2, 'yellow': 3, 'blue': 4, 'magenta': 5, 'cyan': 6,
+          'white': 7, 'default': -1}
+for _n in ('black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'):
+    COLORS['bright-' + _n] = COLORS[_n] + 8
+COLORS['grey'] = COLORS['dim'] = 8
+
+# Drawing priority: the higher one wins the colour of a cell.
+P_COUNTRY, P_RAIL, P_RIVER, P_PRIMARY, P_MAJOR, P_OVERLAY, P_ROUTE = 1, 2, 3, 4, 5, 8, 9
+
+# name, file, kind, zoom from, zoom to (exclusive), colour, options
+DEFAULT_LAYERS = [
+    ('countries-110m', 'ne_110m_admin_0_countries.geojson', 'countries', 0, 3.5, 8, {}),
+    ('countries-50m', 'ne_50m_admin_0_countries.geojson', 'countries', 3.5, 12, 8, {}),
+    ('places', 'ne_110m_populated_places_simple.geojson', 'places', 0, 7.5, 7, {}),
+    ('saopaulo', 'saopaulo.json', 'osm', 8, 20, 7, {'labels': 11.5}),
+]
+DEFAULT_START = (-23.55, -46.63, 11.0)
+
+
+# ---- projection -----------------------------------------------------------------------------
+
+def to_merc(lat, lon):
+    """Web Mercator in 0..1 units (x east, y south)."""
+    lat = max(-LAT_LIMIT, min(LAT_LIMIT, lat))
+    s = math.sin(math.radians(lat))
+    return (lon + 180.0) / 360.0, 0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)
+
+
+def from_merc(x, y):
+    lon = x * 360.0 - 180.0
+    lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y))))
+    return lat, lon
+
+
+def scale(zoom):
+    """Dots per Mercator unit: the world is 256 dots wide at zoom 0."""
+    return 256.0 * 2.0 ** zoom
+
+
+def fmt_lat(v):
+    return '%.4f%s' % (abs(v), 'N' if v >= 0 else 'S')
+
+
+def fmt_lon(v):
+    return '%.4f%s' % (abs(v), 'E' if v >= 0 else 'W')
+
+
+# ---- canvas ---------------------------------------------------------------------------------
+
+class Canvas:
+    """cols x rows cells of 2x4 Braille dots; each cell remembers the colour of its top priority."""
+
+    def __init__(self, cols, rows):
+        self.cols, self.rows = cols, rows
+        self.w, self.h = cols * 2, rows * 4
+        n = cols * rows
+        self.mask = [0] * n
+        self.prio = [0] * n
+        self.color = [-1] * n
+
+    def dot(self, x, y, prio, color):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            c = (y >> 2) * self.cols + (x >> 1)
+            yy = y & 3
+            self.mask[c] |= BIT_ROW3[x & 1] if yy == 3 else BITS[(yy << 1) | (x & 1)]
+            if prio >= self.prio[c]:
+                self.prio[c] = prio
+                self.color[c] = color
+
+    def line(self, x0, y0, x1, y1, prio, color):
+        """Bresenham, after clipping the segment to the canvas (Liang-Barsky)."""
+        w, h = self.w - 1e-6, self.h - 1e-6
+        dx, dy = x1 - x0, y1 - y0
+        t0, t1 = 0.0, 1.0
+        for p, q in ((-dx, x0), (dx, w - x0), (-dy, y0), (dy, h - y0)):
+            if p == 0:
+                if q < 0:
+                    return
+            else:
+                r = q / p
+                if p < 0:
+                    if r > t1:
+                        return
+                    if r > t0:
+                        t0 = r
+                else:
+                    if r < t0:
+                        return
+                    if r < t1:
+                        t1 = r
+        ax, ay = int(x0 + t0 * dx), int(y0 + t0 * dy)
+        bx, by = int(x0 + t1 * dx), int(y0 + t1 * dy)
+        mask, pr, co, cols = self.mask, self.prio, self.color, self.cols
+        adx, ady = abs(bx - ax), -abs(by - ay)
+        sx = 1 if ax < bx else -1
+        sy = 1 if ay < by else -1
+        err = adx + ady
+        while True:
+            c = (ay >> 2) * cols + (ax >> 1)
+            yy = ay & 3
+            mask[c] |= BIT_ROW3[ax & 1] if yy == 3 else BITS[(yy << 1) | (ax & 1)]
+            if prio >= pr[c]:
+                pr[c] = prio
+                co[c] = color
+            if ax == bx and ay == by:
+                break
+            e2 = 2 * err
+            if e2 >= ady:
+                err += ady
+                ax += sx
+            if e2 <= adx:
+                err += adx
+                ay += sy
+
+
+def chunks(flat, size=48):
+    """Split a polyline (flat x,y list) into pieces with a bounding box each, to cull cheaply."""
+    out = []
+    n = len(flat) // 2
+    i = 0
+    while i < n - 1:
+        part = flat[2 * i:2 * (i + size + 1)]
+        xs, ys = part[0::2], part[1::2]
+        out.append((min(xs), max(xs), min(ys), max(ys), part))
+        i += size
+    return out
+
+
+def draw_chunks(cv, items, vp, cx, cy, sc, prio, color):
+    """Draw the chunks that touch the viewport vp = (x0, x1, y0, y1) in Mercator units."""
+    vx0, vx1, vy0, vy1 = vp
+    hw, hh = cv.w / 2.0, cv.h / 2.0
+    line = cv.line
+    for x0, x1, y0, y1, part in items:
+        if x1 < vx0 or x0 > vx1 or y1 < vy0 or y0 > vy1:
+            continue
+        last = len(part) - 2
+        lx = (part[0] - cx) * sc + hw
+        ly = (part[1] - cy) * sc + hh
+        for i in range(2, last + 2, 2):
+            px = (part[i] - cx) * sc + hw
+            py = (part[i + 1] - cy) * sc + hh
+            if i != last and abs(px - lx) < 0.7 and abs(py - ly) < 0.7:
+                continue            # closer than a dot: skip, the line would not show
+            line(lx, ly, px, py, prio, color)
+            lx, ly = px, py
+
+
+# ---- layers ---------------------------------------------------------------------------------
+
+def read_json(path):
+    with open(path, encoding='utf-8') as f:
+        text = f.read()
+    try:
+        return json.loads(text)
+    except ValueError:
+        # an Overpass answer cut by the server: keep the elements that are whole
+        i = text.rfind('},{"type":"')
+        if i < 0:
+            raise
+        return json.loads(text[:i + 1] + ']}')
+
+
+def rings_of(geom):
+    """Polylines (lists of [lon, lat]) of a Polygon or MultiPolygon."""
+    t, c = geom.get('type'), geom.get('coordinates') or []
+    if t == 'Polygon':
+        return list(c)
+    if t == 'MultiPolygon':
+        return [r for poly in c for r in poly]
+    return []
+
+
+class Layer:
+    def __init__(self, name, file, kind, zmin, zmax, color, opts):
+        self.name, self.file, self.kind = name, file, kind
+        self.zmin, self.zmax, self.color, self.opts = zmin, zmax, color, opts
+        self.enabled = True
+        self.loaded = False
+        self.error = None
+        self.lines = {}        # class -> chunks
+        self.names = []        # (mx, my, text, weight)
+
+    def active(self, zoom):
+        return self.enabled and self.error is None and self.zmin <= zoom < self.zmax
+
+    def load(self, dirs):
+        if self.loaded:
+            return
+        self.loaded = True
+        path = None
+        for d in dirs:
+            p = os.path.join(d, self.file)
+            if os.path.isfile(p):
+                path = p
+                break
+        if path is None:
+            self.error = 'no file %s' % self.file
+            return
+        try:
+            {'countries': self._countries, 'places': self._places, 'osm': self._osm}[self.kind](path)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.error = str(e)
+
+    def _countries(self, path):
+        out = []
+        for f in read_json(path)['features']:
+            for ring in rings_of(f.get('geometry') or {}):
+                flat = []
+                for lon, lat in ring:
+                    x, y = to_merc(lat, lon)
+                    flat += (x, y)
+                out += chunks(flat)
+        self.lines['border'] = out
+
+    def _places(self, path):
+        rows = []
+        for f in read_json(path)['features']:
+            p = f['properties']
+            lon, lat = f['geometry']['coordinates'][:2]
+            x, y = to_merc(lat, lon)
+            rows.append((x, y, p.get('name') or '', p.get('pop_max') or 0))
+        rows.sort(key=lambda r: -r[3])
+        self.names = rows
+
+    def _osm(self, path):
+        classes = {}
+        for e in read_json(path)['elements']:
+            tags = e.get('tags') or {}
+            if e['type'] == 'node':
+                if tags.get('name') and tags.get('place') in ('suburb', 'neighbourhood', 'quarter'):
+                    x, y = to_merc(e['lat'], e['lon'])
+                    self.names.append((x, y, tags['name'], 0))
+                continue
+            geom = e.get('geometry')
+            if not geom or len(geom) < 2:
+                continue
+            hw, rw, ww = tags.get('highway'), tags.get('railway'), tags.get('waterway')
+            if hw in ('motorway', 'trunk', 'motorway_link', 'trunk_link'):
+                cls = 'major'
+            elif hw == 'primary':
+                cls = 'primary'
+            elif rw in ('rail', 'subway'):
+                cls = 'rail'
+            elif ww == 'river':
+                cls = 'river'
+            else:
+                continue
+            flat = []
+            for g in geom:
+                x, y = to_merc(g['lat'], g['lon'])
+                flat += (x, y)
+            classes.setdefault(cls, []).extend(chunks(flat))
+        self.lines = classes
+
+    def draw(self, cv, vp, cx, cy, sc, zoom):
+        base = self.color if self.color >= 0 else 7
+        bright = base + 8 if base < 8 else base
+        for cls, items in self.lines.items():
+            if self.kind == 'osm' and zoom < 9.5 and cls in ('primary', 'rail'):
+                continue            # a region view keeps the motorways and rivers only
+            if self.kind == 'countries':
+                style = (P_COUNTRY, self.color)
+            else:
+                style = {'major': (P_MAJOR, bright), 'primary': (P_PRIMARY, base),
+                         'rail': (P_RAIL, 8), 'river': (P_RIVER, 4)}[cls]
+            draw_chunks(cv, items, vp, cx, cy, sc, style[0], style[1])
+
+
+# ---- overlays -------------------------------------------------------------------------------
+
+class Overlay:
+    """Something an outside program put on the map; coordinates already in Mercator units."""
+
+    def __init__(self, oid, kind, color):
+        self.id, self.kind, self.color = oid, kind, color
+        self.pins = []       # (x, y, label) drawn with the pin glyph
+        self.texts = []      # (x, y, label) text only
+        self.lines = []      # chunks
+        self.npoints = 0
+        self.info = ''
+
+    def bbox(self):
+        xs, ys = [], []
+        for x, y, _ in self.pins + self.texts:
+            xs.append(x)
+            ys.append(y)
+        for x0, x1, y0, y1, _ in self.lines:
+            xs += (x0, x1)
+            ys += (y0, y1)
+        if not xs:
+            return None
+        return min(xs), max(xs), min(ys), max(ys)
+
+
+def clean(text):
+    """Drop control characters: a label must never be able to send escape sequences."""
+    return ''.join(ch for ch in text if ch >= ' ' and ch != '\x7f')[:200].strip()
+
+
+class CmdError(Exception):
+    pass
+
+
+def num(s, what, lo, hi):
+    try:
+        v = float(s)
+    except ValueError:
+        raise CmdError('%s is not a number: %s' % (what, s[:20]))
+    if not (lo <= v <= hi) or v != v:
+        raise CmdError('%s out of range (%g..%g): %s' % (what, lo, hi, s[:20]))
+    return v
+
+
+def latlon(a, b):
+    return num(a, 'lat', -90, 90), num(b, 'lon', -180, 180)
+
+
+def pair(tok):
+    p = tok.split(',')
+    if len(p) != 2:
+        raise CmdError('bad point (want LAT,LON): %s' % tok[:30])
+    return latlon(p[0], p[1])
+
+
+def split_color(words, default):
+    """An optional color=N first word (0..15, or a name)."""
+    if words and words[0].startswith('color='):
+        v = words[0][6:]
+        words = words[1:]
+        if v in COLORS:
+            return COLORS[v], words
+        try:
+            c = int(v)
+        except ValueError:
+            raise CmdError('bad color: %s' % v[:20])
+        if not 0 <= c <= 15:
+            raise CmdError('color must be 0..15')
+        return c, words
+    return default, words
+
+
+def geo_collect(node, ov, depth=0):
+    """Feed a GeoJSON object into the overlay; returns nothing, raises CmdError on bad data."""
+    if depth > 8 or not isinstance(node, dict):
+        raise CmdError('bad GeoJSON')
+    t = node.get('type')
+
+    def pt(c):
+        if not isinstance(c, (list, tuple)) or len(c) < 2:
+            raise CmdError('bad coordinate')
+        lat, lon = latlon(str(c[1]), str(c[0]))
+        ov.npoints += 1
+        if ov.npoints > MAX_POINTS:
+            raise CmdError('too many points (max %d)' % MAX_POINTS)
+        return to_merc(lat, lon)
+
+    def line(coords):
+        flat = []
+        for c in coords:
+            flat += pt(c)
+        if len(flat) >= 4:
+            ov.lines += chunks(flat)
+
+    if t == 'FeatureCollection':
+        for f in node.get('features') or []:
+            geo_collect(f, ov, depth + 1)
+    elif t == 'Feature':
+        label = clean(str((node.get('properties') or {}).get('name') or ''))
+        n0 = len(ov.pins)
+        geo_collect(node.get('geometry') or {}, ov, depth + 1)
+        if label and len(ov.pins) > n0:
+            x, y, _ = ov.pins[n0]
+            ov.pins[n0] = (x, y, label)
+    elif t == 'GeometryCollection':
+        for g in node.get('geometries') or []:
+            geo_collect(g, ov, depth + 1)
+    elif t == 'Point':
+        x, y = pt(node['coordinates'])
+        ov.pins.append((x, y, ''))
+    elif t == 'MultiPoint':
+        for c in node['coordinates']:
+            x, y = pt(c)
+            ov.pins.append((x, y, ''))
+    elif t == 'LineString':
+        line(node['coordinates'])
+    elif t == 'MultiLineString':
+        for c in node['coordinates']:
+            line(c)
+    elif t == 'Polygon':
+        for ring in node['coordinates']:
+            line(ring)
+    elif t == 'MultiPolygon':
+        for poly in node['coordinates']:
+            for ring in poly:
+                line(ring)
+    else:
+        raise CmdError('unsupported GeoJSON type: %s' % str(t)[:20])
+
+
+def circle_ring(lat, lon, km, steps=96):
+    """Points of a circle of km radius around lat, lon (spherical Earth), as a flat Mercator list."""
+    d = km / 6371.0088
+    p1, l1 = math.radians(lat), math.radians(lon)
+    flat = []
+    for i in range(steps + 1):
+        th = 2 * math.pi * i / steps
+        p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(th))
+        l2 = l1 + math.atan2(math.sin(th) * math.sin(d) * math.cos(p1),
+                             math.cos(d) - math.sin(p1) * math.sin(p2))
+        x, y = to_merc(math.degrees(p2), math.degrees(l2))
+        flat += (x, y)
+    return flat
+
+
+# ---- the map --------------------------------------------------------------------------------
+
+def read_conf(path, out):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        raw = raw.split('#', 1)[0].strip()
+        if not raw:
+            continue
+        key, _, rest = raw.partition(' ')
+        if '=' in key:                  # key=value is read too
+            key, _, rest = raw.partition('=')
+            key = key.strip()
+        out.append((key, rest.split()))
+
+
+def coord(s, neg, pos):
+    """'23.55S' or '-23.55' (a trailing letter wins)."""
+    s = s.strip()
+    sign = 1
+    if s and s[-1].upper() in (neg, pos):
+        sign = -1 if s[-1].upper() == neg else 1
+        s = s[:-1]
+    return sign * float(s)
+
+
+class Map:
+    def __init__(self, conf=None):
+        self.layers = [Layer(*row[:5], row[5], dict(row[6])) for row in DEFAULT_LAYERS]
+        self.dirs = []
+        self.overlays = {}
+        self.cols, self.rows = 120, 40
+        self.help = False
+        self.here = os.path.dirname(os.path.realpath(__file__))
+        start = DEFAULT_START
+        entries = []
+        if conf is None:
+            conf = os.environ.get('CARBONIAN_MAP_CONF')
+        if conf is not None:
+            read_conf(conf, entries)
+        else:
+            read_conf('/etc/carbonian/map.conf', entries)
+            home = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+            read_conf(os.path.join(home, 'carbonian', 'map.conf'), entries)
+        for key, args in entries:
+            try:
+                if key == 'start' and len(args) >= 2:
+                    start = (coord(args[0], 'S', 'N'), coord(args[1], 'W', 'E'),
+                             float(args[2]) if len(args) > 2 else start[2])
+                elif key == 'data' and args:
+                    self.dirs.insert(0, os.path.expanduser(' '.join(args)))
+                elif key == 'layer' and len(args) == 2 and args[1] in ('on', 'off'):
+                    for ly in self.layers:
+                        if ly.name == args[0]:
+                            ly.enabled = args[1] == 'on'
+                elif key == 'layer' and len(args) >= 6:
+                    opts = {}
+                    for o in args[6:]:
+                        k, _, v = o.partition('=')
+                        opts[k] = float(v)
+                    new = Layer(args[0], args[1], args[2], float(args[3]), float(args[4]),
+                                COLORS.get(args[5], int(args[5]) if args[5].isdigit() else 7), opts)
+                    if new.kind not in ('countries', 'places', 'osm'):
+                        continue
+                    self.layers = [ly for ly in self.layers if ly.name != new.name] + [new]
+            except ValueError:
+                pass            # a bad line is ignored, never fatal
+        self.dirs += [os.path.expanduser('~/.local/share/carbonian/map'),
+                      '/usr/share/carbonian/map', os.path.join(self.here, 'data')]
+        lat, lon, z = start
+        self.start = (max(-90, min(90, lat)), max(-180, min(180, lon)), max(0, min(MAX_ZOOM, z)))
+        self.reset()
+
+    def reset(self):
+        self.cx, self.cy = to_merc(self.start[0], self.start[1])
+        self.zoom = self.start[2]
+
+    # -- view
+
+    def set_size(self, cols, rows):
+        self.cols, self.rows = max(10, cols), max(4, rows)
+
+    def centre(self):
+        return from_merc(self.cx, self.cy)
+
+    def pan_dots(self, dx, dy):
+        sc = scale(self.zoom)
+        self.cx = min(1.0, max(0.0, self.cx + dx / sc))
+        self.cy = min(1.0, max(0.0, self.cy + dy / sc))
+
+    def zoom_to(self, z, at=None):
+        """Set the zoom; at = (dot x, dot y) of the canvas stays under the pointer."""
+        z = max(0.0, min(MAX_ZOOM, z))
+        if at is not None:
+            hw, hh = self.cols, (self.rows - 1) * 2
+            mx = self.cx + (at[0] - hw) / scale(self.zoom)
+            my = self.cy + (at[1] - hh) / scale(self.zoom)
+            self.zoom = z
+            self.cx = min(1.0, max(0.0, mx - (at[0] - hw) / scale(z)))
+            self.cy = min(1.0, max(0.0, my - (at[1] - hh) / scale(z)))
+        else:
+            self.zoom = z
+
+    def goto(self, lat, lon, zoom=None):
+        self.cx, self.cy = to_merc(lat, lon)
+        if zoom is not None:
+            self.zoom = max(0.0, min(MAX_ZOOM, zoom))
+
+    def fit(self):
+        boxes = [b for b in (o.bbox() for o in self.overlays.values()) if b]
+        if not boxes:
+            return False
+        x0, x1 = min(b[0] for b in boxes), max(b[1] for b in boxes)
+        y0, y1 = min(b[2] for b in boxes), max(b[3] for b in boxes)
+        self.cx, self.cy = (x0 + x1) / 2, (y0 + y1) / 2
+        w, h = self.cols * 2 * 0.8, (self.rows - 1) * 4 * 0.8
+        dx, dy = x1 - x0, y1 - y0
+        if dx < 1e-9 and dy < 1e-9:
+            z = 14.0
+        else:
+            z = math.log2(min(w / (max(dx, 1e-12) * 256.0), h / (max(dy, 1e-12) * 256.0)))
+        self.zoom = max(0.0, min(15.0, z))
+        return True
+
+    # -- render
+
+    def render(self):
+        """One frame: a list of rows, each a list of (char, colour) cells; the last row is the status."""
+        cols, mrows = self.cols, self.rows - 1
+        cv = Canvas(cols, mrows)
+        sc = scale(self.zoom)
+        cx, cy = self.cx, self.cy
+        vp = (cx - cols / sc, cx + cols / sc, cy - mrows * 2 / sc, cy + mrows * 2 / sc)
+        # a viewport in dots is cols*2 x mrows*4, so half of it in Mercator units is cols/sc, mrows*2/sc
+        zoom = self.zoom
+        active = [ly for ly in self.layers if ly.active(zoom)]
+        for ly in active:
+            ly.load(self.dirs)
+            if ly.error is None:
+                ly.draw(cv, vp, cx, cy, sc, self.zoom)
+        for ov in self.overlays.values():
+            draw_chunks(cv, ov.lines, vp, cx, cy, sc,
+                        P_ROUTE if ov.kind == 'route' else P_OVERLAY, ov.color)
+
+        cells = [[(' ', -1)] * cols for _ in range(mrows)]
+        mask, color = cv.mask, cv.color
+        for r in range(mrows):
+            row = cells[r]
+            base = r * cols
+            for c in range(cols):
+                m = mask[base + c]
+                if m:
+                    row[c] = (chr(0x2800 + m), color[base + c])
+
+        occupied = set()
+
+        def put(r, c, text, col, claim=True):
+            for i, ch in enumerate(text):
+                if 0 <= r < mrows and 0 <= c + i < cols:
+                    cells[r][c + i] = (ch, col)
+                    if claim:
+                        occupied.add((r, c + i))
+
+        def free(r, c, n):
+            if not (0 <= r < mrows) or c < 0 or c + n > cols:
+                return False
+            return not any((r, k) in occupied for k in range(c - 1, c + n + 1))
+
+        def at(x, y):
+            return int(round((x - cx) * sc + cols)) , int(round((y - cy) * sc + mrows * 2))
+
+        # pins and their labels first, then free text, then the names of the data layers
+        for ov in self.overlays.values():
+            for x, y, label in ov.pins:
+                dx, dy = at(x, y)
+                r, c = dy >> 2, dx >> 1
+                if 0 <= r < mrows and 0 <= c < cols:
+                    put(r, c, '●', ov.color)
+                    if label and free(r, c + 2, len(label)):
+                        put(r, c + 2, label, 15)
+        for ov in self.overlays.values():
+            for x, y, label in ov.texts:
+                dx, dy = at(x, y)
+                r, c = dy >> 2, dx >> 1
+                if label and free(r, c, len(label)):
+                    put(r, c, label, ov.color if ov.color >= 0 else 15)
+        for ly in active:
+            if ly.error is not None:
+                continue
+            if ly.kind == 'places':
+                shown = 0
+                for x, y, name, _pop in ly.names:
+                    dx, dy = at(x, y)
+                    r, c = dy >> 2, dx >> 1
+                    if 0 <= r < mrows and 0 <= c < cols - 2 and name and free(r, c, len(name) + 2):
+                        put(r, c, '·' + name, ly.color)
+                        shown += 1
+                        if shown >= 200:
+                            break
+            elif ly.kind == 'osm' and zoom >= ly.opts.get('labels', 11.5):
+                for x, y, name, _w in ly.names:
+                    if not (vp[0] <= x <= vp[1] and vp[2] <= y <= vp[3]):
+                        continue
+                    dx, dy = at(x, y)
+                    r, c = dy >> 2, (dx >> 1) - len(name) // 2
+                    if free(r, c, len(name)):
+                        put(r, c, name, ly.color)
+
+        if self.help:
+            self._help(cells, cols, mrows)
+        lat, lon = self.centre()
+        left = ' %s %s  z%.1f  %d overlay%s  ? help' % (
+            fmt_lat(lat), fmt_lon(lon), zoom, len(self.overlays), '' if len(self.overlays) == 1 else 's')
+        status = left
+        if len(left) + len(ATTRIBUTION) + 3 <= cols:
+            status = left + ' ' * (cols - len(left) - len(ATTRIBUTION) - 1) + ATTRIBUTION + ' '
+        status = status[:cols].ljust(cols)
+        cells.append([(ch, 8 if i >= len(left) else 7) for i, ch in enumerate(status)])
+        return cells
+
+    def _help(self, cells, cols, mrows):
+        lines = [
+            'carbonian-map',
+            '',
+            'arrows, hjkl   pan            + - =  _   zoom',
+            '0  reset view  f  fit all overlays',
+            'c  clear overlays    q  quit',
+            'mouse: wheel zooms, left drag pans',
+            '',
+            'control socket: ' + socket_path(),
+            'other programs draw here: pin, route, circle,',
+            'geojson, label, rm, goto, zoom (docs/map.md)',
+            '',
+            'Map data: ' + ATTRIBUTION,
+            'OpenStreetMap data is under the ODbL.',
+            '',
+            'any key closes this',
+        ]
+        w = min(cols - 2, max(len(s) for s in lines) + 4)
+        top = max(0, (mrows - len(lines) - 2) // 2)
+        left = max(0, (cols - w) // 2)
+        for i in range(len(lines) + 2):
+            r = top + i
+            if r >= mrows:
+                break
+            text = '' if i in (0, len(lines) + 1) else lines[i - 1]
+            text = (' ' + text).ljust(w)[:w]
+            for k, ch in enumerate(text):
+                if left + k < cols:
+                    cells[r][left + k] = (ch, 15 if i == 1 else 7)
+
+
+# ---- frames as text -------------------------------------------------------------------------
+
+def plain(cells):
+    return '\n'.join(''.join(ch for ch, _ in row) for row in cells)
+
+
+def sgr(col):
+    if col < 0:
+        return '\x1b[39m'
+    return '\x1b[%dm' % (30 + col if col < 8 else 90 + col - 8)
+
+
+def ansi_row(row):
+    out, cur, buf = [], None, []
+    for ch, col in row:
+        if ch == ' ':
+            col = cur if cur is not None else col      # a blank has no colour: do not switch for it
+        if col != cur:
+            if buf:
+                out.append(''.join(buf))
+                buf = []
+            out.append(sgr(col))
+            cur = col
+        buf.append(ch)
+    out.append(''.join(buf))
+    return ''.join(out) + '\x1b[0m'
+
+
+# ---- commands -------------------------------------------------------------------------------
+
+def socket_path():
+    rt = os.environ.get('XDG_RUNTIME_DIR')
+    if rt and os.path.isdir(rt):
+        return os.path.join(rt, 'carbonian-map.sock')
+    return '/tmp/carbonian-map-%d.sock' % os.getuid()
+
+
+def put_overlay(m, ov):
+    if ov.id not in m.overlays and len(m.overlays) >= MAX_OVERLAYS:
+        raise CmdError('too many overlays (max %d)' % MAX_OVERLAYS)
+    m.overlays.pop(ov.id, None)         # a re-added id goes to the end, drawn last
+    m.overlays[ov.id] = ov
+
+
+def need(words, n, usage):
+    if len(words) < n:
+        raise CmdError('usage: ' + usage)
+
+
+def check_id(s):
+    if not ID_RE.match(s):
+        raise CmdError('bad id (use A-Za-z0-9_.- up to 32 characters): %s' % s[:40])
+    return s
+
+
+def execute(m, line):
+    """Run one command line against the map; returns the reply text (ok ... or error: ...)."""
+    try:
+        return 'ok' + _execute(m, line.strip())
+    except CmdError as e:
+        return 'error: %s' % e
+    except Exception as e:          # a bad command must never take the map down
+        return 'error: internal: %s' % type(e).__name__
+
+
+def _execute(m, line):
+    words = line.split()
+    if not words:
+        raise CmdError('empty command')
+    cmd, a = words[0], words[1:]
+    if cmd == 'pin':
+        need(a, 3, 'pin ID LAT LON [color=N] [LABEL...]')
+        oid = check_id(a[0])
+        lat, lon = latlon(a[1], a[2])
+        color, rest = split_color(a[3:], 9)
+        ov = Overlay(oid, 'pin', color)
+        x, y = to_merc(lat, lon)
+        ov.pins.append((x, y, clean(' '.join(rest))))
+        ov.info = '%.5f %.5f %s' % (lat, lon, ov.pins[0][2])
+        put_overlay(m, ov)
+        return ' pin %s' % oid
+    if cmd == 'label':
+        need(a, 4, 'label ID LAT LON TEXT...')
+        oid = check_id(a[0])
+        lat, lon = latlon(a[1], a[2])
+        color, rest = split_color(a[3:], 15)
+        text = clean(' '.join(rest))
+        if not text:
+            raise CmdError('empty text')
+        ov = Overlay(oid, 'label', color)
+        x, y = to_merc(lat, lon)
+        ov.texts.append((x, y, text))
+        ov.info = '%.5f %.5f %s' % (lat, lon, text)
+        put_overlay(m, ov)
+        return ' label %s' % oid
+    if cmd == 'route':
+        need(a, 3, 'route ID [color=N] LAT,LON LAT,LON ...')
+        oid = check_id(a[0])
+        color, rest = split_color(a[1:], 13)
+        if len(rest) < 2:
+            raise CmdError('a route needs at least 2 points')
+        if len(rest) > MAX_POINTS:
+            raise CmdError('too many points (max %d)' % MAX_POINTS)
+        flat = []
+        for tok in rest:
+            flat += to_merc(*pair(tok))
+        ov = Overlay(oid, 'route', color)
+        ov.lines = chunks(flat)
+        ov.npoints = len(rest)
+        ov.info = '%d points' % len(rest)
+        put_overlay(m, ov)
+        return ' route %s %d points' % (oid, len(rest))
+    if cmd == 'circle':
+        need(a, 4, 'circle ID LAT LON RADIUS_KM [color=N] [LABEL...]')
+        oid = check_id(a[0])
+        lat, lon = latlon(a[1], a[2])
+        km = num(a[3], 'radius', 0.001, 20000)
+        color, rest = split_color(a[4:], 11)
+        ov = Overlay(oid, 'circle', color)
+        ov.lines = chunks(circle_ring(lat, lon, km))
+        label = clean(' '.join(rest))
+        if label:
+            x, y = to_merc(lat, lon)
+            ov.texts.append((x, y, label))
+        ov.info = '%.5f %.5f %gkm %s' % (lat, lon, km, label)
+        put_overlay(m, ov)
+        return ' circle %s' % oid
+    if cmd == 'geojson':
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            raise CmdError('usage: geojson ID [color=N] PATH')
+        oid = check_id(parts[1])
+        color, rest = split_color(parts[2].split(None, 1), 14)
+        path = os.path.realpath(os.path.expanduser(' '.join(rest).strip()))
+        if not rest or not os.path.isfile(path) or not os.access(path, os.R_OK):
+            raise CmdError('not a readable regular file: %s' % ' '.join(rest)[:80])
+        if os.path.getsize(path) > MAX_FILE:
+            raise CmdError('file too large (max %d MB)' % (MAX_FILE >> 20))
+        try:
+            with open(path, encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise CmdError('cannot read GeoJSON: %s' % str(e)[:60])
+        ov = Overlay(oid, 'geojson', color)
+        geo_collect(data, ov)
+        ov.info = '%d pins, %d points' % (len(ov.pins), ov.npoints)
+        put_overlay(m, ov)
+        return ' geojson %s %s' % (oid, ov.info)
+    if cmd == 'rm':
+        need(a, 1, 'rm ID')
+        if a[0] not in m.overlays:
+            raise CmdError('no such overlay: %s' % a[0][:40])
+        del m.overlays[a[0]]
+        return ''
+    if cmd == 'clear':
+        m.overlays.clear()
+        return ''
+    if cmd == 'goto':
+        need(a, 2, 'goto LAT LON [ZOOM]')
+        lat, lon = latlon(a[0], a[1])
+        m.goto(lat, lon, num(a[2], 'zoom', 0, MAX_ZOOM) if len(a) > 2 else None)
+        return ''
+    if cmd == 'zoom':
+        need(a, 1, 'zoom Z')
+        m.zoom = num(a[0], 'zoom', 0, MAX_ZOOM)
+        return ''
+    if cmd == 'fit':
+        if not m.fit():
+            raise CmdError('no overlays to fit')
+        return ''
+    if cmd == 'list':
+        out = ['']
+        for ov in m.overlays.values():
+            out.append('%s %s %s' % (ov.id, ov.kind, ov.info))
+        out[0] = ' %d' % len(m.overlays)
+        return '\n'.join(out)
+    if cmd == 'get':
+        lat, lon = m.centre()
+        return ' %.6f %.6f %.2f %d %d' % (lat, lon, m.zoom, m.cols, m.rows)
+    if cmd == 'snapshot':
+        return '\n' + plain(m.render())
+    raise CmdError('unknown command: %s' % cmd[:30])
+
+
+# ---- keys and mouse -------------------------------------------------------------------------
+
+CSI = re.compile(rb'\x1b\[([<0-9;?]*)([A-Za-z~])')
+
+
+def parse_input(buf):
+    """Bytes from the terminal -> ([event], rest). Events: ('key', name) or ('mouse', b, col, row, down)."""
+    ev = []
+    i = 0
+    while i < len(buf):
+        b = buf[i:i + 1]
+        if b == b'\x1b':
+            rest = buf[i:]
+            if rest == b'\x1b':
+                ev.append(('key', 'esc'))
+                return ev, b''
+            if rest[1:2] == b'O' and len(rest) >= 3:
+                ev.append(('key', {b'A': 'up', b'B': 'down', b'C': 'right', b'D': 'left'}.get(rest[2:3], '?')))
+                i += 3
+                continue
+            mt = CSI.match(rest)
+            if not mt:
+                if len(rest) < 20 and rest[1:2] in (b'[', b'O'):
+                    return ev, rest         # incomplete: wait for more bytes
+                i += 1
+                continue
+            params, final = mt.group(1), mt.group(2)
+            i += mt.end()
+            if params.startswith(b'<') and final in (b'M', b'm'):
+                try:
+                    bb, x, y = (int(p) for p in params[1:].split(b';'))
+                except ValueError:
+                    continue
+                ev.append(('mouse', bb, x - 1, y - 1, final == b'M'))
+            else:
+                ev.append(('key', {b'A': 'up', b'B': 'down', b'C': 'right', b'D': 'left'}.get(final, '?')))
+            continue
+        ev.append(('key', b.decode('latin-1')))
+        i += 1
+    return ev, b''
+
+
+# ---- the TUI --------------------------------------------------------------------------------
+
+class Client:
+    def __init__(self, sock):
+        self.sock, self.inbuf, self.out, self.born = sock, b'', b'', time.monotonic()
+
+
+class Tui:
+    def __init__(self, m):
+        self.m = m
+        self.clients = {}
+        self.prev = []
+        self.drag = None
+        self.dirty = True
+        self.quit = False
+
+    def handle(self, e):
+        m = self.m
+        if m.help:
+            if e[0] == 'key' or (e[0] == 'mouse' and e[4]):
+                m.help = False
+                self.dirty = True
+            return
+        if e[0] == 'mouse':
+            _, b, col, row, down = e
+            if b & 64:                      # wheel
+                m.zoom_to(m.zoom + (0.5 if b & 1 == 0 else -0.5), (col * 2 + 1, row * 4 + 2))
+            elif b == 0 and down:
+                self.drag = (col, row)
+            elif b == 0 and not down:
+                self.drag = None
+            elif b == 32 and self.drag:
+                m.pan_dots(-(col - self.drag[0]) * 2, -(row - self.drag[1]) * 4)
+                self.drag = (col, row)
+            self.dirty = True
+            return
+        k = e[1]
+        w, h = m.cols * 2, (m.rows - 1) * 4
+        if k in ('left', 'h'):
+            m.pan_dots(-w * 0.1, 0)
+        elif k in ('right', 'l'):
+            m.pan_dots(w * 0.1, 0)
+        elif k in ('up', 'k'):
+            m.pan_dots(0, -h * 0.1)
+        elif k in ('down', 'j'):
+            m.pan_dots(0, h * 0.1)
+        elif k in ('+', '='):
+            m.zoom_to(m.zoom + 0.5)
+        elif k in ('-', '_'):
+            m.zoom_to(m.zoom - 0.5)
+        elif k == '0':
+            m.reset()
+        elif k == 'f':
+            m.fit()
+        elif k == 'c':
+            m.overlays.clear()
+        elif k == '?':
+            m.help = True
+        elif k in ('q', 'Q'):
+            self.quit = True
+        else:
+            return
+        self.dirty = True
+
+    def draw(self, out):
+        rows = self.m.render()
+        buf = []
+        for r, row in enumerate(rows):
+            if r >= len(self.prev) or self.prev[r] != row:
+                buf.append('\x1b[%d;1H%s' % (r + 1, ansi_row(row)))
+        self.prev = rows
+        if buf:
+            os.write(out, ''.join(buf).encode())
+
+    def serve(self, srv):
+        """Accept clients; nothing here blocks the UI."""
+        try:
+            while True:
+                s, _ = srv.accept()
+                s.setblocking(False)
+                self.clients[s.fileno()] = Client(s)
+        except (BlockingIOError, InterruptedError):
+            pass
+
+    def client_read(self, c):
+        try:
+            data = c.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            data = b''
+        c.inbuf += data
+        done = b'\n' in c.inbuf or not data
+        if len(c.inbuf) > MAX_LINE:
+            c.out, done = b'error: command too long\n', False
+            c.inbuf = b''
+            c.born = 0
+        if done and not c.out:
+            line = c.inbuf.split(b'\n', 1)[0].decode('utf-8', 'replace')
+            c.out = (execute(self.m, line) + '\n').encode() if line.strip() else b'error: empty command\n'
+            self.dirty = True
+        if not data and not c.out:
+            self.close(c)
+
+    def client_write(self, c):
+        try:
+            n = c.sock.send(c.out)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            self.close(c)
+            return
+        c.out = c.out[n:]
+        if not c.out:
+            self.close(c)
+
+    def close(self, c):
+        self.clients.pop(c.sock.fileno(), None)
+        try:
+            c.sock.close()
+        except OSError:
+            pass
+
+    def loop(self, srv, wake):
+        fd = sys.stdin.fileno()
+        out = sys.stdout.fileno()
+        pending = b''
+        while not self.quit:
+            if self.dirty:
+                self.dirty = False
+                self.draw(out)
+            rl = [fd, srv, wake] + [c.sock for c in self.clients.values() if not c.out]
+            wl = [c.sock for c in self.clients.values() if c.out]
+            try:
+                r, w, _ = select.select(rl, wl, [], 5.0)
+            except InterruptedError:
+                continue
+            now = time.monotonic()
+            for c in list(self.clients.values()):       # a client that never finishes is dropped
+                if now - c.born > 10:
+                    self.close(c)
+            if wake in r:
+                try:
+                    os.read(wake, 4096)
+                except OSError:
+                    pass
+                self.resize()
+            if srv in r:
+                self.serve(srv)
+            for c in list(self.clients.values()):
+                if c.sock in r:
+                    self.client_read(c)
+                elif c.sock in w:
+                    self.client_write(c)
+            if fd in r:
+                data = os.read(fd, 4096)
+                if not data:
+                    break
+                ev, pending = parse_input(pending + data)
+                for e in ev:
+                    self.handle(e)
+
+    def resize(self):
+        size = os.get_terminal_size(sys.stdout.fileno())
+        self.m.set_size(size.columns, size.lines)
+        self.prev = []
+        self.dirty = True
+        os.write(sys.stdout.fileno(), b'\x1b[2J')
+
+
+def bind_socket():
+    path = socket_path()
+    if os.path.exists(path):
+        probe = socket.socket(socket.AF_UNIX)
+        try:
+            probe.connect(path)
+            probe.close()
+            sys.exit('carbonian-map: already running (%s)' % path)
+        except OSError:
+            os.unlink(path)             # stale socket of a map that died
+    srv = socket.socket(socket.AF_UNIX)
+    old = os.umask(0o077)
+    try:
+        srv.bind(path)
+    except OSError as e:
+        sys.exit('carbonian-map: cannot bind %s: %s' % (path, e.strerror))
+    finally:
+        os.umask(old)
+    os.chmod(path, 0o600)
+    srv.listen(8)
+    srv.setblocking(False)
+    return srv, path
+
+
+def run_tui():
+    import termios
+    import tty
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit('carbonian-map: needs a terminal (use --once for one frame on stdout)')
+    m = Map()
+    srv, path = bind_socket()
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    rpipe, wpipe = os.pipe()
+    os.set_blocking(rpipe, False)
+    os.set_blocking(wpipe, False)
+
+    def stop(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    signal.signal(signal.SIGWINCH, lambda *_: None)
+    signal.set_wakeup_fd(wpipe, warn_on_full_buffer=False)
+    ui = Tui(m)
+    try:
+        tty.setraw(fd)
+        os.write(1, b'\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[2J')
+        size = os.get_terminal_size(1)
+        m.set_size(size.columns, size.lines)
+        ui.loop(srv, rpipe)
+    finally:
+        try:
+            os.write(1, b'\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l\x1b[0m')
+        except OSError:
+            pass
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        try:
+            srv.close()
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+# ---- command line ---------------------------------------------------------------------------
+
+CLIENT_CMDS = ('pin', 'route', 'circle', 'geojson', 'label', 'rm', 'clear', 'goto', 'zoom', 'fit',
+               'list', 'get', 'snapshot')
+
+
+def send(argv):
+    if argv[0] == 'geojson' and len(argv) >= 3:        # the TUI runs elsewhere: give it an absolute path
+        i = 2
+        if argv[i].startswith('color=') and len(argv) > 3:
+            i = 3
+        argv = argv[:i] + [os.path.abspath(' '.join(argv[i:]))]
+    line = ' '.join(' '.join(argv).split('\n'))
+    path = socket_path()
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(path)
+    except OSError:
+        print('carbonian-map: no map is running (nothing listens on %s); start it with: carbonian-map'
+              % path, file=sys.stderr)
+        return 1
+    s.sendall(line.encode() + b'\n')
+    s.shutdown(socket.SHUT_WR)
+    data = b''
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    text = data.decode('utf-8', 'replace').rstrip('\n')
+    print(text)
+    return 0 if text.startswith('ok') else 1
+
+
+def once(argv):
+    size, centre, zoom, pins, routes, circles, geos, color = None, None, None, [], [], [], [], False
+    i = 0
+    try:
+        while i < len(argv):
+            o = argv[i]
+            if o == '--ansi':
+                color = True
+            elif o in ('--size', '--center', '--zoom', '--pin', '--route', '--circle', '--geojson'):
+                i += 1
+                v = argv[i]
+                if o == '--size':
+                    c, r = v.lower().split('x')
+                    size = (int(c), int(r))
+                elif o == '--center':
+                    centre = tuple(float(p) for p in v.split(','))
+                    assert len(centre) == 2
+                elif o == '--zoom':
+                    zoom = float(v)
+                elif o == '--pin':
+                    pins.append(v)
+                elif o == '--route':
+                    routes.append(v)
+                elif o == '--circle':
+                    circles.append(v)
+                else:
+                    geos.append(v)
+            elif o != '--once':
+                raise ValueError(o)
+            i += 1
+    except (IndexError, ValueError, AssertionError):
+        sys.exit('usage: carbonian-map --once [--size COLSxROWS] [--center LAT,LON] [--zoom Z] '
+                 '[--pin LAT,LON,LABEL]... [--route LAT,LON:LAT,LON:...]... '
+                 '[--circle LAT,LON,KM,LABEL]... [--geojson PATH]... [--ansi]')
+    m = Map()
+    if size is None:
+        t = os.get_terminal_size(1) if sys.stdout.isatty() else None
+        size = (t.columns, t.lines) if t else (120, 40)
+    m.set_size(*size)
+    if centre or zoom is not None:
+        m.goto(*(centre or m.centre()), zoom)
+    cmds = []
+    for n, p in enumerate(pins):
+        lat, lon, label = (p.split(',', 2) + ['', ''])[:3]
+        cmds.append('pin once%d %s %s %s' % (n, lat, lon, label))
+    for n, r in enumerate(routes):
+        cmds.append('route r%d %s' % (n, ' '.join(r.split(':'))))
+    for n, c in enumerate(circles):
+        p = (c.split(',', 3) + [''])[:4]
+        cmds.append('circle c%d %s %s %s %s' % ((n,) + tuple(p)))
+    for n, g in enumerate(geos):
+        cmds.append('geojson g%d %s' % (n, os.path.abspath(g)))
+    for c in cmds:
+        reply = execute(m, c)
+        if reply.startswith('error'):
+            print('carbonian-map: %s: %s' % (c.split()[0], reply), file=sys.stderr)
+    rows = m.render()
+    if color:
+        print('\n'.join(ansi_row(r) for r in rows))
+    else:
+        print(plain(rows))
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] == 'tui':
+        run_tui()
+        return 0
+    if '--once' in argv:
+        return once(argv)
+    if argv[0] in CLIENT_CMDS:
+        return send(argv)
+    print('usage: carbonian-map [tui]\n'
+          '       carbonian-map %s ...\n'
+          '       carbonian-map --once [--size COLSxROWS] [--center LAT,LON] [--zoom Z] '
+          '[--pin LAT,LON,LABEL] [--route LAT,LON:LAT,LON] [--ansi]' % '|'.join(CLIENT_CMDS),
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        sys.exit(0)
