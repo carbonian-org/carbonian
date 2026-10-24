@@ -4,3 +4,13 @@
 APT::Install-Recommends "false";
 APT::Install-Suggests "false";
 APT::AutoRemove::RecommendsImportant "false";
+
+// The package lists of apt install, upgrade and remove take the palette's colours: the terminal's own colour
+// slots, so a new palette repaints them. Install is the accent (ANSI magenta in every Carbonian palette); the
+// progress bar at the bottom of an install is drawn by apt with a fixed green background and follows the
+// palette's green.
+APT::Color::Action::Install "magenta";
+APT::Color::Action::Install-Dependencies "cyan";
+APT::Color::Action::Upgrade "bold magenta";
+APT::Color::Action::Downgrade "yellow";
+APT::Color::Action::Remove "red";
