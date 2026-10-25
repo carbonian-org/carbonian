@@ -1,0 +1,11 @@
+# Every 10 minutes, like the Windows task "Carbonian factory sync" (HOST_KIND=native).
+[Unit]
+Description=Carbonian factory sync, every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/10
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

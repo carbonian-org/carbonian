@@ -1,0 +1,22 @@
+# The x86 kernel follows Debian's (factory/x86/kernel/follow.sh) on a native host
+# (HOST_KIND=native), started daily at 04:30 by carbonian-kernel-follow.timer: what the Windows
+# task "Carbonian kernel follow" does on WSL. rebuild.sh installs it with User=, /srv/build and
+# the clones' directory set from the host configuration. No sandboxing, for the same reasons as
+# carbonian-factory-sync.service (follow.sh runs sudo apt-get and publishes to the archive).
+[Unit]
+Description=Carbonian x86 kernel follows Debian's (factory/x86/kernel/follow.sh)
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/build
+
+[Service]
+Type=oneshot
+User=orian
+ExecStart=/bin/bash -lc ~/src/carbonian/factory/x86/kernel/follow.sh
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUWeight=50
+IOWeight=50
+UMask=0022

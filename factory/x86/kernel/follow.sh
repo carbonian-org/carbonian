@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2086  # $B, $R, $K...: paths from host.sh, without spaces (/srv/build)
 # follow.sh: Carbonian's x86 kernel follows Debian's.
 #
 # Debian's 6.12 (trixie, with trixie-security) built again with Debian's own config for that
@@ -7,11 +8,15 @@
 # carbonian-x86 as linux-image-<release>-carbonian and linux-headers-<release>-carbonian, with the
 # metapackage linux-image-carbonian pointing at the newest, so apt upgrade brings each new kernel.
 #
-# Run daily (Windows task "Carbonian kernel follow"); does nothing when Carbonian is already at
-# Debian's version. --force rebuilds the current one. Log: /srv/build/logs/kernel-follow.log
+# Run daily (Windows task "Carbonian kernel follow" on WSL, carbonian-kernel-follow.timer on a
+# native host); does nothing when Carbonian is already at Debian's version. --force rebuilds the
+# current one. Log: /srv/build/logs/kernel-follow.log. The build disk and the NAS come from the
+# host configuration (factory/host.sh).
 set -euo pipefail
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-B=/srv/build; K=$B/kernel-x86; R=$B/carbonian/repo; L=$B/logs/kernel-follow.log
+# shellcheck source=../../host.sh
+. "$HERE/../../host.sh"
+B=$BUILD_ROOT; K=$B/kernel-x86; R=$B/carbonian/repo; L=$B/logs/kernel-follow.log
 export GNUPGHOME=$B/carbonian/gnupg
 mkdir -p $K; exec >> $L 2>&1
 echo "=== $(date -Is) follow"
@@ -61,7 +66,7 @@ EOF
 dpkg-deb --root-owner-group --build $m linux-image-carbonian_${want}_amd64.deb >/dev/null
 
 for d in "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb; do reprepro -b $R includedeb carbonian-x86 "$d"; done
-rsync -a --delete $R/dists $R/pool carbonian-nas:carbonian/www/carbonian/
+rsync -a --delete $R/dists $R/pool "$NAS_HOST:$NAS_DIR/"
 mv "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb $K/ && cd $K && rm -rf "$w"
 reprepro -b $R list carbonian-x86 linux-image-carbonian
 echo "=== $(date -Is) published $rel"

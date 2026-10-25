@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2086  # $B, $R, $K...: paths from host.sh, without spaces (/srv/build)
 # factory/doctor.sh: is the factory healthy? One line per check:
 #   ok <check>            FAIL <check>: <reason>            skip <check>
 # Exit status 0 when every check that ran is ok, 1 otherwise.
@@ -23,23 +24,28 @@
 #   DOCTOR_STRICT_HEAD=1  a clone behind its upstream is a failure (right after the sync's pull)
 #   DOCTOR_MIN_GB      free space wanted on /srv/build (20)
 #   DOCTOR_URL         local archive URL (http://127.0.0.1:8089/carbonian.asc)
-#   DOCTOR_NAS         ssh host (carbonian-nas)
+#   DOCTOR_NAS         ssh host (NAS_HOST of the host configuration: carbonian-nas)
 #   DOCTOR_LOG, DOCTOR_RUNS, DOCTOR_REPEAT  sync.log, how many recent runs (6), how many of them (3)
 #   DOCTOR_STATE       counters file (/srv/build/sync/doctor.state)
 #   DOCTOR_THRESHOLD   consecutive failures before the inbox entry (3)
-#   DOCTOR_CONTROL     control repository (/mnt/d/dev/carbonian); DOCTOR_INBOX=0 only logs
+#   DOCTOR_CONTROL     control repository (CONTROL_REPO of the host configuration: /mnt/d/dev/carbonian
+#                      on WSL); DOCTOR_INBOX=0 only logs
+# The host configuration (factory/host.sh reads /etc/carbonian-factory.conf) gives the build disk
+# (BUILD_ROOT, /srv/build), the clones, the control repository and the NAS; without it, the WSL defaults.
 set -uo pipefail
-B=/srv/build
+# shellcheck source=host.sh
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+B=$BUILD_ROOT
 export GNUPGHOME=${GNUPGHOME:-$B/carbonian/gnupg}
 SKIP=" ${DOCTOR_SKIP:-} "
 CACHE=${DOCTOR_CACHE:-$HOME/.cache/sbuild}
 # the chroot field of every port in factory/ports.conf, next to this script
 TARBALLS=${DOCTOR_TARBALLS:-$(awk '!/^[[:space:]]*(#|$)/{printf "%s ", $4}' "$(dirname "$(readlink -f "$0")")/ports.conf" 2>/dev/null)}
 TARBALLS=${TARBALLS:-trixie-amd64.tar trixie-armhf.tar trixie-arm64.tar}
-CLONES=${DOCTOR_CLONES:-$HOME/src/carbonian $HOME/src/shell $HOME/src/packaging $HOME/src/website}
+CLONES=${DOCTOR_CLONES:-$CARBONIAN_SRC/carbonian $CARBONIAN_SRC/shell $CARBONIAN_SRC/packaging $CARBONIAN_SRC/website}
 MIN_GB=${DOCTOR_MIN_GB:-20}
 URL=${DOCTOR_URL:-http://127.0.0.1:8089/carbonian.asc}
-NAS=${DOCTOR_NAS:-carbonian-nas}
+NAS=${DOCTOR_NAS:-$NAS_HOST}
 LOG=${DOCTOR_LOG:-$B/logs/sync.log}
 RUNS=${DOCTOR_RUNS:-6}; REPEAT=${DOCTOR_REPEAT:-3}
 REPO=$B/carbonian/repo
@@ -99,7 +105,11 @@ check_clones() {
 check_disk() {
 	skipped disk && return
 	local free
-	if ! mountpoint -q $B; then bad disk "$B is not mounted (Start-ScheduledTask 'WSL build disk')"; return; fi
+	if ! mountpoint -q $B; then
+		if [ "$HOST_KIND" = native ]; then bad disk "$B is not mounted (sudo mount $B)"
+		else bad disk "$B is not mounted (Start-ScheduledTask 'WSL build disk')"; fi
+		return
+	fi
 	free=$(df --output=avail -BG $B | tail -1 | tr -dc 0-9)
 	[ "${free:-0}" -ge "$MIN_GB" ] && ok disk || bad disk "only ${free}G free on $B (want ${MIN_GB}G)"
 }
@@ -155,7 +165,7 @@ run_checks() {
 # --track: counters, and the inbox entry at the threshold
 track() {
 	local state=${DOCTOR_STATE:-$B/sync/doctor.state} thr=${DOCTOR_THRESHOLD:-3}
-	local ctl=${DOCTOR_CONTROL:-/mnt/d/dev/carbonian} out line st name reason cnt rep new
+	local ctl=${DOCTOR_CONTROL:-$CONTROL_REPO} out line st name reason cnt rep new
 	out=$(run_checks); echo "$out"
 	mkdir -p "$(dirname "$state")"; touch "$state"
 	new=$(mktemp)

@@ -1,0 +1,12 @@
+# Daily at 04:30, like the Windows task "Carbonian kernel follow" (HOST_KIND=native). Persistent:
+# a run missed while the machine was off happens at the next boot (StartWhenAvailable on Windows).
+[Unit]
+Description=Carbonian x86 kernel follow, daily at 04:30
+
+[Timer]
+OnCalendar=*-*-* 04:30
+Persistent=true
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

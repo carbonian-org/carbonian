@@ -1,6 +1,7 @@
 #!/bin/bash
+# shellcheck disable=SC2086  # $B, $R, $K...: paths from host.sh, without spaces (/srv/build)
 # shellcheck disable=SC2088  # "~/..." in messages is meant literally
-# factory/rebuild.sh: make the Carbonian factory on a fresh WSL Debian 13 from the repositories, or
+# factory/rebuild.sh: make the Carbonian factory on a fresh Debian 13 (WSL or native) from the repositories, or
 # compare a live factory with what it would make (H5). factory/INVENTORY.md lists every part, why
 # it is there and how it was first made.
 #
@@ -14,18 +15,25 @@
 #                                 sudo mkfs.ext4 -L carbonian-build DEV)
 #     --no-chroots                skip the chroot recipes (hours: the Raspbian mirror and the baked chroot)
 #
-# The Windows side is printed, never done: the VHDX (H:\wsl\build.vhdx, attached by
-# host/mount-build.ps1) and the scheduled tasks (host/scheduled-tasks.ps1).
+# The host is WSL (the default) or a native Debian 13 with systemd: HOST_KIND and the paths come
+# from the host configuration (factory/host.sh reads /etc/carbonian-factory.conf; see
+# factory/host.conf.example and README.md, "Running on native Linux").
+# On WSL the Windows side is printed, never done: the VHDX (H:\wsl\build.vhdx, attached by
+# host/mount-build.ps1) and the scheduled tasks (host/scheduled-tasks.ps1). On native the disk is
+# the fstab line (--disk DEV), and the sync and kernel follow are systemd timers (host/*.timer),
+# installed and enabled here; --check compares the live ones with host/.
 # Contents (units, conf, manifests, package list) come from the checkout this script is in; the
 # links in /srv/build point at the factory's own clones in $CARBONIAN_SRC (~/src), as they must.
 # Environment: CARBONIAN_SRC (~/src), CHROOT_ARCHES (the plain Debian sbuild tarballs; default: the
-# arch of every debian port in factory/ports.conf).
+# arch of every debian port in factory/ports.conf), CARBONIAN_FACTORY_CONF (another host file).
 set -uo pipefail
 R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-SRC=${CARBONIAN_SRC:-$HOME/src}; FS=$SRC/carbonian/factory
-B=/srv/build; C=$B/chroots; CACHE=$HOME/.cache/sbuild; REPO=$B/carbonian/repo
-GNUPG=$B/carbonian/gnupg; NAS=carbonian-nas; NASDIR=carbonian/www/carbonian
-CONTROL=/mnt/d/dev/carbonian
+# shellcheck source=host.sh
+. "$R/factory/host.sh"
+SRC=$CARBONIAN_SRC; FS=$SRC/carbonian/factory
+B=$BUILD_ROOT; C=$B/chroots; CACHE=$HOME/.cache/sbuild; REPO=$B/carbonian/repo
+GNUPG=$B/carbonian/gnupg; NAS=$NAS_HOST; NASDIR=$NAS_DIR
+CONTROL=$CONTROL_REPO
 ports_debian() { awk '!/^#/ && NF >= 5 && $5 == "debian" {print $3}' "$R/factory/ports.conf" 2>/dev/null | tr '\n' ' '; }
 CHROOT_ARCHES=${CHROOT_ARCHES:-$(ports_debian)}; CHROOT_ARCHES=${CHROOT_ARCHES:-amd64 arm64}
 REPOS="carbonian shell packaging website"
@@ -33,8 +41,10 @@ REPOS="carbonian shell packaging website"
 # every factory file a script calls as $B/<name>; the other top-level files may have a link (old
 # habits, typing /srv/build/x.sh by hand) and are checked only when they do. Scripts that find
 # their siblings themselves (readlink -f "$0") need none; these are run from the repo:
-NOLINK="doctor.sh key-backup.sh key-restore-drill.sh rebuild.sh mk-chroot.sh"
+NOLINK="doctor.sh key-backup.sh key-restore-drill.sh rebuild.sh mk-chroot.sh host.sh"
 UNITS="build-mirror carbonian-repo-http"
+# native only: the Windows tasks' equivalents (host/<timer>.timer and its .service)
+TIMERS="carbonian-factory-sync carbonian-kernel-follow"
 
 CHECK=0; RESTORE=; DISK=; CHROOTS=1
 while [ $# -gt 0 ]; do
@@ -43,7 +53,7 @@ while [ $# -gt 0 ]; do
 		--restore) RESTORE=${2:?--restore DIR}; shift ;;
 		--disk) DISK=${2:?--disk DEV}; shift ;;
 		--no-chroots) CHROOTS=0 ;;
-		-h|--help) sed -n '3,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+		-h|--help) sed -n '4,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
 		*) echo "rebuild.sh: unknown option $1 (--help)" >&2; exit 2 ;;
 	esac; shift
 done
@@ -62,11 +72,17 @@ same() { [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; }
 
 # --- 1. the distribution -------------------------------------------------------------------
 os() {
-	section "WSL Debian"
+	if [ "$HOST_KIND" = native ]; then section "native Debian (HOST_KIND=native)"; else section "WSL Debian"; fi
 	case $(cat /etc/debian_version 2>/dev/null) in 13*) ok "Debian $(cat /etc/debian_version)" ;; *) bad "Debian $(cat /etc/debian_version 2>/dev/null): the factory is made on Debian 13 (trixie)" ;; esac
-	if grep -Eq '^\s*systemd\s*=\s*true' /etc/wsl.conf 2>/dev/null; then ok "systemd on (/etc/wsl.conf)"
-	else miss "systemd=true in /etc/wsl.conf [boot] (then wsl --shutdown)"
-		fix "systemd=true in /etc/wsl.conf" sh -c 'printf "[boot]\nsystemd=true\n" | sudo tee -a /etc/wsl.conf >/dev/null'; fi
+	if [ "$HOST_KIND" = native ]; then
+		[ -d /run/systemd/system ] && ok "systemd is the init (the timers need it)" || bad "systemd is not running as init: the timers cannot run"
+		[ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && bad "HOST_KIND=native, but this is WSL (WSLInterop): fix the host configuration"
+	else
+		if grep -Eq '^\s*systemd\s*=\s*true' /etc/wsl.conf 2>/dev/null; then ok "systemd on (/etc/wsl.conf)"
+		else miss "systemd=true in /etc/wsl.conf [boot] (then wsl --shutdown)"
+			fix "systemd=true in /etc/wsl.conf" sh -c 'printf "[boot]\nsystemd=true\n" | sudo tee -a /etc/wsl.conf >/dev/null'; fi
+	fi
+	[ "$B" = /srv/build ] || info "BUILD_ROOT=$B: sync.sh, build*.sh, branding/*.sh, sbuildrc and other factory scripts still use /srv/build (tests only)"
 	if sudo -n true 2>/dev/null; then ok "sudo without a password"
 	else manual "sudo without a password: echo '$USER ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-$USER-nopasswd"; fi
 }
@@ -96,25 +112,35 @@ system() {
 
 # --- 2. the build disk ---------------------------------------------------------------------
 disk() {
-	section "build disk /srv/build"
-	local line; line=$(cat "$R/host/fstab.srv-build")
+	section "build disk $B"
+	local line; line=$(sed "s| /srv/build | $B |" "$R/host/fstab.srv-build")
 	if [ -n "$DISK" ]; then
 		local uuid; uuid=$(sudo blkid -s UUID -o value "$DISK") || { echo "FAILED   blkid $DISK"; exit 1; }
-		line="UUID=$uuid /srv/build ext4 defaults,noatime,nofail 0 0"
+		line="UUID=$uuid $B ext4 defaults,noatime,nofail 0 0"
 	fi
 	if grep -qF "$line" /etc/fstab; then ok "fstab: $line"
-	elif grep -q ' /srv/build ' /etc/fstab; then bad "fstab names another disk for /srv/build than host/fstab.srv-build (a new disk: --disk DEV)"
-	else miss "fstab line for /srv/build"
-		fix "fstab line" sh -c "sudo mkdir -p /srv/build && echo '$line' | sudo tee -a /etc/fstab >/dev/null"; fi
-	if mountpoint -q $B; then ok "/srv/build mounted ($(df -h --output=size,avail $B | tail -1 | tr -s ' '))"
+	elif [ "$HOST_KIND" = native ] && [ -z "$DISK" ] && grep -q " $B " /etc/fstab; then ok "fstab: $(grep " $B " /etc/fstab | head -1) (this host's own disk)"
+	elif grep -q " $B " /etc/fstab; then bad "fstab names another disk for $B than host/fstab.srv-build (a new disk: --disk DEV)"
+	elif [ "$HOST_KIND" = native ] && [ -z "$DISK" ]; then manual "no fstab line for $B: format a disk (sudo mkfs.ext4 -L carbonian-build DEV), then rebuild.sh --disk DEV"
+	else miss "fstab line for $B"
+		fix "fstab line" sh -c "sudo mkdir -p $B && echo '$line' | sudo tee -a /etc/fstab >/dev/null"; fi
+	if mountpoint -q $B; then ok "$B mounted ($(df -h --output=size,avail $B | tail -1 | tr -s ' '))"
 	else
-		manual "/srv/build is not mounted. Windows, elevated: copy host\\mount-build.ps1 to H:\\wsl\\, then
+		if [ "$HOST_KIND" = native ]; then
+			manual "$B is not mounted: sudo mount $B (its fstab line; a new disk: mkfs.ext4, then --disk DEV)"
+			[ $CHECK = 1 ] || { [ -n "$DISK" ] && sudo mount $B && made "$B mounted" && nd=$((nd - 1)); }
+		else
+			manual "$B is not mounted. Windows, elevated: copy host\\mount-build.ps1 to H:\\wsl\\, then
          Start-ScheduledTask 'WSL build disk' (or run the script). A new disk: New-VHD H:\\wsl\\build.vhdx
          -SizeBytes 200GB -Dynamic; wsl --mount --vhd H:\\wsl\\build.vhdx --bare; in WSL lsblk, mkfs.ext4, --disk DEV"
-		[ $CHECK = 1 ] || { echo "rebuild.sh: nothing more can be made without /srv/build"; exit 1; }
-		return
+		fi
+		if ! mountpoint -q $B; then
+			[ $CHECK = 1 ] || { echo "rebuild.sh: nothing more can be made without $B"; exit 1; }
+			return
+		fi
 	fi
-	[ "$(stat -c %U $B)" = "$USER" ] && ok "/srv/build owned by $USER" || { bad "/srv/build owned by $(stat -c %U $B)"; fix "owner of /srv/build" sudo chown "$USER:" $B; }
+	[ "$(stat -c %U $B)" = "$USER" ] && ok "$B owned by $USER" || { bad "$B owned by $(stat -c %U $B)"; fix "owner of $B" sudo chown "$USER:" $B; }
+	[ "$HOST_KIND" = native ] && return
 	if [ -e /mnt/h/wsl/mount-build.ps1 ]; then
 		same /mnt/h/wsl/mount-build.ps1 "$R/host/mount-build.ps1" && ok "H:\\wsl\\mount-build.ps1 = host/mount-build.ps1" || bad "H:\\wsl\\mount-build.ps1 differs from host/mount-build.ps1"
 	else info "H:\\wsl\\mount-build.ps1 not visible from WSL (/mnt/h)"; fi
@@ -125,13 +151,41 @@ clones() {
 	section "clones in $SRC"
 	local r url
 	for r in $REPOS; do
-		url=https://github.com/carbonian-org/$r.git
+		url=$(carbonian_git_url "$r")
 		if [ -d "$SRC/$r/.git" ]; then
 			[ "$(git -C "$SRC/$r" remote get-url origin 2>/dev/null)" = "$url" ] && ok "$r ($url, $(git -C "$SRC/$r" rev-parse --abbrev-ref HEAD))" || bad "$r: origin is $(git -C "$SRC/$r" remote get-url origin), not $url"
 		else miss "$SRC/$r"; fix "clone of $r" git clone -q "$url" "$SRC/$r"; fi
 	done
 	if git config --global --get-regexp '^credential\..*github\.com.*helper' >/dev/null 2>&1 || git config --global --get credential.helper >/dev/null 2>&1; then ok "git credential helper for github.com (the repositories are private)"
-	else manual "a git credential helper for https://github.com (a token that reads carbonian-org and pushes the control repo)"; fi
+	elif case $CARBONIAN_GIT in https:*) false ;; *) true ;; esac && ! git -C "$CONTROL" remote get-url origin 2>/dev/null | grep -q '^https:'; then
+		ok "no https remotes: ssh keys instead of a credential helper (CARBONIAN_GIT=$CARBONIAN_GIT)"
+	else manual "a git credential helper for https://github.com (a token that reads carbonian-org and pushes the control repo; README.md, \"Running on native Linux\")"; fi
+}
+
+# can git reach the repositories? Read (ls-remote) for the clones; push for the control repository
+# (the doctor pushes its inbox) and carbonian (informational: the factory never pushes there).
+# A push is tried with --dry-run to a branch name that does not exist: the remote checks the
+# credentials for writing, and nothing is sent. Output is discarded: no token is ever printed.
+gitq() { GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false timeout 60 git "$@" </dev/null >/dev/null 2>&1; }
+gitaccess() {
+	local r d
+	for r in $REPOS; do
+		d=$SRC/$r; [ -d "$d/.git" ] || continue
+		gitq -C "$d" ls-remote --exit-code origin HEAD && ok "git read: $r ($(git -C "$d" remote get-url origin))" \
+			|| bad "git read: $r: ls-remote of $(git -C "$d" remote get-url origin) fails (credentials? network?)"
+	done
+	if git -C "$CONTROL" rev-parse --git-dir >/dev/null 2>&1 && ! git -C "$CONTROL" remote get-url origin >/dev/null 2>&1; then
+		bad "git push: the control repository $CONTROL has no origin remote"
+	elif git -C "$CONTROL" rev-parse --git-dir >/dev/null 2>&1; then
+		gitq -C "$CONTROL" push --dry-run origin HEAD:refs/heads/factory-push-check-dry-run \
+			&& ok "git push: control repository ($(git -C "$CONTROL" remote get-url origin): would work)" \
+			|| bad "git push: control repository ($(git -C "$CONTROL" remote get-url origin)) is refused: doctor.sh --track cannot report"
+	fi
+	if [ -d "$SRC/carbonian/.git" ]; then
+		gitq -C "$SRC/carbonian" push --dry-run origin HEAD:refs/heads/factory-push-check-dry-run \
+			&& ok "git push: carbonian-org/carbonian would work (the factory itself never pushes there)" \
+			|| info "git push: carbonian-org/carbonian is refused with these credentials (read-only: enough for the factory)"
+	fi
 }
 
 # --- 4. /srv/build layout and links ------------------------------------------------------------
@@ -152,7 +206,7 @@ expected_links() {   # "<link> <target> <required|optional>" per line
 }
 
 layout() {
-	section "/srv/build layout"
+	section "$B layout"
 	local d missing=
 	for d in tmp work work-x86 work-arm64 logs logs/sbuild logs/sbuild-x86 logs/sbuild-arm64 src src-arm64 locks mirror deps chroots carbonian sync kernel-x86; do
 		[ -d $B/$d ] || missing="$missing $d"
@@ -188,13 +242,22 @@ layout() {
 }
 
 # --- 5. services ---------------------------------------------------------------------------
+# rendered <unit file>: host/<unit file> for this host (User=, the build disk, the clones), into
+# $RT; with the defaults (WSL, user orian) it is host/<unit file> unchanged
+RT=$(mktemp -d); trap 'rm -rf "$RT"' EXIT
+rendered() {
+	local e=(-e "s|^User=.*|User=$FACTORY_USER|" -e "s|/srv/build|$B|g")
+	[ "$SRC" = "$HOME/src" ] || e+=(-e "s|~/src/|$SRC/|g")
+	sed "${e[@]}" "$R/host/$1" > "$RT/$1"; echo "$RT/$1"
+}
 services() {
 	section "services"
-	local u port
+	local u port f
 	for u in $UNITS; do
-		if same /etc/systemd/system/$u.service "$R/host/$u.service"; then ok "$u.service = host/$u.service"
+		f=$(rendered $u.service)
+		if same /etc/systemd/system/$u.service "$f"; then ok "$u.service = host/$u.service"
 		elif [ -f /etc/systemd/system/$u.service ]; then bad "$u.service differs from host/$u.service"
-		else miss "$u.service"; fix "$u.service" sh -c "sudo install -m644 '$R/host/$u.service' /etc/systemd/system/ && sudo systemctl daemon-reload"; fi
+		else miss "$u.service"; fix "$u.service" sh -c "sudo install -m644 '$f' /etc/systemd/system/ && sudo systemctl daemon-reload"; fi
 		if [ "$(systemctl is-enabled $u 2>/dev/null)" = enabled ] && systemctl is-active -q $u; then ok "$u enabled and running"
 		else miss "$u not enabled/running"; fix "$u enabled" sudo systemctl enable --now $u; fi
 	done
@@ -292,11 +355,38 @@ archive() {
 access() {
 	section "access (names only, nothing secret is read)"
 	local h
-	for h in carbonian-nas carbonian-pi carbonian-dell; do
+	for h in $NAS carbonian-pi carbonian-dell; do
 		grep -Eq "^\s*Host\s+(.*\s)?$h(\s|$)" ~/.ssh/config 2>/dev/null && ok "~/.ssh/config: Host $h" || manual "~/.ssh/config: Host $h (CLAUDE.md has the address; the key is the user's)"
 	done
 	timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 $NAS true </dev/null >/dev/null 2>&1 && ok "ssh $NAS (publishing)" || bad "ssh $NAS does not answer (BatchMode)"
-	git -C $CONTROL rev-parse --git-dir >/dev/null 2>&1 && ok "control repository $CONTROL (the doctor's inbox)" || manual "control repository at $CONTROL (doctor.sh --track reports there)"
+	git -C $CONTROL rev-parse --git-dir >/dev/null 2>&1 && ok "control repository $CONTROL (the doctor's inbox)" || manual "control repository at $CONTROL (doctor.sh --track reports there; CONTROL_REPO in the host configuration)"
+	gitaccess
+}
+
+# native: the sync and the kernel follow as systemd timers (the Windows tasks on WSL)
+timers() {
+	section "systemd timers (HOST_KIND=native: host/*.timer and their services)"
+	local t u f next
+	for t in $TIMERS; do
+		for u in $t.service $t.timer; do
+			f=$(rendered $u)
+			systemd-analyze verify "$f" >/dev/null 2>&1 || bad "host/$u does not pass systemd-analyze verify (as rendered for this host)"
+			if same /etc/systemd/system/$u "$f"; then ok "$u = host/$u"
+			elif [ -f /etc/systemd/system/$u ]; then bad "$u differs from host/$u"
+				[ $CHECK = 1 ] && info "would install host/$u (rendered) over /etc/systemd/system/$u"
+				fix "$u updated" sh -c "sudo install -m644 '$f' /etc/systemd/system/ && sudo systemctl daemon-reload"
+			else miss "$u"
+				[ $CHECK = 1 ] && info "would install host/$u (User=$FACTORY_USER, $B) to /etc/systemd/system/"
+				fix "$u installed" sh -c "sudo install -m644 '$f' /etc/systemd/system/ && sudo systemctl daemon-reload"; fi
+		done
+		if [ "$(systemctl is-enabled $t.timer 2>/dev/null)" = enabled ] && systemctl is-active -q $t.timer; then
+			next=$(systemctl show -P NextElapseUSecRealtime $t.timer 2>/dev/null)
+			ok "$t.timer enabled and active${next:+ (next: $next)}"
+		else miss "$t.timer not enabled/active"
+			[ $CHECK = 1 ] && info "would run: sudo systemctl enable --now $t.timer"
+			fix "$t.timer enabled" sudo systemctl enable --now $t.timer; fi
+	done
+	[ -f /etc/systemd/system/carbonian-factory-sync.service ] && info "last sync: $(systemctl show -P ActiveState carbonian-factory-sync.service 2>/dev/null), result $(systemctl show -P Result carbonian-factory-sync.service 2>/dev/null) (journalctl -u carbonian-factory-sync; the log is $B/logs/sync.log)"
 }
 
 windows() {
@@ -315,7 +405,8 @@ windows() {
 }
 
 echo "rebuild.sh $([ $CHECK = 1 ] && echo --check || echo make) at $(date -Is); contents from $R, links into $SRC"
-os; packages; system; disk; clones; layout; services; chroots; archive; access; windows
+os; packages; system; disk; clones; layout; services; chroots; archive; access
+if [ "$HOST_KIND" = native ]; then timers; else windows; fi
 if [ $CHECK = 0 ] && mountpoint -q $B && [ -x "$R/factory/doctor.sh" ]; then
 	section "doctor"; "$R/factory/doctor.sh" || true
 fi

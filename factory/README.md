@@ -4,7 +4,8 @@ The build factory, in WSL Debian on the PC: it builds Carbonian's packages and p
 (reprepro in `/srv/build/carbonian/repo`, rsynced to the NAS as deb.carbonian.org). The scripts are
 symlinked into `/srv/build` from the factory's clone (`~/src/carbonian/factory`, kept on main by the
 sync). The sync (`sync.sh`, every 10 min) is described at its top; the doctor (`doctor.sh`) and the
-key backup (`key-backup.md`) have their own notes.
+key backup (`key-backup.md`) have their own notes. The same scripts run on a native Debian 13 host
+too, chosen by the host configuration (below, "Running on native Linux").
 
 | File | Role |
 |---|---|
@@ -18,6 +19,7 @@ key backup (`key-backup.md`) have their own notes.
 | `doctor.sh` | health checks; `--track` raises an inbox entry |
 | `key-backup.sh`, `key-restore-drill.sh`, `key-backup.md` | backing up and restoring the signing keys and reprepro's state |
 | `rebuild.sh`, `INVENTORY.md` | making the factory again (below) |
+| `host.sh`, `host.conf.example` | what differs between hosts (WSL or native): read from `/etc/carbonian-factory.conf` (below) |
 | `x86/`, `arm64/` | the x86 kernel, wlroots 0.20, the arm64 bootstrap |
 | `attic/` | scripts no longer run, with the reason |
 
@@ -106,3 +108,71 @@ what it reports to the repository (a unit to `host/`, a suite to `repo/conf/dist
 
 Without a key backup the archive cannot be restored: the machines trust its key. Anything published
 after the backup's date is rebuilt by the sync, since the db does not know those versions.
+
+## Running on native Linux
+
+The factory runs on WSL (the PC, today) or on a native Debian 13 machine with systemd, with the same
+scripts: what differs is the host configuration, read by `host.sh` from `/etc/carbonian-factory.conf`
+(or `~/.config/carbonian-factory.conf`; `CARBONIAN_FACTORY_CONF=<file>` for tests). Every value it
+leaves out keeps the WSL default, so with no file the factory is the WSL one, as before.
+`host.conf.example` lists them:
+
+| Variable | WSL default | Native |
+|---|---|---|
+| `HOST_KIND` | `wsl` | `native` |
+| `CONTROL_REPO` | `/mnt/d/dev/carbonian` | the control repo's clone, e.g. `~/carbonian-control` |
+| `BUILD_ROOT` | `/srv/build` | `/srv/build` (other values: tests only, see below) |
+| `CARBONIAN_SRC` | `~/src` | `~/src` |
+| `CARBONIAN_GIT` | `https://github.com/carbonian-org/%s.git` | the same, or an SSH URL (deploy keys) |
+| `NAS_HOST`, `NAS_DIR` | `carbonian-nas`, `carbonian/www/carbonian` | the same (an `~/.ssh/config` alias) |
+| `FACTORY_USER` | whoever runs rebuild.sh | the build user (`User=` of the units) |
+
+Who reads it: `rebuild.sh`, `doctor.sh` (the inbox, the disk message, the NAS, the clones),
+`mk-chroot.sh` and `x86/kernel/follow.sh`. Still hard-coded to `/srv/build`, `~/src` and
+`carbonian-nas` (so a live native factory keeps those three): `sync.sh`, `build*.sh`,
+`branding/*.sh`, `sbuildrc`, `publish.sh`, `import-all.sh`, `bootstrap-port.sh`, `queue-one.sh`,
+`closure.sh`, `mirror-add-bd.sh`, `mk-baked.sh`, `mk-xgcc.sh`, `key-*.sh`.
+
+What changes with `HOST_KIND=native`:
+
+- **The disk** is an fstab line: `rebuild.sh --disk /dev/sdX` after `sudo mkfs.ext4 -L
+  carbonian-build /dev/sdX` (any existing fstab line for `/srv/build` is accepted as this host's own
+  disk). No VHDX, no `mount-build.ps1`.
+- **The schedule** is systemd instead of Windows tasks: `host/carbonian-factory-sync.timer` (every
+  10 min, runs `/srv/build/sync.sh` as `FACTORY_USER` in a login shell) and
+  `host/carbonian-kernel-follow.timer` (daily 04:30, `follow.sh`; `Persistent`, so a missed run
+  happens at boot). `rebuild.sh` installs them into `/etc/systemd/system` (with `User=`,
+  `/srv/build` and `~/src` set from the configuration) and enables them; `rebuild.sh --check`
+  compares the live units and timers with `host/` and says what it would install. The services
+  are not sandboxed, on purpose: the sync runs `sudo` (chroot, mount, apt-get), sbuild's unshare
+  mode needs user namespaces and the setuid `newuidmap`, and its bind mounts must outlive the run;
+  `NoNewPrivileges`, `PrivateUsers`, `ProtectSystem`, `PrivateTmp` and the seccomp options each
+  break one of these. They run at `Nice=10`, the lowest best-effort I/O priority and half the default CPU/IO weight.
+  Logs: `journalctl -u carbonian-factory-sync`, and `/srv/build/logs/sync.log` as on WSL.
+- **The doctor** reports to `CONTROL_REPO/inbox/pc.md` and pushes it.
+
+**Git credentials.** The carbonian-org repositories and the control repo are private: the factory
+reads the four clones and pushes the control repo (the doctor's inbox; nothing pushes to
+carbonian-org).
+
+- WSL: `~/.gitconfig` has `credential.https://github.com.helper = !'/mnt/c/Program Files/GitHub
+  CLI/gh.exe' auth git-credential`: Windows' `gh` login serves both.
+- Native, https: `sudo apt install gh`, then as the build user `gh auth login` (a token that can
+  read carbonian-org and push orianbsilva/carbonian-control) and `gh auth setup-git`.
+- Native, SSH deploy keys: one key per repository (GitHub allows a deploy key on one repository
+  only): read-only keys for the four carbonian-org repositories, a write key for the control repo;
+  one `~/.ssh/config` alias per key (`Host gh-carbonian` with `HostName github.com`,
+  `IdentityFile ~/.ssh/carbonian-org-carbonian`, ...), `CARBONIAN_GIT=git@gh-%s:carbonian-org/%s.git`,
+  and the control repo's origin `git@gh-control:orianbsilva/carbonian-control.git`.
+
+`rebuild.sh --check` reports, without printing any credential, whether each clone can be read
+(`git ls-remote`) and whether a push to the control repo and to carbonian-org/carbonian would be
+accepted (`git push --dry-run` to a branch name that does not exist: the remote checks write
+access and nothing is sent; carbonian-org refused is only `info`).
+
+**A new native factory**: Debian 13 with systemd, a user with passwordless sudo, the disk, then
+as that user: write `/etc/carbonian-factory.conf` (`HOST_KIND=native`, `CONTROL_REPO=...`), the git
+credentials above, `git clone` the carbonian repo into `~/src/carbonian` and the control repo into
+`CONTROL_REPO`, the `~/.ssh/config` hosts (INVENTORY.md), then step 3 of "A new factory"
+(`rebuild.sh --disk /dev/sdX --restore DIR`). There is no step 4: the timers are rebuild.sh's.
+Do not run the native timers next to the WSL factory: two syncs would publish to the same NAS.

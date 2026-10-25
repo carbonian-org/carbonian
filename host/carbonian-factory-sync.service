@@ -1,0 +1,28 @@
+# The factory sync on a native host (HOST_KIND=native), started every 10 minutes by
+# carbonian-factory-sync.timer: what the Windows task "Carbonian factory sync" does on WSL.
+# rebuild.sh installs it with User= and /srv/build set from the host configuration.
+#
+# No sandboxing on purpose: the sync calls sudo (chroot, mount --bind, apt-get), sbuild's unshare
+# mode needs user namespaces and the setuid newuidmap, and its bind mounts must be visible outside
+# this unit. NoNewPrivileges, PrivateUsers, RestrictNamespaces, ProtectSystem, PrivateTmp and the
+# seccomp options (which imply NoNewPrivileges for a non-root User=) each break one of those.
+# What is set keeps it from starving the machine and from being cut short.
+[Unit]
+Description=Carbonian factory sync (/srv/build/sync.sh)
+Wants=network-online.target
+After=network-online.target build-mirror.service carbonian-repo-http.service
+RequiresMountsFor=/srv/build
+
+[Service]
+Type=oneshot
+User=orian
+# a login shell, as the Windows task runs it (bash -lc): the user's PATH and environment
+ExecStart=/bin/bash -lc /srv/build/sync.sh
+# a run with builds takes hours; sync.sh holds its own lock, and the timer never starts a second run
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUWeight=50
+IOWeight=50
+UMask=0022

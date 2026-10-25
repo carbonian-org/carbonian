@@ -1,0 +1,38 @@
+# The factory host's configuration: copy to /etc/carbonian-factory.conf (or
+# ~/.config/carbonian-factory.conf) and set what differs. Shell syntax, read by factory/host.sh.
+# Every line is optional: a value left out keeps the WSL default shown here, and a host with no
+# file at all is the WSL factory on the PC, exactly as before the file existed.
+
+# wsl: WSL Debian on the PC (the build disk is a VHDX attached by a Windows task; the sync and
+#      kernel follow run from Windows scheduled tasks, host/scheduled-tasks.ps1).
+# native: a Debian 13 machine with systemd (the disk is an fstab line; the sync and kernel follow
+#      run from systemd timers, host/carbonian-factory-sync.timer and carbonian-kernel-follow.timer,
+#      which rebuild.sh installs and enables).
+HOST_KIND=wsl
+
+# The build disk. Only /srv/build works for a live factory today: sync.sh, build*.sh,
+# branding/*.sh, factory/sbuildrc and the other factory scripts still name it. Another value is
+# for tests (rebuild.sh --check against a scratch tree).
+BUILD_ROOT=/srv/build
+
+# The clone of the control repository (github.com/orianbsilva/carbonian-control, private):
+# doctor.sh --track appends to its inbox/pc.md and pushes it. On native, e.g.
+# CONTROL_REPO=/home/builder/carbonian-control
+CONTROL_REPO=/mnt/d/dev/carbonian
+
+# The factory's clones of carbonian-org (carbonian, shell, packaging, website). sync.sh still uses
+# ~/src: keep the default on a live factory.
+CARBONIAN_SRC=$HOME/src
+
+# Their clone URL; %s is replaced by the repository's name. With SSH deploy keys (one key per
+# repository, one ~/.ssh/config alias per key), e.g. git@gh-%s:carbonian-org/%s.git
+CARBONIAN_GIT=https://github.com/carbonian-org/%s.git
+
+# The NAS that serves the archive (deb.carbonian.org): its ~/.ssh/config alias and the archive's
+# directory there. doctor.sh, rebuild.sh and the kernel follow read these; sync.sh, publish.sh,
+# import-all.sh and branding/build*.sh still say carbonian-nas.
+NAS_HOST=carbonian-nas
+NAS_DIR=carbonian/www/carbonian
+
+# Who runs the builds: User= of the units rebuild.sh installs (default: whoever runs rebuild.sh).
+#FACTORY_USER=builder

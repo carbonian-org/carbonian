@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2086  # $B, $R, $K...: paths from host.sh, without spaces (/srv/build)
 # factory/mk-chroot.sh: the recipes for the factory's chroots, one per name (H5). Each makes its
 # result under a temporary name and moves it into place at the end, so a running build never sees
 # half a tarball; an existing result is kept unless --force.
@@ -24,7 +25,9 @@
 # Order on a new factory: armhf needs build-mirror.service running (rebuild.sh does it all).
 set -euo pipefail
 F=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-B=/srv/build; C=$B/chroots; CACHE=$HOME/.cache/sbuild
+# shellcheck source=host.sh
+. "$F/host.sh"   # BUILD_ROOT (/srv/build; mk-xgcc.sh, mk-baked.sh and mirror-add-bd.sh still say /srv/build)
+B=$BUILD_ROOT; C=$B/chroots; CACHE=$HOME/.cache/sbuild
 RASPBIAN="deb http://raspbian.raspberrypi.com/raspbian/ trixie main contrib non-free rpi"
 force=0; args=()
 for a in "$@"; do case $a in --force) force=1 ;; *) args+=("$a") ;; esac; done
@@ -106,5 +109,5 @@ case ${1:-} in
 	raspbian|tools|xgcc|mirror|baked) $1 ;;
 	debian) debian "${2:-}" ;;
 	armhf) raspbian; tools; xgcc; mirror; baked ;;
-	*) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
+	*) sed -n '3,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac
