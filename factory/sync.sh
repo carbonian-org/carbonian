@@ -32,6 +32,9 @@ srcv() { reprepro -b $R --list-format '${version}\n' -T dsc list "$1" "$2" | hea
 did=0
 
 for r in carbonian shell packaging website; do
+	# the factory's clones are not edited by hand: the builds rewrite tracked files (palette/gen.py's
+	# colors.sh, lb clean's live/.lock), and a modified tracked file blocks every pull after it
+	git -C ~/src/$r checkout -q -- . 2>/dev/null || true
 	git -C ~/src/$r pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
 done
 heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C ~/src/$r log --format=%h -1)"; done)"
