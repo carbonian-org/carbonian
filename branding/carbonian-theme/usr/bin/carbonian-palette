@@ -28,8 +28,7 @@ import signal
 import subprocess
 import sys
 
-sys.path.insert(0, '/usr/lib/carbonian')
-import carbonianpalette as op   # noqa: E402
+from carbonian import palette as op
 
 DIRS = ['/etc/carbonian/palettes', '/usr/share/carbonian/palettes']
 CHOICE = '/etc/carbonian/palette'

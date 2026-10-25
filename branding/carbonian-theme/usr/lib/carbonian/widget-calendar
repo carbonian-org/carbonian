@@ -3,8 +3,7 @@
 # next (calcurse's appointments and events, 14 days). Only the terminal's ANSI colours, so the
 # palette decides them.   widget-calendar [--once]
 import calendar, datetime, os, re, shutil, signal, subprocess, sys, threading
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import panelstate  # noqa: E402
+from carbonian import panelstate
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
 REV = "\033[7;35m"                                            # today: the accent, inverted

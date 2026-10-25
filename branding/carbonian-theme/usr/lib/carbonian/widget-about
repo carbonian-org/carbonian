@@ -4,8 +4,7 @@
 # graphics, the kernel), the network, and whether updates wait. Only the terminal's ANSI colours,
 # so the palette decides them.   widget-about [--once]
 import glob, os, re, shutil, signal, subprocess, sys, threading, time
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import panelstate  # noqa: E402
+from carbonian import panelstate
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
 WARN = "\033[33m"
