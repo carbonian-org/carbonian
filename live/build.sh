@@ -1,6 +1,9 @@
 #!/bin/sh
 # Build the Carbonian live ISO here (root): fetch the archive key, then lb clean / config / build.
 #   local.env  (untracked) CARBONIAN_ARCHIVE: where the build itself gets packages, e.g. the LAN
+#   local.ssh.pub (untracked) a test image reachable at once: openssh-server and hyperv-daemons (a
+#              Hyper-V host sees the address) go in, and this public key is the live user's only
+#              way in over ssh (/etc/skel/.ssh/authorized_keys). Never for an image handed out.
 #   local.auth (untracked) an apt auth.conf line for deb.carbonian.org while the archive is private;
 #              it goes into the image as /etc/apt/auth.conf.d/carbonian.conf (root, 600)
 # The image always points at https://deb.carbonian.org, so it upgrades from anywhere.
@@ -47,6 +50,14 @@ if [ -f local.auth ]; then
 	install -D -m600 -o root -g root local.auth "$A"
 else
 	rm -f "$A"
+fi
+# a test image reachable over ssh (local.ssh.pub): the packages and the key, or neither
+L=config/package-lists/local-ssh.list.chroot; K=config/includes.chroot/etc/skel/.ssh
+if [ -f local.ssh.pub ]; then
+	printf 'openssh-server\nhyperv-daemons\n' > $L
+	install -d -m700 $K; install -m600 local.ssh.pub $K/authorized_keys
+else
+	rm -f $L; rm -rf $K
 fi
 lb clean
 lb config

@@ -43,3 +43,6 @@ live/SHA256SUMS
 live/*.manifest
 live/config/archives/*.auth.chroot
 live/config/archives/*.auth.binary
+live/local.ssh.pub
+live/config/package-lists/local-ssh.list.chroot
+live/config/includes.chroot/etc/skel/.ssh/
