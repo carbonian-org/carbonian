@@ -22,7 +22,8 @@
 # passphrase is caught now and not on restore day. Four prompts in all, the same passphrase.
 # Restore and drill: factory/key-backup.md, factory/key-restore-drill.sh.
 set -euo pipefail
-B=/srv/build; REPO=$B/carbonian/repo
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+B=$BUILD_ROOT; REPO=$B/carbonian/repo
 export GNUPGHOME=${GNUPGHOME:-$B/carbonian/gnupg}
 secret=1; dests=()
 for a in "$@"; do case $a in --no-secret) secret=0 ;; *) dests+=("$a") ;; esac; done

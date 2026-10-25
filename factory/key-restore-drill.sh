@@ -19,7 +19,8 @@
 #      sync published after the backup).
 # DRILL_KEY=<fingerprint> signs with another key (tests with a throwaway key only).
 set -euo pipefail
-B=/srv/build; LIVE=$B/carbonian/repo
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+B=$BUILD_ROOT; LIVE=$B/carbonian/repo
 src=${1:-}; [ -d "$src" ] || { echo "usage: key-restore-drill.sh <backup dir> [YYYYMMDD] [--no-secret]" >&2; exit 2; }
 d=; secret=1
 for a in "${@:2}"; do case $a in --no-secret) secret=0 ;; [0-9]*) d=$a ;; esac; done
