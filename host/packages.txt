@@ -1,18 +1,51 @@
-apt-cacher-ng
-binfmt-support
-binutils-arm-linux-gnueabihf
-ccache
-debootstrap
-distcc
-dpkg-dev
-g++-14-arm-linux-gnueabihf
-gcc-14-arm-linux-gnueabihf
-gcc-arm-linux-gnueabihf
-libgnutls28-dev
-mmdebstrap
-parallel
-patchelf
-qemu-user-static
-reprepro
+# The factory's WSL Debian 13 packages: factory/rebuild.sh installs them, --check lists the missing.
+# One per line; '#' starts a comment.
+
+# builds: sbuild in unshare mode, chroot tarballs, sources
 sbuild
-schroot
+mmdebstrap
+uidmap
+arch-test
+devscripts
+dpkg-dev
+fakeroot
+build-essential
+patch
+debian-archive-keyring
+
+# foreign architectures through qemu-user (armhf, arm64, riscv64)
+qemu-user
+qemu-user-binfmt
+
+# cross compilers: the native x86-64 armhf gcc bundled into the baked chroot (mk-xgcc.sh), and
+# branding's small C programs (build.sh for armhf, build-arm64.sh for arm64)
+gcc-arm-linux-gnueabihf
+gcc-14-arm-linux-gnueabihf
+g++-14-arm-linux-gnueabihf
+cpp-14-arm-linux-gnueabihf
+binutils-arm-linux-gnueabihf
+libgcc-14-dev-armhf-cross
+libstdc++-14-dev-armhf-cross
+libc6-dev-armhf-cross
+gcc-aarch64-linux-gnu
+libc6-dev-arm64-cross
+patchelf
+
+# the archive, signing, transfer
+reprepro
+gnupg
+sqv
+rsync
+curl
+openssh-client
+ca-certificates
+git
+xz-utils
+
+# scripts: palette/gen.py, the archive server, stats; the doctor's and R6's checks
+python3
+shellcheck
+
+# the live ISO (live/build.sh)
+live-build
+xorriso

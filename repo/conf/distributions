@@ -1,3 +1,35 @@
+Origin: Obsian
+Label: Obsian
+Codename: obsian
+Suite: obsian
+Version: 13
+Architectures: armhf source
+Components: main
+UDebComponents: main
+Description: Obsian - Raspbian trixie rebuilt for armv7-a / Cortex-A7 / NEON-VFPv4
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
+Origin: Obsian
+Label: Obsian
+Codename: obsian-x86
+Suite: obsian-x86
+Version: 13
+Architectures: amd64 source
+Components: main
+Description: Obsian for x86-64 - the Obsian layer over Debian trixie amd64
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
+Origin: Obsian
+Label: Obsian
+Codename: obsian-pi2
+Suite: obsian-pi2
+Version: 13
+Architectures: armhf source
+Components: main
+UDebComponents: main
+Description: Obsian for the Raspberry Pi 2 - Raspbian trixie rebuilt for armv7-a / Cortex-A7 / NEON-VFPv4
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
 Origin: Carbonian
 Label: Carbonian
 Codename: carbonian
@@ -7,4 +39,45 @@ Architectures: armhf source
 Components: main
 UDebComponents: main
 Description: Carbonian - Raspbian trixie rebuilt for armv7-a / Cortex-A7 / NEON-VFPv4
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
+Origin: Carbonian
+Label: Carbonian
+Codename: carbonian-x86
+Suite: carbonian-x86
+Version: 13
+Architectures: amd64 source
+Components: main
+Description: Carbonian for x86-64 - the Carbonian layer over Debian trixie amd64
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
+Origin: Carbonian
+Label: Carbonian
+Codename: carbonian-pi2
+Suite: carbonian-pi2
+Version: 13
+Architectures: armhf source
+Components: main
+UDebComponents: main
+Description: Carbonian for the Raspberry Pi 2 - Raspbian trixie rebuilt for armv7-a / Cortex-A7 / NEON-VFPv4
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
+Origin: Carbonian
+Label: Carbonian
+Codename: carbonian-arm64
+Suite: carbonian-arm64
+Version: 13
+Architectures: arm64 source
+Components: main
+Description: Carbonian for arm64 - the Carbonian layer over Debian trixie arm64 (ARM notebooks and mini PCs)
+SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748
+
+Origin: Carbonian
+Label: Carbonian
+Codename: carbonian-riscv64
+Suite: carbonian-riscv64
+Version: 13
+Architectures: riscv64 source
+Components: main
+Description: Carbonian for riscv64 - the Carbonian layer over Debian trixie riscv64
 SignWith: A5119AE1523683EB51CD68DC5A07FDF09908A748

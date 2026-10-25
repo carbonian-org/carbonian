@@ -1,0 +1,10 @@
+[Unit]
+Description=Carbonian's archive for the factory's amd64 builds (/srv/build/carbonian/repo)
+After=network.target
+RequiresMountsFor=/srv/build
+[Service]
+User=orian
+ExecStart=/usr/bin/python3 -m http.server 8089 --bind 127.0.0.1 --directory /srv/build/carbonian/repo
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

@@ -6,6 +6,21 @@ symlinked into `/srv/build` from the factory's clone (`~/src/carbonian/factory`,
 sync). The sync (`sync.sh`, every 10 min) is described at its top; the doctor (`doctor.sh`) and the
 key backup (`key-backup.md`) have their own notes.
 
+| File | Role |
+|---|---|
+| `sync.sh` | the sync (see its header) |
+| `ports.conf`, `ports.sh`, `build.sh`, `bootstrap-port.sh` | the ports and the one build entry point (below) |
+| `queue-one.sh`, `build-one.sh`, `build-one-emu.sh`, `emu-only.txt`, `apply-patches.sh`, `overrides/` | armhf builds of a source (the Pi), with packaging's patches and per-source overrides |
+| `build-amd64.sh`, `build-arm64.sh`, `build-native.sh` | old entry points (thin wrappers; build-native.sh is unused) |
+| `publish.sh`, `import-all.sh`, `closure.sh`, `mirror-add-bd.sh` | publishing, Raspbian arch-all imports, the Pi's dependency closure, the build-dep mirror |
+| `mk-chroot.sh`, `mk-xgcc.sh`, `mk-baked.sh`, `raspbian-sequoia.config`, `keys/` | the chroot recipes |
+| `sbuildrc` | `~/.sbuildrc` |
+| `doctor.sh` | health checks; `--track` raises an inbox entry |
+| `key-backup.sh`, `key-restore-drill.sh`, `key-backup.md` | backing up and restoring the signing keys and reprepro's state |
+| `rebuild.sh`, `INVENTORY.md` | making the factory again (below) |
+| `x86/`, `arm64/` | the x86 kernel, wlroots 0.20, the arm64 bootstrap |
+| `attic/` | scripts no longer run, with the reason |
+
 ## Ports
 
 Each port is one line of `ports.conf`: name, suite, Debian architecture, chroot tarball, base
@@ -51,6 +66,43 @@ Who reads it (`ports.sh` is the reader):
    the native sources and the branding. While it runs (and after a failure) `/srv/build/sync/bootstrap-<port>`
    makes the sync leave the port alone, and the port's sbuilds do not hold the sync back; archive
    writes take the sync's lock. When it ends with DONE, the sync takes the port over.
+5. Copy the new suite's stanza from `/srv/build/carbonian/repo/conf/distributions` into
+   `repo/conf/distributions` (`rebuild.sh --check` reports the difference until then).
 
 A Raspbian-style port (its own baked chroot and toolchain) needs the armhf factory's path instead
 (`queue-one` backend); there is only the Pi today.
+
+## Rebuilding the factory
+
+`INVENTORY.md` lists everything the factory runs on that is not in git, and how each part was made.
+`rebuild.sh` makes all of it that a script can make, and leaves what exists alone.
+
+**Check a factory** (safe on the live one: it changes nothing):
+
+    ~/src/carbonian/factory/rebuild.sh --check
+
+One line per part: `ok`, `DIFF`, `MISSING`, `MANUAL` (a step only a person can do) or `info`.
+It exits 1 when anything is not as expected. Run it after changing the factory by hand, and add
+what it reports to the repository (a unit to `host/`, a suite to `repo/conf/distributions`).
+
+**A new factory** (a new PC, a lost WSL or a lost disk):
+
+1. Windows: install WSL Debian (`wsl --install -d Debian`). For a new disk: `New-VHD
+   H:\wsl\build.vhdx -SizeBytes 200GB -Dynamic` (or diskpart), copy `host\mount-build.ps1` to
+   `H:\wsl\`, and attach it once: `wsl --mount --vhd H:\wsl\build.vhdx --bare`.
+2. WSL: the sudoers line and a git credential for github.com (`rebuild.sh` prints both), then
+   `git clone https://github.com/carbonian-org/carbonian ~/src/carbonian`. A new disk: `lsblk`,
+   `sudo mkfs.ext4 -L carbonian-build /dev/sdX`.
+3. `~/src/carbonian/factory/rebuild.sh [--disk /dev/sdX] --restore /mnt/e/carbonian-keys`
+   (the key backup's directory; gpg asks its passphrase). In order: packages, users and binfmt,
+   the fstab line, the other clones, `/srv/build` and its links, `~/.sbuildrc`, the two http
+   units, the chroots (`mk-chroot.sh armhf`, then `mk-chroot.sh debian <arch>` for each debian port
+   of `ports.conf`: hours, mostly the mirror and the baked chroot; `--no-chroots` leaves them for
+   later), the archive (keys, `conf/` and `db/` from the backup, `pool/` and `dists/` from the NAS,
+   `reprepro check` and `export`), and finally `doctor.sh`.
+4. Windows, elevated: `powershell -ExecutionPolicy Bypass -File host\scheduled-tasks.ps1` registers
+   the disk, sync and kernel tasks (rebuild.sh never registers them).
+5. `rebuild.sh --check` until only real differences are left, then let the sync run.
+
+Without a key backup the archive cannot be restored: the machines trust its key. Anything published
+after the backup's date is rebuilt by the sync, since the db does not know those versions.

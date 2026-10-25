@@ -25,7 +25,8 @@ This repository is the distribution itself. Its siblings:
     live/       the live ISO (live-build): boots straight in, persistence on the USB stick
     devtools/   carbonian-devtools: screen cast and recording for development
     docs/       decisions, the vision, the x86 VM, distribution plans
-    factory/    the build pipeline: sbuild, cross toolchain, queues, audit, reprepro publishing
+    factory/    the build pipeline: sbuild, chroot recipes, the sync, reprepro publishing;
+                rebuild.sh makes the factory again on a fresh WSL Debian (factory/README.md)
     host/       the build and test machines: WSL factory, VirtualBox VMs
     kernel/     the Pi 2 kernel: configs, flags, pinned commit, installer
     pi/         the Pi 2 base: slimming, apt source and pin, sync timer, boot config
@@ -33,7 +34,6 @@ This repository is the distribution itself. Its siblings:
     repo/       reprepro config and the public signing key
     nas/        nginx config for the archive
     hwtest/     Pi hardware tests (GPIO, SPI, ADCs)
-    bootstrap.sh  recreate the factory on a fresh WSL Debian
 
 ## Building
 
