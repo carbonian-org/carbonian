@@ -51,7 +51,7 @@ Inside such scripts call ssh with `-n` (or `</dev/null`), or it eats the rest of
 It copies `shell/ gears/ branding/` to `~/carbonian/` in the guest, builds with meson in
 `~/carbonian/build-{shell,gears}` (ninja reconfigures by itself when a meson.build changes),
 installs to `/usr` (carbonian-greeter starts `/usr/bin/carbonian-session` by path) and copies
-`branding/carbonian-theme/usr/share/carbonian/` (foot.ini, terminal palettes) to
+`usr/share/carbonian/` of the staged theme (`branding/stage.sh carbonian-theme`: foot.ini, terminal palettes) to
 `/usr/share/carbonian/`. A rebuild after a small change takes a few seconds. To start over:
 `ssh -F /srv/x86/ssh/config carbonian-x86 'rm -rf ~/carbonian/build-*'`.
 

@@ -83,8 +83,11 @@ One palette is the source of every colour: `/usr/share/carbonian/palettes/*.toml
 `carbonian-palette apply` (console, shell, foot, tmux, btop, vim, GTK, Chromium's policy, Firefox's
 `userChrome.css`).
 
-- The generator is `branding/palette/carbonianpalette.py`; copies in packages are generated
-  (`palette/gen.py` overwrites them: never edit a copy).
+- The generator is the library's `carbonian.palette`, in python3-carbonian
+  (`branding/python3-carbonian/usr/lib/python3/dist-packages/carbonian/palette.py`). Until R2 step 3
+  carbonian-theme still ships a copy as `/usr/lib/carbonian/carbonianpalette.py`; `palette/gen.py`
+  makes it, with the other generated files, in a staging copy at build time (`branding/stage.sh`),
+  never in the repository. See [r2-python-library.md](r2-python-library.md).
 - An ANSI role means the same everywhere (magenta is the accent in every palette).
 - A program that cannot follow by itself is followed by a hook (4.4), not by code in the shell.
 

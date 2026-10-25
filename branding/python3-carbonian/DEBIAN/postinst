@@ -1,0 +1,7 @@
+#!/bin/sh
+# Byte-compile the package as dh_python3's packages do, so no __pycache__ is left behind by a root
+# run (carbonian-palette apply) that dpkg does not know about.
+set -e
+if [ "$1" = configure ] && command -v py3compile >/dev/null 2>&1; then
+  py3compile -p python3-carbonian
+fi

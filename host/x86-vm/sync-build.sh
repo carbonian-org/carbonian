@@ -20,7 +20,9 @@ for p in shell gears; do
   sudo meson install -C build-$p --quiet
 done
 sudo mkdir -p /usr/share/carbonian
-sudo cp -r branding/carbonian-theme/usr/share/carbonian/. /usr/share/carbonian/
+# the theme with its generated files (foot.ini, terminals, vtrgb), staged as the package build does
+rm -rf build-theme; sh branding/stage.sh carbonian-theme build-theme
+sudo cp -r build-theme/usr/share/carbonian/. /usr/share/carbonian/
 # stock Debian foot lacks the Carbonian ligatures patch: drop the option it would reject
 dpkg-query -W foot 2>/dev/null | grep -q carbonian || sudo sed -i '/^ligatures=/d' /usr/share/carbonian/foot/foot.ini
 # the Carbonian console palette, as on the Pi: entry 0 is the background of the compositor, so the

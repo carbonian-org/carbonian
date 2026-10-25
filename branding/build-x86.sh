@@ -15,7 +15,7 @@ REPO=/srv/build/carbonian/repo
 OUT=/srv/build/work-x86
 export GNUPGHOME=/srv/build/carbonian/gnupg
 mkdir -p $OUT
-python3 $D/palette/gen.py >/dev/null
+# (no palette/gen.py here: only carbonian-theme needs it, and build.sh stages it with stage.sh)
 
 published() {   # published <package> <version>: already in carbonian-x86?
   [ "$(reprepro -b $REPO --list-format '${version}' list carbonian-x86 "$1" | head -1)" = "$2" ]
@@ -23,7 +23,7 @@ published() {   # published <package> <version>: already in carbonian-x86?
 
 # Architecture: all, shared with the Pi (the carbonian distribution lists them under armhf
 # only, so "reprepro copy" does not see them: include the same files)
-for P in carbonian-release carbonian-theme carbonian-zsh carbonian-rice carbonian-wallpapers carbonian-nvim carbonian-survey carbonian-dev-tools carbonian-sync fonts-carbonian-symbols foot-terminfo foot-themes foot-extra-terminfo; do
+for P in carbonian-release python3-carbonian carbonian-theme carbonian-zsh carbonian-rice carbonian-wallpapers carbonian-nvim carbonian-survey carbonian-dev-tools carbonian-sync fonts-carbonian-symbols foot-terminfo foot-themes foot-extra-terminfo; do
   V=$(reprepro -b $REPO --list-format '${version}' list carbonian-pi2 $P | head -1)
   published $P "$V" && continue
   deb=$(find $REPO/pool -name "${P}_${V}_all.deb" | head -1)
