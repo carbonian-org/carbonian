@@ -65,3 +65,15 @@ distribution should depend on it. The hot spot's player is the same story (see S
   rest `Reset`. Seen in the hot spot on the Amber palette: banner, selection and titles take the accent. spotatui also ships a preset
   `Terminal (ANSI)` built only from the terminal's colours (not tried).
 - Not verified: the other screens (playbar, settings, lyrics) on each palette; cover art colours (`behavior.cover_art_theme`, off).
+
+### spotatui: a build of our own (parked, to come back to)
+
+Read on 24/10 from a clone of github.com/LargeModGames/spotatui at 93b6fc1 (0.46.0, MIT, LICENSE = Alexander Keliris 2021). Not built.
+- Palette: hard-coded RGB is almost all in `src/core/theme.rs` (the presets); outside it only the banner gradient (`tui/ui/home.rs`) and the cover
+  art colours (`cover_art.rs`, `cover_theme.rs`, off by default). The `Terminal (ANSI)` preset uses Cyan as its accent, not Magenta. A small patch could
+  add a `Carbonian` preset (accent Magenta, the rest ANSI) as the default and `banner_gradient` off by default.
+- Network and telemetry: the default Cargo features are `telemetry`, `self-update` (asks GitHub), `discord-rpc` and an announcement feed. A build with
+  `--no-default-features` plus `tui`, `streaming`, `mpris`, `scripting`, `audio-viz-cpal` leaves them out: the build that fits "no telemetry".
+- Cost: `rust-version = 1.90` and trixie has 1.85, so it needs a rustup toolchain; the crates come from crates.io; an estimate of 20 to 40 minutes and
+  several GB, not measured; armhf (the Pi 2) is not realistic. The factory's patch system works on Debian sources only, so this would be a
+  script in `devtools/` that clones a tag, applies our patch and builds for the user's machine: user side, never in the archive.
