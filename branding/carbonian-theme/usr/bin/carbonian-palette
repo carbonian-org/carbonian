@@ -35,6 +35,7 @@ DIRS = ['/etc/carbonian/palettes', '/usr/share/carbonian/palettes']
 CHOICE = '/etc/carbonian/palette'
 OUT = '/var/lib/carbonian/palette'
 DEFAULT = 'oliva'
+CHROMIUM_POLICY_DIR = '/etc/chromium/policies/managed'
 
 
 def palettes():
@@ -172,6 +173,10 @@ def apply(quiet=False):
     os.makedirs(OUT, exist_ok=True)
     for fname, method in op.FILES.items():
         write(f'{OUT}/{fname}', getattr(pal, method)())
+    # Chromium watches its policy directory, not what a link points to: a real file, replaced at once
+    if os.path.isdir('/etc/chromium'):
+        os.makedirs(CHROMIUM_POLICY_DIR, exist_ok=True)
+        write(f'{CHROMIUM_POLICY_DIR}/carbonian.json', pal.chromium())
     refresh(pal)
     if not quiet:
         print(f'{pal.label}: applied')

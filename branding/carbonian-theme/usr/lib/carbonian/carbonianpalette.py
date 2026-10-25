@@ -243,7 +243,7 @@ FILES = {
     'tmux.conf': 'tmux',        # /etc/tmux.conf sources it
     'btop.theme': 'btop',       # /usr/share/btop/themes/carbonian.theme points here
     'carbonian.vim': 'vim',        # vim and neovim's colors/carbonian.vim point here
-    'chromium-policy.json': 'chromium',   # /etc/chromium/policies/managed/carbonian.json links to it
+    'chromium-policy.json': 'chromium',   # also written, as a real file, to /etc/chromium/policies/managed/carbonian.json
     'gtk-colors.css': 'gtk',    # the Carbonian GTK theme imports it
     'osc': 'osc',               # carbonian-palette apply writes it to running terminals
 }
