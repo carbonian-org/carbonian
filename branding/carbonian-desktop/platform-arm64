@@ -1,0 +1,28 @@
+# What carbonian-desktop adds on an arm64 machine (carbonian-arm64): ARM notebooks and mini PCs with
+# UEFI, on Debian's own arm64 kernel. The same backends and extras as a PC, without the x86 kernel.
+network-manager      # Wi-Fi and airplane mode (nmcli)
+rfkill
+pipewire             # sound (wpctl), with the PulseAudio and ALSA routes apps expect
+pipewire-pulse
+wireplumber
+pulsemixer           # the volume tile's terminal app
+brightnessctl        # a laptop's backlight
+power-profiles-daemon
+upower               # the battery
+podman               # containers, rootless and without a daemon
+uidmap
+passt
+yad                  # dialogs for scripts (GTK 3, in the Carbonian theme)
+wpasupplicant        # Wi-Fi needs it: network-manager only recommends it
+iw
+systemd-timesyncd    # the clock from the network
+alsa-ucm-conf        # sound profiles (UCM)
+rtkit                # real-time scheduling for PipeWire
+brightness-udev      # the backlight writable by the seat's user
+apparmor
+locales
+zstd
+psmisc
+rsync
+uuid-runtime
+xdg-user-dirs
