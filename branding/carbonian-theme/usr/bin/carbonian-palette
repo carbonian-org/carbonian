@@ -18,7 +18,7 @@ that read their colours at start (btop, GTK apps) take them the next time they s
 Hooks, for the programs that cannot follow by themselves (VS Code, say): every executable file in
 /etc/carbonian/palette.d and in ~/.config/carbonian/palette.d (the user's of the same name wins)
 is run, in name order, as each user who has a session, with the palette's name as its argument and
-in CARBONIAN_PALETTE. They run in the background, 30 s at most each, and a failure is ignored.
+in CARBONIAN_PALETTE. They run in the background (a transient unit), 30 s at most each, and a failure is ignored.
 """
 import glob, socket
 import os
@@ -156,11 +156,13 @@ def run_hooks(name, uids):
         if not found:
             continue
         script = 'n=$1; shift; for f; do timeout 30 "$f" "$n" </dev/null >/dev/null 2>&1; done'
+        # outside this service's cgroup: a oneshot unit kills what is left in it when it ends
+        cmd = ['systemd-run', '--no-block', '--collect', '--quiet', f'--uid={pw.pw_name}', '-p', 'RuntimeMaxSec=60',
+               f'--setenv=CARBONIAN_PALETTE={name}', f'--setenv=XDG_RUNTIME_DIR=/run/user/{uid}', f'--setenv=HOME={pw.pw_dir}',
+               'sh', '-c', script, 'sh', name] + [found[b] for b in sorted(found)]
         try:
-            subprocess.Popen(['/usr/sbin/runuser', '-u', pw.pw_name, '--', 'sh', '-c', script, 'sh', name] +
-                             [found[b] for b in sorted(found)], env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        except OSError:
+            subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError):
             pass
 
 
