@@ -121,17 +121,16 @@ leaves out keeps the WSL default, so with no file the factory is the WSL one, as
 |---|---|---|
 | `HOST_KIND` | `wsl` | `native` |
 | `CONTROL_REPO` | `/mnt/d/dev/carbonian` | the control repo's clone, e.g. `~/carbonian-control` |
-| `BUILD_ROOT` | `/srv/build` | `/srv/build` (other values: tests only, see below) |
+| `BUILD_ROOT` | `/srv/build` | `/srv/build`, or any other disk |
 | `CARBONIAN_SRC` | `~/src` | `~/src` |
 | `CARBONIAN_GIT` | `https://github.com/carbonian-org/%s.git` | the same, or an SSH URL (deploy keys) |
 | `NAS_HOST`, `NAS_DIR` | `carbonian-nas`, `carbonian/www/carbonian` | the same (an `~/.ssh/config` alias) |
 | `FACTORY_USER` | whoever runs rebuild.sh | the build user (`User=` of the units) |
 
-Who reads it: `rebuild.sh`, `doctor.sh` (the inbox, the disk message, the NAS, the clones),
-`mk-chroot.sh` and `x86/kernel/follow.sh`. Still hard-coded to `/srv/build`, `~/src` and
-`carbonian-nas` (so a live native factory keeps those three): `sync.sh`, `build*.sh`,
-`branding/*.sh`, `sbuildrc`, `publish.sh`, `import-all.sh`, `bootstrap-port.sh`, `queue-one.sh`,
-`closure.sh`, `mirror-add-bd.sh`, `mk-baked.sh`, `mk-xgcc.sh`, `key-*.sh`.
+Who reads it: every factory script (they source `factory/host.sh`), and `sbuildrc` through
+`CARBONIAN_BUILD_ROOT`, which host.sh exports (sbuild run by hand, without it, uses `/srv/build`).
+Paths inside the chroots (`/src`, `/mirror` and `/carbonian-repo` in the tools chroot, `/opt/xgcc`)
+stay as they are.
 
 What changes with `HOST_KIND=native`:
 
