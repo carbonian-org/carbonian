@@ -11,7 +11,8 @@
 # Frozen Pi: while $S/freeze-pi exists, nothing is compiled for armhf (the shell repository's
 # sources, packaging patches); x86 goes on. The arch-all branding still enters carbonian-pi2, since
 # build-x86.sh takes it from there; the Pi itself stops following (its carbonian-sync timer off).
-# A run with nothing new takes seconds. A failure is remembered with its version and not tried
+# Before building, factory/doctor.sh checks the factory's health and raises an inbox entry for a
+# check that keeps failing. A run with nothing new takes seconds. A failure is remembered with its version and not tried
 # again until the version changes. Status: /srv/build/sync/status.txt, also published next to the
 # archive (deb.carbonian.org/status.txt). Log: /srv/build/logs/sync.log
 set -uo pipefail
@@ -38,6 +39,16 @@ for r in carbonian shell packaging website; do
 	git -C ~/src/$r pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
 done
 heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C ~/src/$r log --format=%h -1)"; done)"
+
+# the doctor (factory/doctor.sh), right after the pull and before any build, so a clone that is
+# still dirty or behind is one the sync could not fix. The NAS check runs once an hour. --track
+# counts failures in a row in $S/doctor.state and, at the 3rd, appends one entry to the control
+# repository's inbox/pc.md and pushes it. Its lines go to the log as "doctor: ...", never as
+# "FAIL ..." (the doctor's synclog check reads those).
+dskip=nas; [ -n "$(find $S/doctor.nas-stamp -mmin -60 2>/dev/null)" ] || { dskip=; touch $S/doctor.nas-stamp; }
+DOCTOR_SKIP="$dskip" DOCTOR_NOFETCH=1 DOCTOR_STRICT_HEAD=1 timeout 300 "$(dirname "$(readlink -f "$0")")/doctor.sh" --track > $S/doctor.out 2>&1
+echo "doctor: $(grep -c '^ok ' $S/doctor.out) ok, $(grep -c '^FAIL ' $S/doctor.out) failing"
+grep -E '^(FAIL |doctor: )' $S/doctor.out | sed 's/^FAIL /doctor: FAIL /'
 
 stage_src() {   # stage_src <source> <dsc dir>: the new source in the factory, the old ones aside
 	local d=$B/src/$1; mkdir -p $d/old
@@ -115,7 +126,7 @@ done
 
 [ $PI_FROZEN = 1 ] && say "the Pi (armhf) is frozen: $S/freeze-pi"
 [ -s $st ] || say "nothing new"
-{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
+{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; grep '^FAIL ' $S/doctor.out | sed 's/^/doctor: /'; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
 rm -f $st
 [ $did = 1 ] || [ ! -f $S/published.status ] || cmp -s $S/status.txt $S/published.status || true
 rsync -a $S/status.txt carbonian-nas:carbonian/www/carbonian/status.txt 2>/dev/null && cp $S/status.txt $S/published.status
