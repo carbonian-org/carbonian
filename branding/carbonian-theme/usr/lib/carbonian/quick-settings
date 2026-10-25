@@ -219,6 +219,13 @@ def hints():   # hold Super alone: the Super shortcuts show (carbonian-shell)
     on = out.split()[1] == 'on'
     return {'on': on, 'detail': 'on Super' if on else 'off'}
 
+def touchpad():   # the touchpad on or off (carbonian-shell): a mouse is not touched
+    out = ctl('touchpad')
+    if not out or not out.startswith('ok '):
+        return None
+    on = out.split()[1] == 'on'
+    return {'on': on, 'detail': 'on' if on else 'off'}
+
 ANIM_LABELS = {'normal': 'normal', 'fast': 'fast', 'off': 'off'}
 
 def animations():   # the shell's slides and fades: normal, fast, reduced (fades in place), off
@@ -357,6 +364,8 @@ def toggle(name, state):
         run('carbonian-ctl', 'animations', 'next')
     elif name == 'hints':
         run('carbonian-ctl', 'hints', 'off' if on else 'on')
+    elif name == 'touchpad':
+        run('carbonian-ctl', 'touchpad', 'off' if on else 'on')
     elif name == 'display':   # the next mode: extended, mirrored, external only, laptop only
         run('carbonian-ctl', 'display', 'next', timeout=5)
     elif name == 'palette' and state:   # the next palette, everywhere (polkit lets the seat do it)
@@ -396,7 +405,7 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('airplane', 'Airplane', '\U000f001d', airplane), ('power', 'Power mode', '\U000f0425', power_mode),
          ('bar', 'Status bar', '\U000f1513', bar), ('palette', 'Palette', '\U000f03d8', palette),
          ('display', 'Screens', '\U000f0379', display),
-         ('hints', 'Key hints', '\U000f030c', hints),
+         ('hints', 'Key hints', '\U000f030c', hints), ('touchpad', 'Touchpad', '\U000f037d', touchpad),
          ('animations', 'Animations', '\U000f0d1b', animations),
          ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night),
          ('filter', 'Filter', '\U000f0232', filt), ('style', 'Style', '\U000f07f4', style)]
@@ -467,7 +476,7 @@ class Panel:
             s.addstr(y, x + 1, fit(f' {glyph}  {title} ', tw - 2), body)
             if st is None:
                 detail = 'unavailable'
-            elif key in ('power', 'dgpu', 'bar', 'palette', 'display', 'hints', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter', 'style'):
+            elif key in ('power', 'dgpu', 'bar', 'palette', 'display', 'hints', 'touchpad', 'animations', 'toasts', 'dnd', 'awake', 'scale', 'night', 'filter', 'style'):
                 detail = st.get('detail', '')
             else:
                 detail = ('on' if on else 'off') + (' \u00b7 ' + st['detail'] if st.get('detail') else '')
