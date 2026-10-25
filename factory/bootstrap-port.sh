@@ -15,11 +15,11 @@
 # every step passed (a failure leaves it, with the step, and the sync keeps skipping the port).
 # Builds go through factory/build.sh; every write to the archive takes the sync's lock.
 set -uo pipefail
-F=$(dirname "$(readlink -f "$0")"); . "$F/ports.sh"
+F=$(dirname "$(readlink -f "$0")"); . "$F/host.sh"; . "$F/ports.sh"
 PORT=${1:?usage: bootstrap-port.sh <port>}
 pv=$(port_vars $PORT) || { echo "no port $PORT in $PORTS_CONF" >&2; exit 2; }; eval "$pv"
 [ "$P_BASE" = debian ] && [ "$P_BUILD" = sbuild ] || { echo "$PORT: only debian/sbuild ports bootstrap here" >&2; exit 2; }
-B=/srv/build; R=$B/carbonian/repo; S=$B/sync; export GNUPGHOME=$B/carbonian/gnupg
+B=$BUILD_ROOT; R=$B/carbonian/repo; S=$B/sync; export GNUPGHOME=$B/carbonian/gnupg
 A=$P_ARCH; SU=$P_SUITE; W=$B/work-$PORT; SRC=$B/src-$PORT; mkdir -p $W $SRC
 L=$B/logs/$PORT-bootstrap.log
 say() { echo "$(date +%H:%M) $*" | tee -a $L; }
@@ -98,10 +98,10 @@ have foot || { take $B/src/foot 'foot_1.21.0-2+obsian1.*' foot_1.21.0.orig.tar.g
 
 # 4
 for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
-	repo=${rd%%/*}; dir=${rd#*/}; c=~/src/$repo/$dir/debian/changelog
+	repo=${rd%%/*}; dir=${rd#*/}; c=$CARBONIAN_SRC/$repo/$dir/debian/changelog
 	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
 	[ "$(reprepro -b $R --list-format '${version}\n' list $SU $s | head -1)" = "$v" ] && continue
-	t=$(mktemp -d); git -C ~/src/$repo archive HEAD $dir | tar x -C $t
+	t=$(mktemp -d); git -C "$CARBONIAN_SRC/$repo" archive HEAD $dir | tar x -C $t
 	(cd $t/$dir && dpkg-source -b . >/dev/null 2>&1) && cp $t/${s}_$v.dsc $t/${s}_$v.tar.* $SRC/ || die "dpkg-source $s"
 	rm -rf $t
 	build $SRC/${s}_$v.dsc
@@ -110,7 +110,7 @@ done
 # 5
 say "branding"
 locked sh "$(dirname "$F")/branding/publish-port.sh" $PORT >> $L 2>&1 && say "  OK branding" || die "branding"
-locked rsync -a --delete $R/dists $R/pool $R/carbonian.asc $R/carbonian.gpg carbonian-nas:carbonian/www/carbonian/ && say "synced to the NAS"
+locked rsync -a --delete $R/dists $R/pool $R/carbonian.asc $R/carbonian.gpg "$NAS_HOST:$NAS_DIR/" && say "synced to the NAS"
 say "packages in $SU: $(reprepro -b $R list $SU | grep -c .)"
 rm -f $S/bootstrap-$PORT
 say DONE

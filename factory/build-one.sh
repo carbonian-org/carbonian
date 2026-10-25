@@ -1,6 +1,7 @@
 #!/bin/bash
 # usage: build-one.sh <srcpkg> <jobs>
-p=$1; j=${2:-4}; B=/srv/build
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+p=$1; j=${2:-4}; B=$BUILD_ROOT
 dsc=$(ls $B/src/$p/*.dsc | head -1)
 log=$B/logs/$p.log
 EXTRA_ARGS=""; JOBS=""; DBO=""; NOAPPEND=""; SKIP=""; REASON=""

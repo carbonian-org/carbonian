@@ -23,9 +23,9 @@
 # SYNC_DRY_RUN=1 sync.sh: no pull, no lock, no doctor tracking, nothing built, staged, published or
 # written under $S: it prints what this run would build, to stdout.
 set -uo pipefail
-F=$(dirname "$(readlink -f "$0")"); . "$F/ports.sh"
-C=$(dirname "$F")   # the carbonian repository these scripts come from (~/src/carbonian when live)
-B=/srv/build; R=$B/carbonian/repo; S=$B/sync; mkdir -p $S
+F=$(dirname "$(readlink -f "$0")"); . "$F/host.sh"; . "$F/ports.sh"
+C=$(dirname "$F")   # the carbonian repository these scripts come from ($CARBONIAN_SRC/carbonian when live)
+B=$BUILD_ROOT; R=$B/carbonian/repo; S=$B/sync; mkdir -p $S
 DRY=${SYNC_DRY_RUN:-0}
 export GNUPGHOME=$B/carbonian/gnupg
 if [ $DRY = 1 ]; then
@@ -66,11 +66,11 @@ else
 	for r in carbonian shell packaging website; do
 		# the factory's clones are not edited by hand: the builds rewrite tracked files (palette/gen.py's
 		# colors.sh, lb clean's live/.lock), and a modified tracked file blocks every pull after it
-		git -C ~/src/$r checkout -q -- . 2>/dev/null || true
-		git -C ~/src/$r pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
+		git -C "$CARBONIAN_SRC/$r" checkout -q -- . 2>/dev/null || true
+		git -C "$CARBONIAN_SRC/$r" pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
 	done
 fi
-heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C ~/src/$r log --format=%h -1)"; done)"
+heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C "$CARBONIAN_SRC/$r" log --format=%h -1)"; done)"
 
 # the doctor (factory/doctor.sh), right after the pull and before any build, so a clone that is
 # still dirty or behind is one the sync could not fix. The NAS check runs once an hour. --track
@@ -132,13 +132,13 @@ build_todo() {   # build_todo: the todo list's builds, port by port in ports.con
 todo=()   # "<source> <version> <port>..."
 for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
 	repo=${rd%%/*}; dir=${rd#*/}
-	c=~/src/$repo/$dir/debian/changelog; [ -f $c ] || continue
+	c=$CARBONIAN_SRC/$repo/$dir/debian/changelog; [ -f $c ] || continue
 	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
 	failed $s $v && { say "skip $s $v (failed before)"; continue; }
 	need=""; for p in "${PORTS[@]}"; do compiles $p && ! published $p $s $v && need="$need $p"; done
 	[ -n "$need" ] || continue
 	if [ $DRY = 1 ]; then todo+=("$s $v$need"); continue; fi
-	w=$(mktemp -d); git -C ~/src/$repo archive HEAD $dir | tar x -C $w
+	w=$(mktemp -d); git -C "$CARBONIAN_SRC/$repo" archive HEAD $dir | tar x -C $w
 	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; todo+=("$s $v$need")
 	else fail $s $v "dpkg-source"; fi
 	rm -rf $w
@@ -163,7 +163,7 @@ done
 
 # 3. packaging: Debian sources with Carbonian's patches
 todo=()
-for P in ~/src/packaging/patches/*/; do
+for P in "$CARBONIAN_SRC"/packaging/patches/*/; do
 	s=$(basename $P); [ -f $P/REVISION ] || continue
 	case $s in *-0.18) continue ;; esac   # kept aside, not built
 	rev=$(cat $P/REVISION); tag=+carbonian$rev
@@ -191,8 +191,8 @@ build_todo
 for p in "${PORTS[@]}"; do [ "${FROZEN[$p]}" = yes ] && say "port $p is frozen (factory/ports.conf): nothing compiled for it"; done
 if [ $DRY = 1 ]; then echo "=== dry run done"; exit 0; fi
 [ -s $st ] || say "nothing new"
-{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; grep '^FAIL ' $DOUT | sed 's/^/doctor: /'; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
+{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; grep '^FAIL ' $DOUT | sed 's/^/doctor: /'; echo; echo "previous runs: $B/logs/sync.log"; } > $S/status.txt
 rm -f $st
-rsync -a $S/status.txt carbonian-nas:carbonian/www/carbonian/status.txt 2>/dev/null && cp $S/status.txt $S/published.status
-[ $did = 1 ] && rsync -a --delete $R/dists $R/pool carbonian-nas:carbonian/www/carbonian/
+rsync -a $S/status.txt "$NAS_HOST:$NAS_DIR/status.txt" 2>/dev/null && cp $S/status.txt $S/published.status
+[ $did = 1 ] && rsync -a --delete $R/dists $R/pool "$NAS_HOST:$NAS_DIR/"
 echo "=== $(date -Is) sync done (did=$did)"

@@ -4,5 +4,6 @@
 # Usage: build-x86.sh [extra.deb ...]
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
+. "$D/../factory/host.sh"
 sh $D/publish-port.sh x86 "$@"
-rsync -a --delete /srv/build/carbonian/repo/dists /srv/build/carbonian/repo/pool carbonian-nas:carbonian/www/carbonian/
+rsync -a --delete $BUILD_ROOT/carbonian/repo/dists $BUILD_ROOT/carbonian/repo/pool "$NAS_HOST:$NAS_DIR/"

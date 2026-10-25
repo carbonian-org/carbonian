@@ -16,16 +16,16 @@
 # Usage: publish-port.sh <port> [extra.deb ...]
 set -e
 D=$(cd "$(dirname "$0")" && pwd); F=$(dirname "$D")/factory
-. "$F/ports.sh"
+. "$F/host.sh"; . "$F/ports.sh"
 PORT=${1:?usage: publish-port.sh <port> [extra.deb ...]}; shift
 SUITE=$(port_get $PORT suite) || { echo "publish-port.sh: no port $PORT in $PORTS_CONF" >&2; exit 2; }
 A=$(port_get $PORT arch); CROSS=$(port_get $PORT cross); PLAT=$(port_get $PORT platform)
 [ "$(port_get $PORT branding)" = publish-port ] || { echo "publish-port.sh: $PORT's branding is $(port_get $PORT branding)" >&2; exit 2; }
 ALLPORT=$(port_table | awk '$9 == "build.sh" {print $1; exit}')
 ALLSUITE=$(port_get ${ALLPORT:-x86} suite)
-REPO=/srv/build/carbonian/repo
-OUT=/srv/build/work-$PORT
-export GNUPGHOME=/srv/build/carbonian/gnupg
+REPO=$BUILD_ROOT/carbonian/repo
+OUT=$BUILD_ROOT/work-$PORT
+export GNUPGHOME=$BUILD_ROOT/carbonian/gnupg
 mkdir -p $OUT
 
 published() {   # published <package> <version>: already in the port's suite?

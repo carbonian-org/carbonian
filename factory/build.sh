@@ -17,8 +17,8 @@
 #              goes in) and replaces a binary still at the pre-rename +obsian version.
 # Exit status: 0 on success. --publish prints one line per binary it replaced ("replaced ...").
 set -euo pipefail
-F=$(dirname "$(readlink -f "$0")"); . "$F/ports.sh"
-B=/srv/build; R=$B/carbonian/repo; export GNUPGHOME=$B/carbonian/gnupg
+F=$(dirname "$(readlink -f "$0")"); . "$F/host.sh"; . "$F/ports.sh"
+B=$BUILD_ROOT; R=$B/carbonian/repo; export GNUPGHOME=$B/carbonian/gnupg
 die() { echo "build.sh: $*" >&2; exit 2; }
 pub=0; [ "${1:-}" = --publish ] && { pub=1; shift; }
 [ $# = 2 ] || die "usage: build.sh [--publish] <port> <dsc>   (ports: $(ports | tr '\n' ' '))"
