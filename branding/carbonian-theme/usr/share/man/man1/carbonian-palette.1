@@ -48,9 +48,15 @@ and in
 as each user who has a session, in the background and 30 seconds at most each; a failure is ignored.
 The palette's name is the first argument and
 .B CARBONIAN_PALETTE.
-An example for VS Code is
+The package ships
+.I 40\-firefox
+(it links the palette's userChrome.css into each Firefox profile; Firefox reads it at start). An example for VS Code is
 .I vscode/palette\-hook.sh
 in the carbonian repository.
+.SH CHROMIUM
+Chromium is not a hook: carbonian\-palette writes its managed policy
+.I /etc/chromium/policies/managed/carbonian.json
+itself, and a running browser changes at once.
 .SH FILES
 .TP
 .I /usr/share/carbonian/palettes/*.toml

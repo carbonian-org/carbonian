@@ -1,0 +1,16 @@
+#!/bin/sh
+# A carbonian-palette hook: Firefox's interface takes the palette (chrome/userChrome.css in each profile
+# links to the file the palette makes). Firefox reads it at start, so a running window changes at its next
+# start. A userChrome.css of your own (a real file) is left alone. Run it by hand after creating a profile.
+CSS=/var/lib/carbonian/palette/firefox-userchrome.css
+[ -f "$CSS" ] || exit 0
+for prof in "$HOME"/.mozilla/firefox/*/ "$HOME"/.config/mozilla/firefox/*/; do
+  [ -f "$prof/prefs.js" ] || continue
+  mkdir -p "$prof/chrome"
+  if [ ! -e "$prof/chrome/userChrome.css" ] || [ -L "$prof/chrome/userChrome.css" ]; then
+    ln -sfn "$CSS" "$prof/chrome/userChrome.css"
+  fi
+  grep -qs legacyUserProfileCustomizations "$prof/user.js" ||
+    echo 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);' >> "$prof/user.js"
+done
+exit 0

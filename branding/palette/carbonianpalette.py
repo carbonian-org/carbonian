@@ -145,6 +145,35 @@ class Palette:
             lines.append(f'hi {g} ctermfg={cfg} ctermbg={cbg} cterm={a} guifg={gfg} guibg={gbg} gui={a}')
         return '\n'.join(lines) + '\n'
 
+    def firefox(self):
+        """Firefox's interface (userChrome.css): the frame near black with a little of the accent, the
+        accent on the selected tab, the focus ring and the address bar's border."""
+        bg, fg, ac, t = self.bg, self.fg, self.accent, self.t
+        frame = mix(bg, ac, 0.12)
+        bar = mix(bg, ac, 0.18)
+        field = mix(bg, ac, 0.08)
+        return (f'/* Carbonian palette "{self.name}" for Firefox. Generated: do not edit. */\n'
+                ':root {\n'
+                f'  --lwt-accent-color: {frame} !important;\n  --lwt-text-color: {fg} !important;\n'
+                f'  --toolbox-bgcolor: {frame} !important;\n  --toolbar-bgcolor: {bar} !important;\n'
+                f'  --toolbar-color: {fg} !important;\n  --toolbarbutton-icon-fill: {fg} !important;\n'
+                f'  --tab-selected-bgcolor: {bar} !important;\n  --tab-selected-textcolor: {fg} !important;\n'
+                f'  --tab-selected-color: {fg} !important;\n'
+                f'  --toolbar-field-background-color: {field} !important;\n  --toolbar-field-color: {fg} !important;\n'
+                f'  --toolbar-field-focus-background-color: {field} !important;\n'
+                f'  --toolbar-field-border-color: {t["line"]} !important;\n'
+                f'  --toolbar-field-focus-border-color: {ac} !important;\n  --focus-outline-color: {ac} !important;\n'
+                f'  --arrowpanel-background: {mix(bg, ac, 0.08)} !important;\n  --arrowpanel-color: {fg} !important;\n'
+                f'  --arrowpanel-border-color: {t["line"]} !important;\n'
+                f'  --sidebar-background-color: {frame} !important;\n  --sidebar-text-color: {fg} !important;\n'
+                f'  --autocomplete-popup-background: {mix(bg, ac, 0.08)} !important;\n'
+                '}\n'
+                f'#navigator-toolbox {{ background-color: {frame} !important; border-bottom: 1px solid {t["line"]} !important; }}\n'
+                f'#nav-bar, #PersonalToolbar {{ background-color: {bar} !important; }}\n'
+                f'#urlbar-background {{ background-color: {field} !important; border-color: {t["line"]} !important; }}\n'
+                f'#urlbar[focused] > #urlbar-background {{ border-color: {ac} !important; }}\n'
+                f'.tab-background[selected] {{ background-color: {bar} !important; box-shadow: inset 0 2px 0 {ac} !important; }}\n')
+
     def chromium(self):
         """Chromium's managed policy: the browser's colours are made from a seed, dark scheme. The seed is
         the background with a little of the accent (12%): the frame stays near black, tinted by the accent."""
@@ -244,6 +273,7 @@ FILES = {
     'tmux.conf': 'tmux',        # /etc/tmux.conf sources it
     'btop.theme': 'btop',       # /usr/share/btop/themes/carbonian.theme points here
     'carbonian.vim': 'vim',        # vim and neovim's colors/carbonian.vim point here
+    'firefox-userchrome.css': 'firefox',  # a hook links it into each Firefox profile (chrome/userChrome.css)
     'chromium-policy.json': 'chromium',   # also written, as a real file, to /etc/chromium/policies/managed/carbonian.json
     'gtk-colors.css': 'gtk',    # the Carbonian GTK theme imports it
     'osc': 'osc',               # carbonian-palette apply writes it to running terminals
