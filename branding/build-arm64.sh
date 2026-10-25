@@ -10,7 +10,6 @@ REPO=/srv/build/carbonian/repo
 OUT=/srv/build/work-arm64
 export GNUPGHOME=/srv/build/carbonian/gnupg
 mkdir -p $OUT
-python3 $D/palette/gen.py >/dev/null
 command -v aarch64-linux-gnu-gcc >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gcc-aarch64-linux-gnu libc6-dev-arm64-cross >/dev/null
 
 published() {   # published <package> <version>: already in carbonian-arm64?
@@ -18,7 +17,7 @@ published() {   # published <package> <version>: already in carbonian-arm64?
 }
 
 # Architecture: all, the same files x86 publishes
-for P in carbonian-release carbonian-theme carbonian-zsh carbonian-rice carbonian-wallpapers carbonian-nvim carbonian-survey carbonian-dev-tools carbonian-sync fonts-carbonian-symbols foot-terminfo foot-themes foot-extra-terminfo; do
+for P in carbonian-release carbonian-theme python3-carbonian carbonian-zsh carbonian-rice carbonian-wallpapers carbonian-nvim carbonian-survey carbonian-dev-tools carbonian-sync fonts-carbonian-symbols foot-terminfo foot-themes foot-extra-terminfo; do
   V=$(reprepro -b $REPO --list-format '${version}' list carbonian-x86 $P | head -1)
   [ -n "$V" ] || continue
   published $P "$V" && continue
