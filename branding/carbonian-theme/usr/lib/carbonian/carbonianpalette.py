@@ -145,6 +145,10 @@ class Palette:
             lines.append(f'hi {g} ctermfg={cfg} ctermbg={cbg} cterm={a} guifg={gfg} guibg={gbg} gui={a}')
         return '\n'.join(lines) + '\n'
 
+    def chromium(self):
+        """Chromium's managed policy: the browser's colours are made from the accent, dark scheme."""
+        return json.dumps({'BrowserThemeColor': self.accent, 'BrowserColorScheme': 'dark'}, indent=2) + '\n'
+
     def gtk(self):
         """The GTK 3 theme's colours (the rules are in the theme's base.css)."""
         A, T = self.a, self.t
@@ -239,6 +243,7 @@ FILES = {
     'tmux.conf': 'tmux',        # /etc/tmux.conf sources it
     'btop.theme': 'btop',       # /usr/share/btop/themes/carbonian.theme points here
     'carbonian.vim': 'vim',        # vim and neovim's colors/carbonian.vim point here
+    'chromium-policy.json': 'chromium',   # /etc/chromium/policies/managed/carbonian.json links to it
     'gtk-colors.css': 'gtk',    # the Carbonian GTK theme imports it
     'osc': 'osc',               # carbonian-palette apply writes it to running terminals
 }
