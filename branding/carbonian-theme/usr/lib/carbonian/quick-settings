@@ -219,7 +219,15 @@ def hints():   # hold Super alone: the Super shortcuts show (carbonian-shell)
     on = out.split()[1] == 'on'
     return {'on': on, 'detail': 'on Super' if on else 'off'}
 
-def touchpad():   # the touchpad on or off (carbonian-shell): a mouse is not touched
+def has_touchpad():   # udev marks touchpads ID_INPUT_TOUCHPAD; unreadable data does not hide the tile
+    try:
+        return any('E:ID_INPUT_TOUCHPAD=1' in open(f).read() for f in glob.glob('/run/udev/data/c13:*'))
+    except OSError:
+        return True
+
+def touchpad():   # the touchpad on or off (carbonian-shell): a mouse is not touched; none: unavailable
+    if not has_touchpad():
+        return None
     out = ctl('touchpad')
     if not out or not out.startswith('ok '):
         return None

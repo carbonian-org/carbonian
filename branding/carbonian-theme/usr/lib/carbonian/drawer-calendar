@@ -3,4 +3,12 @@
 conf=${XDG_CONFIG_HOME:-$HOME/.config}/calcurse
 [ -e "$conf/conf" ] || { mkdir -p "$conf" && cp /usr/share/carbonian/calcurse/conf "$conf/conf"; }
 command -v calcurse >/dev/null 2>&1 || { printf 'calcurse is not installed.\n'; exec sleep infinity; }
+# calcurse refuses to start while its pid file names a live process. After a reboot that pid often
+# belongs to something else, and the pane died with "another calcurse instance is already running":
+# a pid file whose process is not calcurse goes.
+pf=${XDG_DATA_HOME:-$HOME/.local/share}/calcurse/.calcurse.pid
+if [ -s "$pf" ]; then
+	p=$(cat "$pf" 2>/dev/null)
+	[ "$(ps -o comm= -p "$p" 2>/dev/null)" = calcurse ] || rm -f "$pf"
+fi
 exec calcurse "$@"
