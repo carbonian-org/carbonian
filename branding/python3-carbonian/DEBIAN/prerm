@@ -1,0 +1,6 @@
+#!/bin/sh
+# Remove the byte-compiled files postinst made (py3clean, as dh_python3's packages do).
+set -e
+if command -v py3clean >/dev/null 2>&1; then
+  py3clean -p python3-carbonian
+fi

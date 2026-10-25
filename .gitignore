@@ -46,3 +46,14 @@ live/config/archives/*.auth.binary
 live/local.ssh.pub
 live/config/package-lists/local-ssh.list.chroot
 live/config/includes.chroot/etc/skel/.ssh/
+# made by branding/palette/gen.py into a staging copy at build time (branding/stage.sh), never
+# tracked: listed so a tree made by an older gen.py, which wrote here, does not show as dirty
+branding/carbonian-theme/usr/lib/carbonian/carbonianpalette.py
+branding/carbonian-theme/usr/lib/carbonian/panelstate.py
+branding/carbonian-theme/usr/share/carbonian/palettes/
+branding/carbonian-theme/usr/share/carbonian/theme/vtrgb
+branding/carbonian-theme/usr/share/carbonian/theme/colors.sh
+branding/carbonian-theme/usr/share/carbonian/terminals/
+branding/carbonian-theme/usr/share/carbonian/git/gitconfig
+branding/carbonian-theme/usr/share/carbonian/foot/foot.ini
+branding/carbonian-theme/usr/share/themes/Carbonian/gtk-3.0/colors.css

@@ -23,9 +23,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-sys.path.insert(0, str(REPO / 'branding' / 'palette'))
-import contrast as C                      # noqa: E402  (ratio, rgb: WCAG helper of the palette tools)
-from carbonianpalette import mix           # noqa: E402
+sys.dont_write_bytecode = True            # no __pycache__ in the library's package tree
+sys.path.insert(0, str(REPO / 'branding' / 'python3-carbonian' / 'usr' / 'lib' / 'python3' / 'dist-packages'))
+from carbonian import contrast as C        # noqa: E402  (ratio, rgb: WCAG helpers of the library)
+from carbonian.palette import mix          # noqa: E402
 
 DEFAULT_DIR = REPO / 'branding' / 'palette' / 'palettes'
 MIN_TEXT = 4.5

@@ -1,0 +1,13 @@
+Package: python3-carbonian
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: python3 (>= 3.11)
+Section: python
+Priority: optional
+Description: Carbonian's shared Python library
+ The Python package "carbonian": the palette (read a palette, render every
+ colour file the system uses from it), WCAG contrast helpers, and panelstate
+ (whether a panel is on screen, asked on the compositor's control socket).
+ Used by carbonian-palette, the palette generator, the quick settings, the
+ widgets and the palette hooks. Standard library only.

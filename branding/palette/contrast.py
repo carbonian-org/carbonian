@@ -15,7 +15,11 @@ import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LUM = lambda g: [g * 0.2126, g * 0.7152, g * 0.0722]
+sys.dont_write_bytecode = True   # no __pycache__ in the library's package tree
+sys.path.insert(0, str(HERE.parent / 'python3-carbonian' / 'usr' / 'lib' / 'python3' / 'dist-packages'))
+from carbonian.contrast import rgb, lin, lum, ratio   # noqa: E402,F401  (WCAG: the library's; vscode/ uses them from here)
+
+LUM =lambda g: [g * 0.2126, g * 0.7152, g * 0.0722]
 FILTERS = {
     'none': ([1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0]),
     'grayscale': (LUM(1) * 3, [0, 0, 0]),
@@ -26,25 +30,6 @@ FILTERS = {
 # name: (scan, period, mask, vignette)
 STYLES = {'scanlines': (0.30, 3, 0, 0), 'soft': (0.15, 2, 0, 0.20), 'crt': (0.35, 3, 0.25, 0.45),
           'aperture': (0, 3, 0.55, 0.25), 'phosphor': (0.35, 4, 0.12, 0.40)}   # the boost (phosphor 118%) is not counted: it cannot lift a ratio of dark on dark much
-
-
-def rgb(h):
-    h = h.lstrip('#')
-    return [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-
-
-def lin(c):
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def lum(c):
-    r, g, b = (lin(min(1, max(0, x))) for x in c)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def ratio(a, b):
-    la, lb = lum(a), lum(b)
-    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
 def apply_filter(c, f):
