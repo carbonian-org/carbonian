@@ -26,6 +26,17 @@ pv=$(port_vars "$1") || die "no port $1 in $PORTS_CONF"; eval "$pv"
 dsc=$(readlink -f "$2"); [ -f "$dsc" ] || die "no such dsc: $2"
 s=$(awk '/^Source:/{print $2; exit}' "$dsc"); v=$(awk '/^Version:/{print $2; exit}' "$dsc"); uv=${v#*:}
 listv() { reprepro -b $R --list-format '${version}\n' list "$1" "$2" | head -1; }
+# The source next to the binaries. Another port may have put a source of the same name in the pool
+# (the pi2 sync, or a dpkg-source run whose tarball differs only in its compression bytes): that one
+# is taken, since reprepro refuses a second file of the same name with other contents. A .dsc has
+# no Priority (and often no Section), which reprepro needs, so both are given here.
+include_source() {
+	[ "$(reprepro -b $R --list-format '${version}\n' listfilter "$P_SUITE" "\$Source (== $s), \$Architecture (== source)" | head -1)" = "$v" ] && return 0
+	local d pooled sect
+	pooled=$(find $R/pool -name "$(basename "$dsc")" | head -1); d=${pooled:-$dsc}
+	sect=$(awk '/^Section:/{print $2; exit}' "$d"); sect=${sect:-misc}
+	reprepro -b $R -S "$sect" -P optional includedsc "$P_SUITE" "$d" || echo "build.sh: the source $s $v did not go into $P_SUITE" >&2
+}
 
 case $P_BUILD in
 sbuild)
@@ -44,6 +55,7 @@ sbuild)
 			done
 		fi
 		[ $n -gt 0 ] || die "nothing built for $s $v in $out"
+		include_source
 		exit 0
 	fi
 	mkdir -p $out $B/logs/sbuild-$P_NAME

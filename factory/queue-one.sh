@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fetch source if needed, then build: native x86 gcc first, fully emulated fallback.
-p=$1; B=/srv/build; T=$B/chroots/tools
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+p=$1; B=$BUILD_ROOT; T=$B/chroots/tools
 mountpoint -q $T/src || { sudo mkdir -p $T/src && sudo mount --bind $B/src $T/src; }   # /src: our sources
 mkdir $B/locks/$p 2>/dev/null || exit 0
 mkdir -p $B/src/$p

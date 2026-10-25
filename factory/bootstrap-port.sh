@@ -74,7 +74,6 @@ build() {   # build DSC: the port's build, then into the archive (binaries and s
 	say "build $n ..."
 	if "$F/build.sh" $PORT $dsc >> $L 2>&1; then
 		locked "$F/build.sh" --publish $PORT $dsc >> $L 2>&1 || die "publish $n"
-		locked reprepro -b $R includedsc $SU $dsc >/dev/null 2>&1 || true
 		say "  OK $n"
 	else die "build $n (logs/sbuild-$PORT/$n.log)"; fi
 }
