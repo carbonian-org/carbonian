@@ -1,0 +1,95 @@
+# A notebook in the terminal, with the plots in the session
+
+Carbonian's terminal is foot, which draws sixel images, and tmux 3.8 is built with sixel, so a plot can be a
+picture in the pane, next to the text, in the palette's colours. This page compares the ways to get there, says
+which to use, and how. Code and demos: `notebook/` (README there). Tested 24/10 on the Dell, in a nested
+carbonian-shell (foot 1.21 in tmux 3.8, and foot alone), same plots in every case: a line plot with a legend, a
+scatter with a colormap, a histogram, a heatmap and a dark figure with text and grid, 1000x500 px, same seeded data.
+
+## Comparison
+
+Times are for one 1000x500 picture, matplotlib already imported, on the Dell. "Debian" means it runs with the
+Debian archive alone.
+
+| Candidate | How it looks | Speed | tmux | Dependencies | Verdict |
+|---|---|---|---|---|---|
+| 1. `plt.savefig` + `img2sixel` (libsixel) | Sharp text (Agg at the figure's dpi). libsixel's own 256-colour palette: white comes out as #f7f7f7 and gradients band (see the heatmap crop). In `jupyter console` it does not work at all: the kernel's stdout is printed as text and the escape codes are lost. | savefig 0.1 s + img2sixel 0.03 s | works as is | Debian: `libsixel-bin`; one line per plot, by hand | OK for a one-off in ipython; not for a notebook. |
+| **2. `carbonian_mplsixel`** (our backend) | Same sharpness; flat colours kept exact (every colour covering 0.2% of the pixels is pinned, the rest median-cut), so the background, grid and text keep the palette's values; smooth gradients. Fits the pane: the figure is re-rendered at a smaller dpi, never resampled. | 0.19 s (draw 0.05, quantise 0.08, encode 0.05); 0.23 s per plot in ipython | works as is (no passthrough needed with 3.8) | Debian: matplotlib, numpy (and pil for the PNG converter); 270 lines, encoder copied from carbonian-map | **Use this.** |
+| 3. `carbonian_mplstyle` (palette to matplotlib) | Figure = the terminal's background, text = ansi white, grid = `tones.line` mixed, cycle = magenta (accent), cyan, yellow, green, red, blue, then the bright ones; a `carbonian` colormap (surface, blue, accent, bright accent, white). Follows `carbonian-palette set` the next time it runs. | 0 (a dict) | n/a | stdlib; matplotlib only to apply it | **Use this** with 2; it is what makes the plots belong to the session. |
+| 4. syxel (PyPI) | Draws a figure about twice as big, scaled to the terminal's width (blurrier, does not fit a pane); 2.5 s total. | 1.4 to 2 s per plot | works | PyPI | No. Slower, no palette, no sizing control. |
+| 5. matplotlib-backend-sixel (PyPI) | Not run: needs ImageMagick's `convert`, which is not installed (installed in the venv, left alone). | not measured | not measured | PyPI + `imagemagick` | Skipped; candidate 2 does the same without ImageMagick. |
+| 6. euporie (PyPI) | A full notebook (cells, markdown, syntax colours, menus). Inline plots show as sixel; the UI took the terminal's own colours (OSC 4/10/11), so it came out amber with the amber palette without any setting. The plot is scaled into the column width, smaller than 1000 px and less sharp than 2. In tmux, scrolling leaves remnants of images (tmux redraws sixel on scroll imperfectly); plain foot was clean at first sight. | not timed closely: the whole 8-cell demo was run and drawn within 25 s of starting | works, scroll glitches | PyPI (`euporie`, pulls prompt-toolkit 3.0.53, aiohttp, jupytext ...), kernel = the Debian ipykernel | The notebook to use when a notebook UI is wanted (venv); keys: Ctrl-Enter or Ctrl-E run, Shift-Enter or Ctrl-R run and go next, menus on the top line. |
+| 7a. gnuplot `sixelgd` | Fine for line plots, thin lines and small text, no antialiasing; palette by hand (`set obj rectangle`, `lc rgb`). | 0.06 s | works | Debian `gnuplot-nox` | Good for quick data from a pipe, not a notebook. |
+| 7b. plotext (PyPI) | Text only (braille/blocks), uses ANSI colour indexes so it follows the palette by itself, but cannot match a picture. plotext 6.1.0 from PyPI is broken (no `plot`), 5.3.2 works. Not looked at in foot. | instant | works | PyPI | Fallback for a console with no sixel (the Pi's framebuffer, ssh). |
+| + ipython / jupyter console with 2 | `ipython3` and `jupyter console` both show the picture where the cell ran (the kernel writes to `/dev/tty`, so it works in the console client too). | as 2 | works | Debian: `ipython3`, `jupyter-console`, `python3-ipykernel` | **The default notebook-in-terminal.** |
+| + ggplot2 (R) with `carbonian_ggplot.py` | `theme_carbonian()` and scales generated from the palette; the geoms whose default is black are recoloured; `carbonian_sixel(TRUE)` makes a plot print as sixel (ragg PNG, then our quantiser). Looks like the matplotlib ones. | 1.6 s for R's start and the 5 plots | works | Debian `r-cran-ggplot2`, `r-cran-ragg` (37 packages, R itself) | Do it for whoever uses R. |
+| + plotnine (PyPI) | `carbonian_ggplot.use()` gives a plotnine theme and scales; it draws with matplotlib, so backend 2 shows it. | 0.2 s per plot | works | PyPI (not in Debian) | Fine in a venv. |
+
+Captures (real foot, taken with grim of a nested session): `docs/notebook/compare-line.png` (candidates 1, 2, 4
+and gnuplot), `heatmap-banding.png` (img2sixel on the left, ours on the right), `palettes-amber-ocean.png`,
+`ggplot.png`, `ipython-console-euporie.png`.
+
+## Recommendation
+
+For plots in the session, use candidate 2 with candidate 3: `MPLBACKEND=module://carbonian_mplsixel` and
+`carbonian_mplstyle.use()` in `ipython3` or `jupyter console`. It is the sharpest, the fastest, the only one that
+keeps the palette's exact colours through the quantisation, fits the pane, and needs nothing outside Debian.
+When someone wants a notebook file with cells, euporie in a venv works and follows the palette by itself, at the
+price of a smaller, softer picture and PyPI. R and plotnine users get the same through `carbonian_ggplot.py`.
+
+## Commands
+
+```sh
+# once: the packages (a metapackage should Recommend them, see below)
+sudo apt install ipython3 jupyter-console python3-matplotlib python3-numpy python3-pil libsixel-bin
+
+export PYTHONPATH=/usr/lib/carbonian/notebook:$PYTHONPATH       # the packages will put it there; today carbonian/notebook
+MPLBACKEND=module://carbonian_mplsixel ipython3
+>>> import numpy as np, matplotlib.pyplot as plt, carbonian_mplstyle
+>>> carbonian_mplstyle.use()                       # the system palette; use('amber') or use('/x/y.toml') for another
+>>> x = np.linspace(0, 12, 300); plt.plot(x, np.sin(x), label='sin'); plt.legend(); plt.show()
+
+MPLBACKEND=module://carbonian_mplsixel jupyter console           # the same in the console client
+python3 carbonian_mplstyle.py --install                          # ~/.config/matplotlib/stylelib/carbonian.mplstyle: plt.style.use('carbonian')
+CARBONIAN_MPLSIXEL_STYLE=auto MPLBACKEND=module://carbonian_mplsixel python3 plot.py   # style on import
+
+# ggplot2 in R
+python3 carbonian_ggplot.py --install            # ~/.config/carbonian/ggplot.R; ~/.Rprofile: source("~/.config/carbonian/ggplot.R"); carbonian_sixel(TRUE)
+# plotnine (venv): pip install plotnine; MPLBACKEND=module://carbonian_mplsixel python3 notebook/demo_plotnine.py
+
+# a notebook UI (a throw-away venv; PyPI)
+python3 -m venv --system-site-packages ~/.venvs/euporie && ~/.venvs/euporie/bin/pip install euporie
+~/.venvs/euporie/bin/euporie-notebook --graphics sixel --run notebook/demo.ipynb
+```
+
+`carbonian-palette set NAME` changes the terminal at once; regenerate the style (`--install`) or call `use()`
+again in a new session to follow it. Each demo (`demo.py`, `demo.R`, `demo_plotnine.py`, `demo.ipynb`) draws the five
+plots; `demo.py --style carbonian --palette ocean` shows another palette without touching the system's.
+
+## Known limits
+
+- Sixel is 256 colours at most and no dithering here: gradients of a few thousand distinct colours are smooth
+  enough in the demo, photographs are not the aim.
+- The picture is sized when it is drawn (to the pane's pixels, minus two rows); it does not follow a later
+  resize of the pane, and it scrolls with the text like any sixel. tmux keeps it only while it is in its history.
+- The terminal has to answer sixel: foot, and tmux 3.8 as built here. `allow-passthrough` is off in Carbonian and
+  is not needed; `CARBONIAN_MPLSIXEL_PASSTHROUGH=yes` wraps the data for a tmux that lacks sixel but allows it.
+  There is no `clear` in a fresh Carbonian install (ncurses-bin is missing: zsh's command-not-found suggests it);
+  Ctrl-L does the job.
+- `plt.show()` prints every open figure and closes it, like an inline backend; there is no interactive window.
+- euporie: scrolling in tmux leaves image remnants; its plots are scaled to the column, so use `figure.figsize`
+  to match. The kernel runs the system Python, so `PYTHONPATH` must reach `carbonian_mplstyle`.
+- `jupyter console` + `img2sixel` in a cell does not work (the console prints the kernel's text stream): use the
+  backend, which writes to `/dev/tty`.
+- The palette's magenta is the accent in every palette; on mono palettes (amber) the cycle's lines differ only in
+  lightness, as the palette's colours do. Not verified: the Pi (it is frozen; numpy and matplotlib exist for armhf
+  in Debian but the speed was not measured), another terminal than foot, kitty graphics.
+
+## Debian packages for a metapackage (not edited here)
+
+Recommends of a `carbonian-notebook` (or `carbonian-desktop`): `ipython3`, `jupyter-console`, `python3-ipykernel`,
+`python3-matplotlib`, `python3-numpy`, `python3-pil`, `libsixel-bin`. Suggests: `python3-scipy`, `python3-pandas`,
+`gnuplot-nox`, `r-cran-ggplot2`, `r-cran-ragg` (R, large), `visidata` (not tried). Not in Debian, left to a venv:
+`euporie`, `plotnine`, `syxel`, `matplotlib-backend-sixel`, `plotext`. The `notebook/` files go to
+`/usr/lib/carbonian/notebook` (they are plain Python modules; the backend and the style are stdlib + numpy +
+matplotlib), with `demo*` in `/usr/share/doc`.
