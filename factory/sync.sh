@@ -1,43 +1,75 @@
 #!/bin/bash
 # factory/sync.sh: the factory follows carbonian-org (pull model, nothing inbound).
 #
-# Every ~10 minutes (Windows task "Carbonian factory sync"): pull the four repositories in
-# ~/src, then build and publish whatever is not in the archive yet, for both archives:
-#   shell repo   carbonian-shell, -notify, -tray, -gears: the version in debian/changelog
-#   carbonian    branding (theme, splash, release, desktop...): build.sh and build-x86.sh, which
-#                skip what is published
-#   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by
-#                apply-patches.sh, for the Pi (queue-one.sh) and x86 (build-amd64.sh)
-# Frozen Pi: while $S/freeze-pi exists, nothing is compiled for armhf (the shell repository's
-# sources, packaging patches); x86 goes on. The arch-all branding still enters carbonian-pi2, since
-# build-x86.sh takes it from there; the Pi itself stops following (its carbonian-sync timer off).
+# Every ~10 minutes (Windows task "Carbonian factory sync"): pull the four repositories in ~/src,
+# then build and publish whatever is not in the archive yet, for every port of factory/ports.conf
+# (pi2, x86, arm64, riscv64...; see README.md, "Ports"):
+#   shell repo   carbonian-shell, -notify, -tray, -gears (and carbonian's devtools): the version in
+#                debian/changelog, built with factory/build.sh <port> <dsc>
+#   carbonian    branding (theme, splash, release, desktop...), per port when the repository moved:
+#                branding/build.sh for pi2 (it builds the arch-all packages), branding/publish-port.sh
+#                <port> for the others; both skip what is published
+#   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by apply-patches.sh,
+#                for the ports whose architecture patches/<source>/ARCHES names (default: armhf amd64)
+# Each phase builds port by port, in ports.conf order, so a slow emulated port comes after x86.
+# A frozen port (ports.conf: frozen yes) gets nothing compiled; its branding is still published.
+# A port being bootstrapped (factory/bootstrap-port.sh: $S/bootstrap-<port> exists), or whose suite
+# is not made yet, is skipped whole, and a bootstrapping port's sbuilds do not hold the sync back.
 # Before building, factory/doctor.sh checks the factory's health and raises an inbox entry for a
-# check that keeps failing. A run with nothing new takes seconds. A failure is remembered with its version and not tried
-# again until the version changes. Status: /srv/build/sync/status.txt, also published next to the
-# archive (deb.carbonian.org/status.txt). Log: /srv/build/logs/sync.log
+# check that keeps failing. A run with nothing new takes seconds. A failure is remembered with its
+# version, per port, and not tried again until the version changes. Status: /srv/build/sync/status.txt,
+# also published next to the archive (deb.carbonian.org/status.txt). Log: /srv/build/logs/sync.log
+#
+# SYNC_DRY_RUN=1 sync.sh: no pull, no lock, no doctor tracking, nothing built, staged, published or
+# written under $S: it prints what this run would build, to stdout.
 set -uo pipefail
+F=$(dirname "$(readlink -f "$0")"); . "$F/ports.sh"
+C=$(dirname "$F")   # the carbonian repository these scripts come from (~/src/carbonian when live)
 B=/srv/build; R=$B/carbonian/repo; S=$B/sync; mkdir -p $S
+DRY=${SYNC_DRY_RUN:-0}
 export GNUPGHOME=$B/carbonian/gnupg
-exec 9> $S/.lock; flock -n 9 || exit 0
-exec >> $B/logs/sync.log 2>&1
-mountpoint -q $B/chroots/tools/src || sudo mount --bind $B/src $B/chroots/tools/src
-pgrep -x sbuild >/dev/null && { echo "$(date -Is) an sbuild is running (another session?): next time"; exit 0; }
+if [ $DRY = 1 ]; then
+	echo "=== dry run ($(date -Is)), ports from $PORTS_CONF"
+else
+	exec 9> $S/.lock; flock -n 9 || exit 0
+	exec >> $B/logs/sync.log 2>&1
+fi
+mountpoint -q $B/chroots/tools/src || { [ $DRY = 1 ] || sudo mount --bind $B/src $B/chroots/tools/src; }
 
-st=$S/status.new; : > $st
-PI_FROZEN=0; [ -e $S/freeze-pi ] && PI_FROZEN=1
+# the ports
+declare -A SUITE ARCH BUILD FROZEN BRANDING CHROOT
+PORTS=()
+while read -r n su a ch ba bu aa fr br cr pl; do
+	PORTS+=($n); SUITE[$n]=$su; ARCH[$n]=$a; CHROOT[$n]=$ch; BUILD[$n]=$bu; FROZEN[$n]=$fr; BRANDING[$n]=$br
+done < <(port_table)
+# a port is skipped whole while it is bootstrapped, or before (its suite not made yet)
+booting() { [ -e $S/bootstrap-$1 ] || ! grep -qx "Codename: ${SUITE[$1]}" $R/conf/distributions; }
+
+# an sbuild running (another session?) holds the sync back, unless it is a bootstrapping port's
+for pid in $(pgrep -x sbuild); do
+	cl=" $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null) "; mine=0
+	for p in "${PORTS[@]}"; do booting $p && case "$cl" in *" -c ${CHROOT[$p]%.tar} "*) mine=1 ;; esac; done
+	[ $mine = 1 ] && continue
+	if [ $DRY = 1 ]; then echo "(an sbuild is running: a real run would stop here)"
+	else echo "$(date -Is) an sbuild is running (another session?): next time"; exit 0; fi
+done
+
+st=$S/status.new; [ $DRY = 1 ] && st=/dev/null; : > $st
 say() { echo "$*"; echo "$*" >> $st; }
 failed() { [ "$(cat $S/failed.$1 2>/dev/null)" = "$2" ]; }
-fail() { echo "$2" > $S/failed.$1; say "FAIL $1 $2 ($3)"; }
-listv() { reprepro -b $R --list-format '${version}\n' list "$1" "$2" | head -1; }
+fail() { [ $DRY = 1 ] || echo "$2" > $S/failed.$1; say "FAIL $1 $2 ($3)"; }
 srcv() { reprepro -b $R --list-format '${version}\n' -T dsc list "$1" "$2" | head -1; }
 did=0
 
-for r in carbonian shell packaging website; do
-	# the factory's clones are not edited by hand: the builds rewrite tracked files (palette/gen.py's
-	# colors.sh, lb clean's live/.lock), and a modified tracked file blocks every pull after it
-	git -C ~/src/$r checkout -q -- . 2>/dev/null || true
-	git -C ~/src/$r pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
-done
+if [ $DRY = 1 ]; then echo "(no pull: the clones as they are)"
+else
+	for r in carbonian shell packaging website; do
+		# the factory's clones are not edited by hand: the builds rewrite tracked files (palette/gen.py's
+		# colors.sh, lb clean's live/.lock), and a modified tracked file blocks every pull after it
+		git -C ~/src/$r checkout -q -- . 2>/dev/null || true
+		git -C ~/src/$r pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
+	done
+fi
 heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C ~/src/$r log --format=%h -1)"; done)"
 
 # the doctor (factory/doctor.sh), right after the pull and before any build, so a clone that is
@@ -45,90 +77,122 @@ heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(g
 # counts failures in a row in $S/doctor.state and, at the 3rd, appends one entry to the control
 # repository's inbox/pc.md and pushes it. Its lines go to the log as "doctor: ...", never as
 # "FAIL ..." (the doctor's synclog check reads those).
-dskip=nas; [ -n "$(find $S/doctor.nas-stamp -mmin -60 2>/dev/null)" ] || { dskip=; touch $S/doctor.nas-stamp; }
-DOCTOR_SKIP="$dskip" DOCTOR_NOFETCH=1 DOCTOR_STRICT_HEAD=1 timeout 300 "$(dirname "$(readlink -f "$0")")/doctor.sh" --track > $S/doctor.out 2>&1
-echo "doctor: $(grep -c '^ok ' $S/doctor.out) ok, $(grep -c '^FAIL ' $S/doctor.out) failing"
-grep -E '^(FAIL |doctor: )' $S/doctor.out | sed 's/^FAIL /doctor: FAIL /'
+if [ $DRY = 1 ]; then
+	echo "doctor (not tracked): $(DOCTOR_SKIP=nas DOCTOR_NOFETCH=1 timeout 300 "$F/doctor.sh" | grep -E '^FAIL ' | tr '\n' ' ')"
+	DOUT=/dev/null
+else
+	dskip=nas; [ -n "$(find $S/doctor.nas-stamp -mmin -60 2>/dev/null)" ] || { dskip=; touch $S/doctor.nas-stamp; }
+	DOCTOR_SKIP="$dskip" DOCTOR_NOFETCH=1 DOCTOR_STRICT_HEAD=1 timeout 300 "$F/doctor.sh" --track > $S/doctor.out 2>&1
+	echo "doctor: $(grep -c '^ok ' $S/doctor.out) ok, $(grep -c '^FAIL ' $S/doctor.out) failing"
+	grep -E '^(FAIL |doctor: )' $S/doctor.out | sed 's/^FAIL /doctor: FAIL /'
+	DOUT=$S/doctor.out
+fi
 
+for p in "${PORTS[@]}"; do
+	if [ -e $S/bootstrap-$p ]; then say "port $p: bootstrap not finished ($S/bootstrap-$p: $(head -c 200 $S/bootstrap-$p)): skipped"
+	elif booting $p; then say "port $p: no suite ${SUITE[$p]} yet (factory/bootstrap-port.sh $p): skipped"; fi
+done
+
+published() {   # published <port> <source> <version>: that source's build is in the port's suite
+	case ${BUILD[$1]} in
+		queue-one) [ "$(srcv ${SUITE[$1]} $2)" = "$3" ] ;;
+		*) [ -n "$(reprepro -b $R --list-format '${version}\n' listfilter ${SUITE[$1]} "\$Source (== $2), \$Version (% $3*)" | head -1)" ] ;;
+	esac
+}
+compiles() { [ "${FROZEN[$1]}" != yes ] && ! booting $1; }   # compiles <port>: the sync builds for it
 stage_src() {   # stage_src <source> <dsc dir>: the new source in the factory, the old ones aside
 	local d=$B/src/$1; mkdir -p $d/old
 	mv $d/*.dsc $d/*.tar.* $d/*.diff.gz $d/*.debian.tar.* $d/old/ 2>/dev/null || true
 	cp $2/$1_*.dsc $2/$1_*.tar.* $d/ 2>/dev/null; rmdir $B/locks/$1 2>/dev/null || true
 }
-build_both() {   # build_both <source> <version>: armhf (factory) and amd64 (WSL), then publish
-	local s=$1 v=$2 dsc
-	[ $PI_FROZEN = 1 ] && ONLY_PI=0
-	dsc=$(ls $B/src/$s/*.dsc | head -1)
-	if [ "${ONLY_PI:-1}" = 1 ] && [ "$(srcv carbonian-pi2 $s)" != "$v" ]; then
-		$B/mirror-add-bd.sh "$dsc" >/dev/null 2>&1
-		if $B/queue-one.sh $s; then
-			$B/publish.sh
-			# the rename: at the same Debian base +carbonian sorts below +obsian, and reprepro kept
-			# the old binary; the new build takes its place (the Pi follows: pin 1001)
-			for d in $(ls $B/work/*_"${v#*:}"*_armhf.deb 2>/dev/null | grep -v dbgsym); do
-				pk=$(dpkg-deb -f $d Package)
-				case "$(listv carbonian-pi2 $pk)" in *+obsian*) reprepro -b $R remove carbonian-pi2 $pk >/dev/null; reprepro -b $R includedeb carbonian-pi2 $d >/dev/null && say "replaced $pk's +obsian build" ;; esac
-			done
-			say "built $s $v for pi2"; did=1
-		else fail $s-pi2 $v "armhf build: $B/logs/$s.log"; fi
-	fi
-	if [ "${ONLY_X86:-1}" = 1 ] && [ -z "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s), \$Version (% $v*)" | head -1)" ]; then
-		dsc=$(ls $B/src/$s/*.dsc | head -1)
-		if $B/build-amd64.sh "$dsc" >/dev/null; then
-			for d in $(ls $B/work-x86/*_"${v#*:}"_amd64.deb 2>/dev/null | grep -v dbgsym); do reprepro -b $R includedeb carbonian-x86 "$d"; done
-			say "built $s $v for x86"; did=1
-		else fail $s-x86 $v "amd64 build: $B/logs/sbuild-x86/"; fi
+build_port() {   # build_port <port> <source> <version> <dsc>: build, then publish
+	local p=$1 s=$2 v=$3 dsc=$4 line
+	failed $s-$p $v && { say "skip $s $v for $p (failed before)"; return; }
+	if [ $DRY = 1 ]; then say "would build $s $v for $p"; return; fi
+	if "$F/build.sh" $p "$dsc" >/dev/null; then
+		while read -r line; do say "$line"; done < <("$F/build.sh" --publish $p "$dsc" 2>&1 | grep -E '^(replaced|build\.sh:)')
+		say "built $s $v for $p"; did=1
+	else
+		case ${BUILD[$p]} in queue-one) fail $s-$p $v "${ARCH[$p]} build: $B/logs/$s.log" ;;
+		*) fail $s-$p $v "${ARCH[$p]} build: $B/logs/sbuild-$p/" ;; esac
 	fi
 }
+build_todo() {   # build_todo: the todo list's builds, port by port in ports.conf order
+	local p t s v
+	for p in "${PORTS[@]}"; do
+		for t in "${todo[@]}"; do
+			set -- $t; s=$1; v=$2; shift 2
+			case " $* " in *" $p "*) build_port $p $s $v "$(ls $B/src/$s/*_${v#*:}.dsc 2>/dev/null | head -1)" ;; esac
+		done
+	done
+}
 
-# 1. native sources, one per directory: the shell repository's, and carbonian's devtools
+# 1. native sources, one per directory: the shell repository's, and carbonian's devtools.
+# The sources first (dpkg-source, staged once), then the builds port by port.
+todo=()   # "<source> <version> <port>..."
 for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
 	repo=${rd%%/*}; dir=${rd#*/}
 	c=~/src/$repo/$dir/debian/changelog; [ -f $c ] || continue
 	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
 	failed $s $v && { say "skip $s $v (failed before)"; continue; }
-	{ [ $PI_FROZEN = 1 ] || [ "$(srcv carbonian-pi2 $s)" = "$v" ]; } && [ "$(listv carbonian-x86 $s)" = "$v" ] && continue
+	need=""; for p in "${PORTS[@]}"; do compiles $p && ! published $p $s $v && need="$need $p"; done
+	[ -n "$need" ] || continue
+	if [ $DRY = 1 ]; then todo+=("$s $v$need"); continue; fi
 	w=$(mktemp -d); git -C ~/src/$repo archive HEAD $dir | tar x -C $w
-	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; build_both $s $v
+	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; todo+=("$s $v$need")
 	else fail $s $v "dpkg-source"; fi
 	rm -rf $w
 done
+build_todo
 
-# 2. branding: when the carbonian repository moved
-h=$(git -C ~/src/carbonian rev-parse HEAD)
-if [ "$(cat $S/branding.head 2>/dev/null)" != "$h" ]; then
-	if (cd ~/src/carbonian && sh branding/build.sh >/dev/null 2>&1 && sh branding/build-x86.sh >/dev/null 2>&1); then
-		echo $h > $S/branding.head; say "branding at ${h:0:7}: built what was new"; did=1
-	else say "FAIL branding at ${h:0:7}"; fi
-fi
+# 2. branding: for each port, when the carbonian repository moved since that port's last branding
+h=$(git -C $C rev-parse HEAD)
+for p in "${PORTS[@]}"; do
+	booting $p && continue
+	[ "$(cat $S/branding.head.$p 2>/dev/null)" = "$h" ] && continue
+	case ${BRANDING[$p]} in
+		build.sh) cmd="sh branding/build.sh" ;;
+		publish-port) cmd="sh branding/publish-port.sh $p" ;;
+		*) say "FAIL branding $p: unknown publisher ${BRANDING[$p]}"; continue ;;
+	esac
+	if [ $DRY = 1 ]; then say "would run branding for $p at ${h:0:7} ($cmd; last at $(cut -c1-7 $S/branding.head.$p 2>/dev/null || echo never))"; continue; fi
+	if (cd $C && $cmd >/dev/null 2>&1); then
+		echo $h > $S/branding.head.$p; say "branding for $p at ${h:0:7}: built what was new"; did=1
+	else say "FAIL branding $p at ${h:0:7}"; fi
+done
 
 # 3. packaging: Debian sources with Carbonian's patches
+todo=()
 for P in ~/src/packaging/patches/*/; do
 	s=$(basename $P); [ -f $P/REVISION ] || continue
 	case $s in *-0.18) continue ;; esac   # kept aside, not built
 	rev=$(cat $P/REVISION); tag=+carbonian$rev
 	arches=$(cat $P/ARCHES 2>/dev/null || echo "armhf amd64")
 	has() { echo "$1" | grep -qE "\+(carbonian|obsian)$rev(\+|$)"; }   # +obsian<N>: before the rename
-	need_pi=0; need_x86=0
-	case " $arches " in *" armhf "*) has "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-pi2 "\$Source (== $s)" | head -1)" || need_pi=1 ;; esac
-	case " $arches " in *" amd64 "*) has "$(reprepro -b $R --list-format '${version}\n' listfilter carbonian-x86 "\$Source (== $s)" | head -1)" || need_x86=1 ;; esac
-	[ $PI_FROZEN = 1 ] && need_pi=0
-	[ $need_pi = 0 ] && [ $need_x86 = 0 ] && continue
+	need=""
+	for p in "${PORTS[@]}"; do
+		compiles $p || continue
+		case " $arches " in *" ${ARCH[$p]} "*) ;; *) continue ;; esac
+		has "$(reprepro -b $R --list-format '${version}\n' listfilter ${SUITE[$p]} "\$Source (== $s)" | head -1)" || need="$need $p"
+	done
+	[ -n "$need" ] || continue
 	failed $s $tag && { say "skip $s $tag (failed before)"; continue; }
+	if [ $DRY = 1 ]; then todo+=("$s ?$tag$need"); continue; fi
 	# the source: fetched and patched by the factory's own scripts (queue-one.sh does both for armhf)
 	rmdir $B/locks/$s 2>/dev/null || true
 	mkdir -p $B/src/$s
 	ls $B/src/$s/*.dsc $B/src/$s/unpatched/*.dsc >/dev/null 2>&1 || sudo chroot $B/chroots/tools sh -c "cd /src/$s && apt-get source --only-source --download-only -q $s" >/dev/null 2>&1
-	if ! $B/apply-patches.sh $s >/dev/null 2>&1; then fail $s $tag "apply-patches"; continue; fi
+	if ! "$F/apply-patches.sh" $s >/dev/null 2>&1; then fail $s $tag "apply-patches"; continue; fi
 	v=$(awk '/^Version:/{print $2}' $(ls $B/src/$s/*$tag.dsc | head -1))
-	ONLY_PI=$need_pi ONLY_X86=$need_x86 build_both $s $v
+	todo+=("$s $v$need")
 done
+build_todo
 
-[ $PI_FROZEN = 1 ] && say "the Pi (armhf) is frozen: $S/freeze-pi"
+for p in "${PORTS[@]}"; do [ "${FROZEN[$p]}" = yes ] && say "port $p is frozen (factory/ports.conf): nothing compiled for it"; done
+if [ $DRY = 1 ]; then echo "=== dry run done"; exit 0; fi
 [ -s $st ] || say "nothing new"
-{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; grep '^FAIL ' $S/doctor.out | sed 's/^/doctor: /'; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
+{ echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; grep '^FAIL ' $DOUT | sed 's/^/doctor: /'; echo; echo "previous runs: /srv/build/logs/sync.log"; } > $S/status.txt
 rm -f $st
-[ $did = 1 ] || [ ! -f $S/published.status ] || cmp -s $S/status.txt $S/published.status || true
 rsync -a $S/status.txt carbonian-nas:carbonian/www/carbonian/status.txt 2>/dev/null && cp $S/status.txt $S/published.status
 [ $did = 1 ] && rsync -a --delete $R/dists $R/pool carbonian-nas:carbonian/www/carbonian/
 echo "=== $(date -Is) sync done (did=$did)"

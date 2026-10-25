@@ -1,0 +1,28 @@
+# What carbonian-desktop adds on a riscv64 machine (carbonian-riscv64): RISC-V boards and notebooks
+# on Debian's own riscv64 kernel. For now the same backends and extras as arm64 (platform-arm64).
+network-manager      # Wi-Fi and airplane mode (nmcli)
+rfkill
+pipewire             # sound (wpctl), with the PulseAudio and ALSA routes apps expect
+pipewire-pulse
+wireplumber
+pulsemixer           # the volume tile's terminal app
+brightnessctl        # a laptop's backlight
+power-profiles-daemon
+upower               # the battery
+podman               # containers, rootless and without a daemon
+uidmap
+passt
+yad                  # dialogs for scripts (GTK 3, in the Carbonian theme)
+wpasupplicant        # Wi-Fi needs it: network-manager only recommends it
+iw
+systemd-timesyncd    # the clock from the network
+alsa-ucm-conf        # sound profiles (UCM)
+rtkit                # real-time scheduling for PipeWire
+brightness-udev      # the backlight writable by the seat's user
+apparmor
+locales
+zstd
+psmisc
+rsync
+uuid-runtime
+xdg-user-dirs

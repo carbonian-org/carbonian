@@ -38,7 +38,9 @@ This repository is the distribution itself. Its siblings:
 ## Building
 
 - **PC (amd64):** the compositor and the other C packages build with `dpkg-buildpackage` from
-  the shell repository; `branding/build-x86.sh` publishes the layer to the `carbonian-x86` suite.
+  the shell repository; `branding/publish-port.sh x86` publishes the layer to the `carbonian-x86` suite.
+- **Ports:** every suite (pi2, x86, arm64, riscv64) is one line of `factory/ports.conf`; see
+  `factory/README.md`, "Ports".
 - **Raspberry Pi 2 (armhf):** `factory/` rebuilds the base and the Carbonian packages for the
   Cortex-A7 into `carbonian-pi2`; see `docs/decisions.md`.
 - **Live ISO:** `cd live && sudo ./build.sh`.

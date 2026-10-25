@@ -17,7 +17,7 @@
 # Overrides (for tests and odd setups), all optional:
 #   DOCTOR_SKIP        names of checks not to run, e.g. "nas synclog"
 #   DOCTOR_CACHE       sbuild tarball directory (~/.cache/sbuild)
-#   DOCTOR_TARBALLS    tarball names ("trixie-amd64.tar trixie-armhf.tar trixie-arm64.tar")
+#   DOCTOR_TARBALLS    tarball names (default: the chroot field of factory/ports.conf)
 #   DOCTOR_CLONES      clone paths (~/src/{carbonian,shell,packaging,website})
 #   DOCTOR_NOFETCH=1   do not fetch; compare with the remote-tracking branch as it is
 #   DOCTOR_STRICT_HEAD=1  a clone behind its upstream is a failure (right after the sync's pull)
@@ -33,7 +33,9 @@ B=/srv/build
 export GNUPGHOME=${GNUPGHOME:-$B/carbonian/gnupg}
 SKIP=" ${DOCTOR_SKIP:-} "
 CACHE=${DOCTOR_CACHE:-$HOME/.cache/sbuild}
-TARBALLS=${DOCTOR_TARBALLS:-trixie-amd64.tar trixie-armhf.tar trixie-arm64.tar}
+# the chroot field of every port in factory/ports.conf, next to this script
+TARBALLS=${DOCTOR_TARBALLS:-$(awk '!/^[[:space:]]*(#|$)/{printf "%s ", $4}' "$(dirname "$(readlink -f "$0")")/ports.conf" 2>/dev/null)}
+TARBALLS=${TARBALLS:-trixie-amd64.tar trixie-armhf.tar trixie-arm64.tar}
 CLONES=${DOCTOR_CLONES:-$HOME/src/carbonian $HOME/src/shell $HOME/src/packaging $HOME/src/website}
 MIN_GB=${DOCTOR_MIN_GB:-20}
 URL=${DOCTOR_URL:-http://127.0.0.1:8089/carbonian.asc}
