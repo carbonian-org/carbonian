@@ -46,6 +46,11 @@ It opens full screen, in a space of its own.
 .TP
 .B console
 It starts minimized, in its pane's console.
+.TP
+.B keys
+The app keeps Ctrl+B (the tmux prefix) for itself while it has the keyboard. Alt+key stays tmux's.
+This is not a one-time action: it is checked at each key, and it does not stop another rule from
+matching the window.
 .PP
 A line that does not parse is ignored.
 .SH FILES
@@ -56,6 +61,7 @@ A line that does not parse is ignored.
 .nf
 rule mpv fullscreen
 rule gimp* space
+rule code keys
 rule title:*Picture\-in\-Picture* console
 .fi
 .SH SEE ALSO
