@@ -83,6 +83,9 @@ os() {
 			fix "systemd=true in /etc/wsl.conf" sh -c 'printf "[boot]\nsystemd=true\n" | sudo tee -a /etc/wsl.conf >/dev/null'; fi
 	fi
 	[ "$B" = /srv/build ] || info "BUILD_ROOT=$B (the WSL default is /srv/build)"
+	_d=$(dirname "$B"); while [ "$_d" != / ]; do
+		[ -e "$_d" ] && ! find "$_d" -maxdepth 0 -perm -o+x | grep -q . && { miss "$_d is not traversable (o+x): sbuild's unshare builds cannot reach $B"; break; }
+		_d=$(dirname "$_d"); done
 	if sudo -n true 2>/dev/null; then ok "sudo without a password"
 	else manual "sudo without a password: echo '$USER ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-$USER-nopasswd"; fi
 }

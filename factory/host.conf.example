@@ -10,9 +10,9 @@
 #      which rebuild.sh installs and enables).
 HOST_KIND=wsl
 
-# The build disk. Only /srv/build works for a live factory today: sync.sh, build*.sh,
-# branding/*.sh, factory/sbuildrc and the other factory scripts still name it. Another value is
-# for tests (rebuild.sh --check against a scratch tree).
+# The build disk. Every factory script and factory/sbuildrc read it. Every directory above it must be
+# traversable by others (o+x): sbuild's unshare builds run under subuid-mapped ids, so a BUILD_ROOT
+# inside a mode-700 home fails at once. /srv/... or /var/tmp/... work.
 BUILD_ROOT=/srv/build
 
 # The clone of the control repository (github.com/orianbsilva/carbonian-control, private):
