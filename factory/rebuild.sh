@@ -82,7 +82,7 @@ os() {
 		else miss "systemd=true in /etc/wsl.conf [boot] (then wsl --shutdown)"
 			fix "systemd=true in /etc/wsl.conf" sh -c 'printf "[boot]\nsystemd=true\n" | sudo tee -a /etc/wsl.conf >/dev/null'; fi
 	fi
-	[ "$B" = /srv/build ] || info "BUILD_ROOT=$B: sync.sh, build*.sh, branding/*.sh, sbuildrc and other factory scripts still use /srv/build (tests only)"
+	[ "$B" = /srv/build ] || info "BUILD_ROOT=$B (the WSL default is /srv/build)"
 	if sudo -n true 2>/dev/null; then ok "sudo without a password"
 	else manual "sudo without a password: echo '$USER ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/90-$USER-nopasswd"; fi
 }
@@ -102,6 +102,8 @@ system() {
 	if grep -q "^$USER:" /etc/subuid 2>/dev/null && grep -q "^$USER:" /etc/subgid 2>/dev/null; then ok "subuid/subgid for $USER (sbuild unshare)"
 	else miss "subuid/subgid for $USER"; fix "subuid/subgid" sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"; fi
 	if id -nG | tr ' ' '\n' | grep -qx sbuild; then ok "$USER in group sbuild"
+	elif grep -Eq '^\s*\$chroot_mode\s*=\s*.unshare.' "$R/factory/sbuildrc" 2>/dev/null; then
+		info "$USER not in group sbuild: not needed, sbuildrc uses the unshare chroot mode (a new login picks up sbuild-adduser)"
 	else miss "$USER in group sbuild"; fix "group sbuild" sudo usermod -aG sbuild "$USER"; fi
 	local a
 	for a in arm aarch64 riscv64; do
@@ -264,7 +266,7 @@ services() {
 	for port in 8088/Packages 8089/carbonian.asc; do
 		curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:$port && ok "http://127.0.0.1:$port answers" || bad "http://127.0.0.1:$port does not answer"
 	done
-	systemctl is-active -q apt-cacher-ng 2>/dev/null && info "apt-cacher-ng runs (cache /srv/build/apt-cache, last written 13/10): nothing in the factory uses it; rebuild does not install it"
+	systemctl is-active -q apt-cacher-ng 2>/dev/null && info "apt-cacher-ng runs (cache $B/apt-cache, last written 13/10): nothing in the factory uses it; rebuild does not install it"
 }
 
 # --- 6. chroots ----------------------------------------------------------------------------
