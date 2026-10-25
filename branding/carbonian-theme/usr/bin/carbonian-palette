@@ -14,6 +14,11 @@ made in /var/lib/carbonian/palette: the console (vtrgb, also the boot splash), t
 the login screen (palette), foot, tmux, btop, vim and neovim, the GTK theme. What runs is
 refreshed at once: the consoles, every terminal on a tmux session, the compositor; programs
 that read their colours at start (btop, GTK apps) take them the next time they start.
+
+Hooks, for the programs that cannot follow by themselves (VS Code, say): every executable file in
+/etc/carbonian/palette.d and in ~/.config/carbonian/palette.d (the user's of the same name wins)
+is run, in name order, as each user who has a session, with the palette's name as its argument and
+in CARBONIAN_PALETTE. They run in the background, 30 s at most each, and a failure is ignored.
 """
 import glob, socket
 import os
@@ -122,6 +127,7 @@ def refresh(pal):
             told.add(os.stat(path).st_uid)
         except OSError:
             pass
+    run_hooks(current(), told)
     sig = signal.SIGRTMIN + 3
     for d in glob.glob('/proc/[0-9]*'):
         try:
@@ -130,6 +136,31 @@ def refresh(pal):
                 if handles(pid, sig):
                     os.kill(pid, sig)
         except (OSError, ValueError):
+            pass
+
+
+def run_hooks(name, uids):
+    """palette.d: what follows the palette for programs that do not read it themselves."""
+    for uid in uids:
+        try:
+            pw = pwd.getpwuid(uid)
+        except KeyError:
+            continue
+        found = {}
+        for d in ('/etc/carbonian/palette.d', f'{pw.pw_dir}/.config/carbonian/palette.d'):
+            for path in glob.glob(d + '/*'):
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    found[os.path.basename(path)] = path   # the user's overrides the system's
+        env = {'HOME': pw.pw_dir, 'USER': pw.pw_name, 'LOGNAME': pw.pw_name, 'PATH': '/usr/local/bin:/usr/bin:/bin',
+               'XDG_RUNTIME_DIR': f'/run/user/{uid}', 'CARBONIAN_PALETTE': name}
+        if not found:
+            continue
+        script = 'n=$1; shift; for f; do timeout 30 "$f" "$n" </dev/null >/dev/null 2>&1; done'
+        try:
+            subprocess.Popen(['/usr/sbin/runuser', '-u', pw.pw_name, '--', 'sh', '-c', script, 'sh', name] +
+                             [found[b] for b in sorted(found)], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
             pass
 
 

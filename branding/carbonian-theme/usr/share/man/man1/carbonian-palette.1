@@ -39,6 +39,18 @@ Make the files from the chosen palette again and refresh what runs.
 Needs root; the package scripts call it after an upgrade.
 .B \-\-quiet
 silences it.
+.SH HOOKS
+For programs that cannot follow the palette by themselves, every executable file in
+.I /etc/carbonian/palette.d
+and in
+.I ~/.config/carbonian/palette.d
+(a user's file of the same name wins) is run after the palette is applied. They run in name order,
+as each user who has a session, in the background and 30 seconds at most each; a failure is ignored.
+The palette's name is the first argument and
+.B CARBONIAN_PALETTE.
+An example for VS Code is
+.I vscode/palette\-hook.sh
+in the carbonian repository.
 .SH FILES
 .TP
 .I /usr/share/carbonian/palettes/*.toml
