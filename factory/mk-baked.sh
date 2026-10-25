@@ -1,9 +1,10 @@
 #!/bin/bash
 # Build the baked sbuild chroot tarball: local mirror only, common build-deps preinstalled,
 # unsafe-io dpkg, Cortex-A7 buildflags, native x86-64 cross gcc wrappers.
-exec > /srv/build/logs/baked.log 2>&1
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+exec > $BUILD_ROOT/logs/baked.log 2>&1
 set -ex
-B=/srv/build; C=$B/tmp/baked; OUT=$B/chroots/raspbian-trixie-armhf-baked.tar
+B=$BUILD_ROOT; C=$B/tmp/baked; OUT=$B/chroots/raspbian-trixie-armhf-baked.tar
 sudo rm -rf $C; mkdir -p $C
 sudo tar -C $C -xf $B/chroots/raspbian-trixie-armhf.tar
 echo 'deb [trusted=yes] http://127.0.0.1:8088 ./' | sudo tee $C/etc/apt/sources.list >/dev/null

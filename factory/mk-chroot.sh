@@ -26,7 +26,7 @@
 set -euo pipefail
 F=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # shellcheck source=host.sh
-. "$F/host.sh"   # BUILD_ROOT (/srv/build; mk-xgcc.sh, mk-baked.sh and mirror-add-bd.sh still say /srv/build)
+. "$F/host.sh"   # BUILD_ROOT (/srv/build)
 B=$BUILD_ROOT; C=$B/chroots; CACHE=$HOME/.cache/sbuild
 RASPBIAN="deb http://raspbian.raspberrypi.com/raspbian/ trixie main contrib non-free rpi"
 force=0; args=()

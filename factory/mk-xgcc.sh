@@ -1,8 +1,9 @@
 #!/bin/bash
 # Build /srv/build/xgcc: native x86-64 arm-linux-gnueabihf toolchain bundle + wrappers for the armhf chroot
-exec > /srv/build/logs/xgcc-bundle.log 2>&1
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+exec > $BUILD_ROOT/logs/xgcc-bundle.log 2>&1
 set -e
-X=/srv/build/xgcc; R=$X/opt/xgcc; sudo rm -rf $X; mkdir -p $R/lib64
+X=$BUILD_ROOT/xgcc; R=$X/opt/xgcc; sudo rm -rf $X; mkdir -p $R/lib64
 PKGS="cpp-14-arm-linux-gnueabihf gcc-14-arm-linux-gnueabihf g++-14-arm-linux-gnueabihf gcc-14-cross-base binutils-arm-linux-gnueabihf libgcc-14-dev-armhf-cross libstdc++-14-dev-armhf-cross libgcc-s1-armhf-cross libstdc++6-armhf-cross"
 for p in $PKGS; do dpkg -L $p 2>/dev/null; done | sort -u | while read f; do [ -f "$f" -o -L "$f" ] && { mkdir -p "$R$(dirname "$f")"; cp -a "$f" "$R$f"; }; done
 echo "arquivos copiados: $(find $R -type f | wc -l) | $(du -sh $R | cut -f1)"
