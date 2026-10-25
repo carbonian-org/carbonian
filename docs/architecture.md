@@ -142,11 +142,30 @@ Rules that hold now:
 - **S5.** The Pi 2 is the benchmark: nothing that makes it worse is added without a flag that
   turns it off by what the machine has.
 
-Target (not yet true): the main file is split into modules along its existing sections, behind a
-shared `shell.h`, one module per change, behaviour unchanged, with the test net (section 8) as the
-gate. Order, from the least coupled: toasts, the screen's look (filter, styles, curve, night
-light), the control socket, the panels, gestures, capture, rules and the small ones. The core
-(outputs, screens, toplevels, the dock, spaces) stays together. See [adr/0003](adr/0003-test-net-before-refactor.md).
+The split (done 25/10/2026, see [adr/0003](adr/0003-test-net-before-refactor.md)): the main file went
+from 7,924 to about 5,000 lines. All shared types are in `src/shell.h`, with the prototypes of the
+core functions the modules call at its end. Each module has a header that declares only what the rest
+of the shell calls, and a comment at the top of its `.c` naming the owner of every timer, scene node,
+buffer and listener it creates.
+
+| Module | Owns |
+|---|---|
+| `toasts.c` | notifications on screen and do-not-disturb; `toasts_fini` removes its timer and cards at teardown |
+| `style.c` | the screen's look: night light, colour filter, styles and CRT, the curve's pointer mapping, user post shaders, the dlsym hooks into wlroots |
+| `rules.c` | `rules.conf`, matching a new window against it |
+| `keyhints.c` | the Super key hints |
+| `pens.c` | tablet pens |
+| `bell.c` | the system bell's flash |
+| `capture.c` | the Print key's area picker, screencopy, ext-image-copy-capture |
+| `gestures.c` | touchpad swipes, pinch and hold |
+| `sheets.c` | the panels (drawer, widgets, quick settings, launcher, hot spot, monitor) and the widgets' grip |
+| `ctl.c` | the control socket and every verb of `carbonian-ctl` |
+
+The core (`carbonian-shell.c`) keeps what is tangled: outputs, screens, toplevels, the dock, spaces,
+keyboard routing and the pointer. Older modules (`overview.c`, `frame.c`, `dock.c`, `panes.c`,
+`canvas.c`, `text.c`, `greeter.c`, `ime.c`, `wallpaper.c`) are as before. A next cut, if one is
+wanted, is the overview's glue and the hot corner; the core's remaining weight is the screens and
+toplevels code, which is the part least worth cutting.
 
 ## 6. Security model
 
