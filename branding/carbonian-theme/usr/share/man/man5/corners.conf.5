@@ -1,0 +1,72 @@
+.TH CORNERS.CONF 5 "" "Carbonian" "Carbonian Manual"
+.SH NAME
+corners.conf \- the hot zones: corners and edges that open panels
+.SH DESCRIPTION
+The pointer rests in a corner, or in the middle of an edge, of a screen and the zone's action toggles:
+a panel, or the overview. Resting there again closes it. A zone with another action closes what is
+open and opens its own. A zone acts once per visit: the pointer has to leave it before it can ask
+again. Each zone that has an action shows a faint glow in the accent colour that grows as the pointer
+nears it.
+.PP
+One
+.I key value
+per line, in the order when, what, how it looks. Lines starting with # are comments. The user's file
+wins over the system's.
+.SH KEYS
+.TP
+.BI ZONE " ACTION"
+When and what. ZONE is one of
+.BR bottom\-left ,
+.BR bottom\-right ,
+.BR top\-left ,
+.BR top\-right ,
+.B top\-center
+(also
+.BR top ),
+.B bottom\-center
+(also
+.BR bottom ),
+.B left\-center
+(also
+.BR left ),
+.B right\-center
+(also
+.BR right ).
+ACTION is
+.B hotspot
+(the panel of
+.BR hotspot.conf (5)),
+.BR widgets ,
+.BR drawer ,
+.BR quick ,
+.BR launcher ,
+.BR monitor ,
+.B overview
+or
+.BR none .
+The lower left corner opens the hot spot unless this file or
+.B corner
+in hotspot.conf says otherwise.
+.TP
+.B dwell 280ms
+When: how long the pointer rests, 100ms to 3000ms.
+.TP
+.B glow on
+How it looks: the glow near a zone;
+.B off
+turns it off.
+.SH FILES
+.I ~/.config/carbonian/corners.conf
+.br
+.I /etc/carbonian/corners.conf
+.SH EXAMPLES
+.nf
+bottom\-left hotspot
+top\-left widgets
+top\-center launcher
+dwell 0.5s
+.fi
+.SH SEE ALSO
+.BR hotspot.conf (5),
+.BR carbonian\-ctl (1),
+.BR carbonian (7)

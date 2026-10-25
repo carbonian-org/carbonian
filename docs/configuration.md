@@ -31,6 +31,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `widgets.conf` | the widgets screen | `column <width%>`, then slots `name height% command` |
 | `drawer.conf` | the drawer | slots `name height% command`, `width <%>` |
 | `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |
+| `corners.conf` | the hot zones: eight corners and edge middles, each with an action | `ZONE ACTION`, `dwell`, `glow` (`carbonian-ctl hotspot reload`) |
 | `prompt.conf` | the zsh prompt | `duration`, `host`, `time`, `glyphs`, `symbol` (a new terminal picks it up) |
 | `palette.d/*` | programs that do not follow the palette: executables run when it changes | `NAME-or-number` script, gets the palette name |
 | `rules.conf` | what happens to an app's window when it opens | `rule PATTERN space|fullscreen|console|keys` (`carbonian-ctl rules reload`) |
