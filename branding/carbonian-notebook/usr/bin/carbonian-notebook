@@ -1,0 +1,25 @@
+#!/bin/sh
+# carbonian-notebook: IPython with the plots drawn in the terminal (sixel), in the palette's colours.
+#   carbonian-notebook             an IPython session (plt.show() draws in the pane; %figs, %replot)
+#   carbonian-notebook demo        the same, with the five demo plots already drawn
+#   carbonian-notebook console     a Jupyter console instead of IPython
+#   carbonian-notebook FILE.py     run the file, then stay in IPython
+#   carbonian-notebook -h          this text
+# Anything else goes to ipython3 as it is. A MPLBACKEND or CARBONIAN_MPLSIXEL_STYLE you set wins.
+LIB=/usr/lib/carbonian/notebook
+case ${1:-} in
+	-h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+command -v ipython3 >/dev/null 2>&1 || { echo "carbonian-notebook: ipython3 is not installed (sudo apt install ipython3)" >&2; exit 1; }
+PYTHONPATH=$LIB${PYTHONPATH:+:$PYTHONPATH}; export PYTHONPATH
+MPLBACKEND=${MPLBACKEND:-module://carbonian_mplsixel}; export MPLBACKEND
+CARBONIAN_MPLSIXEL_STYLE=${CARBONIAN_MPLSIXEL_STYLE:-auto}; export CARBONIAN_MPLSIXEL_STYLE
+case ${1:-} in
+	demo) shift; exec ipython3 --no-banner -i "$LIB/demo.py" -- --style carbonian "$@" ;;
+	console)
+		shift
+		command -v jupyter >/dev/null 2>&1 || { echo "carbonian-notebook: jupyter console is not installed (sudo apt install jupyter-console)" >&2; exit 1; }
+		exec jupyter console "$@" ;;
+	*.py) f=$1; shift; exec ipython3 --no-banner -i "$f" -- "$@" ;;
+	*) exec ipython3 --no-banner "$@" ;;
+esac
