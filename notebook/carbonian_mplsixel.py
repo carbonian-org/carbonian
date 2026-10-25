@@ -184,7 +184,7 @@ def write_all(fd, data):
 
 # ---- the backend -------------------------------------------------------------------------------
 
-def render(fig, reserve=2):
+def render(fig, reserve=2, grow=False):
     """Render fig with Agg at a dpi that fits the pane. Returns (sixel bytes, (w, h), timings)."""
     t0 = time.perf_counter()
     fd, opened = tty_fd()
@@ -195,7 +195,10 @@ def render(fig, reserve=2):
     w0, h0 = fig.get_size_inches()
     k = 1.0
     if size:
-        k = min(size[0] / (w0 * dpi0), size[1] / (h0 * dpi0), 1.0)
+        k = min(size[0] / (w0 * dpi0), size[1] / (h0 * dpi0))
+        if not grow:
+            k = min(k, 1.0)           # inline output never enlarges; the viewer fits the window both ways
+        k = min(k, 4.0)
     canvas = FigureCanvasAgg(fig)
     fig.set_dpi(dpi0 * k)
     try:
@@ -272,16 +275,45 @@ def viewer(figs=None):
     pt = os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'yes' or (
         os.environ.get('TMUX') and os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'tmux')
 
+    def info(fig, size, i):
+        """One line about the figure: its title, the picture's size, the figure's size and dpi, the axes."""
+        axes = fig.get_axes()
+        title = ''
+        if getattr(fig, '_suptitle', None) is not None:
+            title = fig._suptitle.get_text()
+        if not title and axes:
+            title = axes[0].get_title()
+        parts = ['%d/%d' % (i + 1, len(figs))]
+        if title:
+            parts.append(title)
+        w, h = fig.get_size_inches()
+        parts.append('%dx%d px' % size)
+        parts.append('figure %.1fx%.1f in at %d dpi' % (w, h, fig.dpi))
+        if axes:
+            xl, yl = axes[0].get_xlabel(), axes[0].get_ylabel()
+            parts.append('%d axes' % len(axes) + (' (x: %s, y: %s)' % (xl, yl) if xl or yl else ''))
+        return '  |  '.join(parts)
+
     def draw():
         i = state['i']
-        data, size, tm = render(figs[i], reserve=1)
+        fig = figs[i]
+        data, size, tm = render(fig, reserve=2, grow=True)
         if pt:
             data = tmux_wrap(data)
         try:
-            rows = struct.unpack('HHHH', __import__('fcntl').ioctl(out, termios.TIOCGWINSZ, b'\0' * 8))[0]
+            rows, cols, xp, yp = struct.unpack('HHHH', __import__('fcntl').ioctl(out, termios.TIOCGWINSZ, b'\0' * 8))
         except (OSError, struct.error):
-            rows = 24
-        write_all(out, b'\x1b[2J\x1b[H' + data + b'\x1b[%d;1H\x1b[2K figure %d/%d    left/right: other figure    q: leave' % (rows, i + 1, len(figs)))
+            rows, cols, xp, yp = 24, 80, 0, 0
+        # centre the picture in what is left above the two lines of text
+        r0 = c0 = 1
+        if xp and yp and rows and cols:
+            cw, ch = xp // cols, yp // rows
+            c0 = max(0, (xp - size[0]) // 2 // cw) + 1
+            r0 = max(0, (yp - 2 * ch - size[1]) // 2 // ch) + 1
+        line = info(fig, size, i)[:max(cols - 1, 10)]
+        keys = 'left/right: other figure   g/G: first/last   q: leave'
+        write_all(out, b'\x1b[2J\x1b[%d;%dH' % (r0, c0) + data +
+                  b'\x1b[%d;1H\x1b[2K\x1b[7m %s \x1b[0m\x1b[%d;1H\x1b[2K %s' % (rows - 1, line.encode(), rows, keys.encode()))
 
     try:
         tty.setcbreak(fd)
