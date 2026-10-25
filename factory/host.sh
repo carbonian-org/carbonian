@@ -32,4 +32,5 @@ FACTORY_USER=${FACTORY_USER:-$(id -un)}             # who runs the builds (User=
 # git@github.com:carbonian-org/%s.git, or one ssh alias per deploy key: git@gh-%s:carbonian-org/%s.git)
 CARBONIAN_GIT=${CARBONIAN_GIT:-https://github.com/carbonian-org/%s.git}
 carbonian_git_url() { printf '%s\n' "${CARBONIAN_GIT//%s/$1}"; }
+export CARBONIAN_BUILD_ROOT=$BUILD_ROOT   # for sbuildrc (perl), read by every sbuild a script runs
 case $HOST_KIND in wsl|native) ;; *) echo "factory/host.sh: HOST_KIND=$HOST_KIND (want wsl or native); using wsl" >&2; HOST_KIND=wsl ;; esac

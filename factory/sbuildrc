@@ -1,9 +1,11 @@
 # Carbonian sbuild config: unshare backend, baked chroot (~/.cache/sbuild/trixie-armhf.tar ->
 # raspbian-trixie-armhf-baked.tar: local mirror, Cortex-A7 buildflags, native x86 cross gcc).
 $chroot_mode = 'unshare';
-$unshare_tmpdir_template = '/srv/build/tmp/sbuild.XXXXXXXXXX';
-$build_dir = '/srv/build/work';
-$log_dir = '/srv/build/logs/sbuild';
+# the build disk: factory/host.sh exports CARBONIAN_BUILD_ROOT; sbuild run by hand gets /srv/build
+my $build_root = $ENV{CARBONIAN_BUILD_ROOT} // '/srv/build';
+$unshare_tmpdir_template = "$build_root/tmp/sbuild.XXXXXXXXXX";
+$build_dir = "$build_root/work";
+$log_dir = "$build_root/logs/sbuild";
 $distribution = 'trixie';
 $build_arch = 'armhf';
 $host_arch = 'armhf';
