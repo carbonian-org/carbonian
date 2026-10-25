@@ -22,7 +22,7 @@
 <body>
 <main>
   <h1>Passkey test</h1>
-  <p class="sub">A WebAuthn page for testing an authenticator: a USB key, a phone (hybrid, Bluetooth), KeePassXC. Nothing leaves this machine: there is no server side, only the browser's own dialog. The page works on <b>http://localhost</b> or HTTPS.</p>
+  <p class="sub">A WebAuthn page for testing an authenticator (a USB key, a phone, the local virtual key). <b>serve.sh</b> runs a small relying party that VERIFIES what comes back: origin, challenge, rpIdHash, the signature with the public key it kept at registration, and the counter. Nothing leaves this machine. Works on <b>http://localhost</b>.</p>
 
   <fieldset><legend>What this browser says</legend><div id="caps" class="dim">checking...</div></fieldset>
 
@@ -44,6 +44,7 @@
   <button id="create">1. Create a passkey</button>
   <button id="get" class="alt">2. Sign in with a known one</button>
   <button id="disc" class="alt">3. Sign in, any passkey for this site</button>
+  <button id="srv" class="alt">What the server holds</button>
   <button id="clear" class="alt">Forget the saved id</button>
   <div id="log" aria-live="polite"></div>
 </main>
@@ -82,49 +83,59 @@ function describe(cred) {
   if (ext.credProps) log('discoverable (passkey): ' + (ext.credProps.rk === undefined ? 'not said' : ext.credProps.rk));
 }
 
+const api = async (path, body) => {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) throw new Error('the server REFUSED it: ' + (j.error || r.status));
+  return j;
+};
+const showVerdict = j => {
+  log('SERVER CHECK: ' + (j.ok ? 'verified' : 'failed'), j.ok ? 'ok' : 'bad');
+  if (j.verified) log('  checked: ' + j.verified.join(', '));
+  for (const k of ['user', 'credential_id', 'user_present', 'user_verified', 'counter', 'public_key_alg'])
+    if (j[k] !== undefined) log('  ' + k + ': ' + j[k], 'dim');
+};
+
 $('create').onclick = async () => {
   $('log').textContent = '';
-  const sel = {residentKey: $('resident').value, requireResidentKey: $('resident').value === 'required', userVerification: $('uv').value};
-  if ($('attach').value) sel.authenticatorAttachment = $('attach').value;
-  const opts = {publicKey: {
-    challenge: rnd(32), rp: {name: 'Passkey test', id: location.hostname},
-    user: {id: rnd(16), name: $('user').value, displayName: $('user').value},
-    pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}],
-    authenticatorSelection: sel, timeout: 120000, attestation: 'none',
-    extensions: {credProps: true},
-  }};
-  if ($('hint').value) opts.publicKey.hints = [$('hint').value];
   try {
+    const opts = await api('/api/register/begin', {user: $('user').value, resident: $('resident').value, uv: $('uv').value, attachment: $('attach').value});
+    const pk = PublicKeyCredential.parseCreationOptionsFromJSON(opts.publicKey);
+    pk.extensions = Object.assign({}, pk.extensions, {credProps: true});
+    if ($('hint').value) pk.hints = [$('hint').value];
     log('waiting for the authenticator...', 'dim');
     const t0 = performance.now();
-    const cred = await navigator.credentials.create(opts);
-    localStorage.setItem(KEY, b64(cred.rawId));
+    const cred = await navigator.credentials.create({publicKey: pk});
     log('created in ' + Math.round(performance.now() - t0) + ' ms', 'ok');
-    describe(cred); caps();
+    describe(cred);
+    showVerdict(await api('/api/register/complete', cred.toJSON()));
+    localStorage.setItem(KEY, b64(cred.rawId)); caps();
   } catch (e) { log(e.name + ': ' + e.message, 'bad'); }
 };
 
-async function signIn(withId) {
+async function signIn(known) {
   $('log').textContent = '';
-  const pk = {challenge: rnd(32), rpId: location.hostname, userVerification: $('uv').value, timeout: 120000};
-  if (withId) {
-    const id = localStorage.getItem(KEY);
-    if (!id) { log('no saved id: create one first', 'bad'); return; }
-    pk.allowCredentials = [{type: 'public-key', id: unb64(id)}];
-  }
-  if ($('hint').value) pk.hints = [$('hint').value];
   try {
+    const opts = await api('/api/auth/begin', {known, uv: $('uv').value});
+    const pk = PublicKeyCredential.parseRequestOptionsFromJSON(opts.publicKey);
+    if ($('hint').value) pk.hints = [$('hint').value];
     log('waiting for the authenticator...', 'dim');
     const t0 = performance.now();
     const cred = await navigator.credentials.get({publicKey: pk});
     log('signed in in ' + Math.round(performance.now() - t0) + ' ms', 'ok');
     describe(cred);
     log('user handle: ' + (cred.response.userHandle ? 'present' : 'none'));
-    log('(the signature is not checked: this page has no server)', 'dim');
+    showVerdict(await api('/api/auth/complete', cred.toJSON()));
   } catch (e) { log(e.name + ': ' + e.message, 'bad'); }
 }
 $('get').onclick = () => signIn(true);
 $('disc').onclick = () => signIn(false);
+$('srv').onclick = async () => {
+  $('log').textContent = '';
+  const l = await (await fetch('/api/credentials')).json();
+  log(l.length ? 'the server kept ' + l.length + ' public key(s):' : 'the server holds no key yet (it forgets them when it restarts)');
+  for (const c of l) log('  ' + c.user + '  ' + c.id + '  counter ' + c.counter, 'dim');
+};
 $('clear').onclick = () => { localStorage.removeItem(KEY); caps(); };
 caps();
 </script>
