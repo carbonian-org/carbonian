@@ -9,7 +9,8 @@
 # what the Pi's archive needs of Debian packages it never had (taskwarrior, vit...).
 # Usage: apply-patches.sh <source>
 set -e
-p=$1; B=/srv/build; D=$B/src/$p; P=$B/patches/$p
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+p=$1; B=$BUILD_ROOT; D=$B/src/$p; P=$B/patches/$p
 [ -d "$P" ] || exit 0
 R=$(cat $P/REVISION 2>/dev/null || echo 1); tag=+carbonian$R
 ls $D/*$tag.dsc >/dev/null 2>&1 && { echo "$p: already patched"; exit 0; }

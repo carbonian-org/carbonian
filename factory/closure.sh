@@ -5,7 +5,8 @@
 # armhf packages and "import <binary>" for Architecture: all ones.
 # Usage: closure.sh <binary-package>...
 set -e
-B=/srv/build; T=$B/chroots/tools; R=$B/carbonian/repo; C=/etc/apt/carbonian-closure
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+B=$BUILD_ROOT; T=$B/chroots/tools; R=$B/carbonian/repo; C=/etc/apt/carbonian-closure
 [ $# -gt 0 ] || { echo "usage: $0 <binary-package>..."; exit 1; }
 
 # a private apt configuration inside the tools chroot: Raspbian + the local Carbonian repo

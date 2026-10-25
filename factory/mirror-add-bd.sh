@@ -5,7 +5,8 @@
 # The closure is resolved against an empty dpkg status, so it lists everything the
 # build chroot could need; only name=version pairs the mirror lacks are downloaded.
 set -e
-B=/srv/build; T=$B/chroots/tools; M=$B/mirror
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+B=$BUILD_ROOT; T=$B/chroots/tools; M=$B/mirror
 [ $# -gt 0 ] || { echo "usage: $0 <source>..."; exit 1; }
 mountpoint -q $T/mirror || sudo mount --bind $M $T/mirror
 mountpoint -q $T/src || { sudo mkdir -p $T/src && sudo mount --bind $B/src $T/src; }   # /src: our sources

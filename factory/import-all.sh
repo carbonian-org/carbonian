@@ -2,7 +2,8 @@
 # Import Architecture: all binary packages from Raspbian unchanged (nothing to rebuild for the
 # CPU), with their source, into the Carbonian repo. Usage: import-all.sh <binary-package>...
 set -e
-B=/srv/build; T=$B/chroots/tools; R=$B/carbonian/repo
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+B=$BUILD_ROOT; T=$B/chroots/tools; R=$B/carbonian/repo
 export GNUPGHOME=$B/carbonian/gnupg
 [ $# -gt 0 ] || { echo "usage: $0 <binary-package>..."; exit 1; }
 for p in "$@"; do
@@ -15,4 +16,4 @@ for p in "$@"; do
   sudo rm -rf $T/tmp/import
   echo "$p: imported ($src)"
 done
-rsync -a --delete $R/dists $R/pool carbonian-nas:carbonian/www/carbonian/
+rsync -a --delete $R/dists $R/pool "$NAS_HOST:$NAS_DIR/"

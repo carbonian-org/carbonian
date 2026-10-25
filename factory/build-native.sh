@@ -4,7 +4,8 @@
 # the directory into /srv/build/src/<name>/ and queues it.
 # Usage: build-native.sh <source-dir>      e.g. build-native.sh ~/src/shell/shell
 set -e
-dir=$(cd "$1" && pwd); B=/srv/build
+. "$(dirname "$(readlink -f "$0")")/host.sh"
+dir=$(cd "$1" && pwd); B=$BUILD_ROOT
 name=$(dpkg-parsechangelog -l "$dir/debian/changelog" -S Source)
 ver=$(dpkg-parsechangelog -l "$dir/debian/changelog" -S Version)
 W=$(mktemp -d); trap 'rm -rf $W' EXIT
