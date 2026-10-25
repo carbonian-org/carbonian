@@ -194,12 +194,13 @@ track() {
 ctlgit() { local c=$1; shift; GIT_TERMINAL_PROMPT=0 timeout 120 git -C "$c" -c user.name="Carbonian Build" -c user.email="carbonian@localhost" "$@"; }
 
 report() {   # report <control repo> <check> <reason> <count>
-	local ctl=$1 name=$2 reason=$3 cnt=$4 state=${DOCTOR_STATE:-$B/sync/doctor.state}
+	local ctl=$1 name=$2 reason=$3 cnt=$4 state=${DOCTOR_STATE:-$B/sync/doctor.state} srcs=$CARBONIAN_SRC
+	[ "$srcs" != "$HOME/src" ] || srcs='~/src'   # as the docs name it
 	if [ "${DOCTOR_INBOX:-1}" != 1 ]; then echo "doctor: $name failed $cnt times in a row (inbox off)"; return 0; fi
 	[ -f "$ctl/inbox/pc.md" ] || { echo "doctor: cannot report $name: no $ctl/inbox/pc.md"; return 1; }
 	ctlgit "$ctl" pull -q --rebase --autostash >/dev/null 2>&1 || echo "doctor: pull of $ctl failed (committing anyway)"
-	printf '\n## %s from factory: %s failing\n%s\nIt failed %s factory syncs in a row (one every 10 min). Details: /srv/build/sync/doctor.out; run\n~/src/carbonian/factory/doctor.sh by hand to see every check. No new entry for this check until it recovers.\nack:\n' \
-		"$(date '+%d/%m %H:%M')" "$name" "$reason" "$cnt" >> "$ctl/inbox/pc.md"
+	printf '\n## %s from factory: %s failing\n%s\nIt failed %s factory syncs in a row (one every 10 min). Details: %s/sync/doctor.out; run\n%s/carbonian/factory/doctor.sh by hand to see every check. No new entry for this check until it recovers.\nack:\n' \
+		"$(date '+%d/%m %H:%M')" "$name" "$reason" "$cnt" "$B" "$srcs" >> "$ctl/inbox/pc.md"
 	if ! ctlgit "$ctl" commit -q -m "inbox/pc: factory: $name failing" -- inbox/pc.md >/dev/null 2>&1; then
 		echo "doctor: commit of the inbox entry for $name failed"; return 1
 	fi
