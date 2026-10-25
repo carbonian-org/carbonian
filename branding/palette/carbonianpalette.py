@@ -146,8 +146,9 @@ class Palette:
         return '\n'.join(lines) + '\n'
 
     def chromium(self):
-        """Chromium's managed policy: the browser's colours are made from the accent, dark scheme."""
-        return json.dumps({'BrowserThemeColor': self.accent, 'BrowserColorScheme': 'dark'}, indent=2) + '\n'
+        """Chromium's managed policy: the browser's colours are made from a seed, dark scheme. The seed is
+        the background with a little of the accent (12%): the frame stays near black, tinted by the accent."""
+        return json.dumps({'BrowserThemeColor': mix(self.bg, self.accent, 0.12), 'BrowserColorScheme': 'dark'}, indent=2) + '\n'
 
     def gtk(self):
         """The GTK 3 theme's colours (the rules are in the theme's base.css)."""
