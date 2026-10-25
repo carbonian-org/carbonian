@@ -7,7 +7,8 @@ and verdict: `docs/notebook.md`.
 
 **Use.** Put this directory on `PYTHONPATH` (the packages will install it in `/usr/lib/carbonian/notebook`).
 `MPLBACKEND=module://carbonian_mplsixel ipython3` (or `jupyter console`, or any script) sends `plt.show()` to the
-terminal as a sixel picture sized to the pane; `carbonian_mplstyle.use()` makes the figure the terminal's black,
+terminal as a sixel picture sized to the pane (after resizing the pane tmux drops the pictures it showed:
+`%replot` in IPython, or `carbonian_mplsixel.redraw()`, clears the screen and draws the last 8 figures again at the new size); `carbonian_mplstyle.use()` makes the figure the terminal's black,
 the text its white, the grid `tones.line` and the colour cycle start with the accent, and
 `carbonian_mplstyle.py --install` writes `~/.config/matplotlib/stylelib/carbonian.mplstyle` for
 `plt.style.use('carbonian')`; after `carbonian-palette set NAME` run it again (or call `use()`, which reads the

@@ -8,6 +8,8 @@ pixels are kept exactly, so flat fills and grid lines keep the palette's values;
 and sent as sixel with the encoder of carbonian-map (copied here, same code). The figure is rendered
 at a dpi that fits the pane (the cell size comes from TIOCGWINSZ or CSI 16 t), so the text stays sharp
 instead of being resampled. plt.show() prints every open figure and closes it, like an inline backend.
+After a pane is resized tmux drops the pictures it showed: `redraw()` (in IPython `%replot`) clears the screen and draws
+the last 8 figures again at the new size.
 Environment: CARBONIAN_MPLSIXEL_COLORS (256), CARBONIAN_MPLSIXEL_FIT (yes|no), CARBONIAN_MPLSIXEL_PASSTHROUGH
 (yes: wrap for tmux's allow-passthrough; tmux 3.8 with sixel needs no wrapping, so the default is no),
 CARBONIAN_MPLSIXEL_STYLE (a palette name or file: apply carbonian_mplstyle on import; 'auto' = the system's).
@@ -210,7 +212,14 @@ def render(fig):
     return data, (w, h), dict(draw=t1 - t0, quantize=t2 - t1, encode=t3 - t2, bytes=len(data), colors=len(pal))
 
 
-def emit(fig):
+HISTORY = 8
+_history = []   # the figures shown, newest last: tmux drops its pictures when the pane is resized, so they are kept to be drawn again
+
+
+def emit(fig, record=True):
+    if record:
+        _history.append(fig)
+        del _history[:-HISTORY]
     data, size, tm = render(fig)
     if os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'yes' or (
             os.environ.get('TMUX') and os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'tmux'):
@@ -223,6 +232,34 @@ def emit(fig):
         os.close(fd)
     if os.environ.get('CARBONIAN_MPLSIXEL_TIMING'):
         sys.stderr.write('mplsixel %dx%d %s\n' % (size[0], size[1], ' '.join('%s=%s' % kv for kv in tm.items())))
+
+
+def redraw():
+    """Clear the screen and draw the last figures again at the pane's size now (after a resize tmux has dropped
+    the pictures it showed). In IPython: %replot (or %redraw)."""
+    fd, opened = tty_fd()
+    if fd is None:
+        fd = 1
+    write_all(fd, b'\x1b[2J\x1b[H')
+    if opened:
+        os.close(fd)
+    for fig in list(_history):
+        emit(fig, record=False)
+
+
+def _register_magic():
+    try:
+        ip = get_ipython()      # noqa: F821 (defined by IPython)
+    except NameError:
+        return
+    if ip is None:
+        return
+
+    def replot(line=''):
+        """Draw the last figures again at the pane's size (after resizing it)."""
+        redraw()
+    ip.register_magic_function(replot, 'line', 'replot')
+    ip.register_magic_function(replot, 'line', 'redraw')
 
 
 class FigureManagerSixel(FigureManagerBase):
@@ -266,3 +303,5 @@ def png_to_sixel(path):
 if __name__ == '__main__':
     for f in sys.argv[1:]:
         write_all(1, png_to_sixel(f) + b'\n')
+
+_register_magic()
