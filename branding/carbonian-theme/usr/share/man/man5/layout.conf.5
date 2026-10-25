@@ -15,6 +15,12 @@ Leave that much of the screen's bottom edge empty, under the status line (the st
 .B guest\-padding 0px
 Keep a docked application (a browser, an editor) that far inside its pane, all round.
 0px: it fills the pane to its edge.
+.TP
+.B panel\-padding 16px
+Keep the content of a panel that has dividers between its panes (the widgets, the drawer) that far from the panel's left and right sides, so the dividers do not touch the screen's edges.
+0px: the dividers reach the edges. It is read when the panel's terminal starts, so
+.B tmux kill\-session \-t widgets
+(or drawer) starts it again with a new value.
 .SH FILES
 .I /etc/carbonian/layout.conf
 .br

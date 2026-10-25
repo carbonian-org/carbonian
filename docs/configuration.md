@@ -41,7 +41,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `terminal.conf` | the session terminal's own font size, the panels keep theirs | `font-size 12` (points) |
 | `power.conf` | which apps run on a laptop's dedicated GPU | `dgpu auto|always|never` (the quick settings' GPU tile writes `~/.config/carbonian/dgpu`) |
 | `sleep.conf` | what wakes the machine from a suspend (read as root before each suspend) | `wake-lid yes|no`, `wake-pointer yes|no` |
-| `layout.conf` | where the terminal and the docked apps sit | `margin-bottom 0px` (the bottom edge, under the status line), `guest-padding 0px` (a docked app inside its pane), `title-bar fixed|floating` (a fixed strip with the controls on apps without a bar of their own) |
+| `layout.conf` | where the terminal and the docked apps sit | `margin-bottom 0px` (the bottom edge, under the status line), `panel-padding 16px` (the widgets and drawer keep their dividers off the sides), `guest-padding 0px` (a docked app inside its pane), `title-bar fixed|floating` (a fixed strip with the controls on apps without a bar of their own) |
 | `wallpaper.conf` | the pattern behind the overview, coloured by the palette (carbonian-wallpapers) | `image hexes` (any file in `/usr/share/carbonian/wallpapers`, or `none`) |
 | `cmatrix.conf` | the rain of cmatrix (the widget, the screensaver, any terminal); the command line wins | `speed 4`, `characters ascii|binary|hex|dna|katakana|braille|blocks|runes|greek|cyrillic|hebrew|arabic|devanagari|mix|custom`, `custom-characters`, `color accent|green|...|ansi N`, `bold off|some|all`, `lambda yes|no` (read when cmatrix starts; packaging/patches/cmatrix) |
 | `sysmon.conf` | btop/htop in the widgets and the monitor panel | `program` |
