@@ -1,0 +1,7 @@
+# A test factory on the Dell (25/10/2026): x86 only, no NAS, nothing published.
+HOST_KIND=native
+BUILD_ROOT=/srv/build
+CONTROL_REPO=$HOME/dev/carbonian/control
+CARBONIAN_SRC=$HOME/dev/carbonian
+NAS_HOST=none-test
+NAS_DIR=none
