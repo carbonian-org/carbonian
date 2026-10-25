@@ -8,8 +8,9 @@ pixels are kept exactly, so flat fills and grid lines keep the palette's values;
 and sent as sixel with the encoder of carbonian-map (copied here, same code). The figure is rendered
 at a dpi that fits the pane (the cell size comes from TIOCGWINSZ or CSI 16 t), so the text stays sharp
 instead of being resampled. plt.show() prints every open figure and closes it, like an inline backend.
-After a pane is resized tmux drops the pictures it showed: `redraw()` (in IPython `%replot`) clears the screen and draws
-the last 8 figures again at the new size.
+tmux keeps sixel pictures only on the visible screen: after a resize they are dropped and they are not in the
+scrollback. `viewer()` (in IPython `%figs`) shows the last 20 figures one at a time on a screen of their own,
+drawn again at every resize (arrows, q); `redraw()` (`%replot`) clears the screen and draws them again once.
 Environment: CARBONIAN_MPLSIXEL_COLORS (256), CARBONIAN_MPLSIXEL_FIT (yes|no), CARBONIAN_MPLSIXEL_PASSTHROUGH
 (yes: wrap for tmux's allow-passthrough; tmux 3.8 with sixel needs no wrapping, so the default is no),
 CARBONIAN_MPLSIXEL_STYLE (a palette name or file: apply carbonian_mplstyle on import; 'auto' = the system's).
@@ -163,12 +164,12 @@ def pane_pixels(fd):
     return None
 
 
-def pane_size(fd):
+def pane_size(fd, reserve=2):
     if os.environ.get('CARBONIAN_MPLSIXEL_PANE'):
         w, h = os.environ['CARBONIAN_MPLSIXEL_PANE'].lower().split('x')
         return int(w), int(h)
     p = pane_pixels(fd) if fd is not None else None
-    return (p[0], p[1] - 2 * p[3]) if p else None       # keep two rows for the prompt
+    return (p[0], p[1] - reserve * p[3]) if p else None       # keep rows for the prompt
 
 
 def write_all(fd, data):
@@ -183,11 +184,11 @@ def write_all(fd, data):
 
 # ---- the backend -------------------------------------------------------------------------------
 
-def render(fig):
+def render(fig, reserve=2):
     """Render fig with Agg at a dpi that fits the pane. Returns (sixel bytes, (w, h), timings)."""
     t0 = time.perf_counter()
     fd, opened = tty_fd()
-    size = pane_size(fd) if os.environ.get('CARBONIAN_MPLSIXEL_FIT', 'yes') != 'no' else None
+    size = pane_size(fd, reserve) if os.environ.get('CARBONIAN_MPLSIXEL_FIT', 'yes') != 'no' else None
     if opened:
         os.close(fd)
     dpi0 = fig.dpi
@@ -212,7 +213,7 @@ def render(fig):
     return data, (w, h), dict(draw=t1 - t0, quantize=t2 - t1, encode=t3 - t2, bytes=len(data), colors=len(pal))
 
 
-HISTORY = 8
+HISTORY = 20
 _history = []   # the figures shown, newest last: tmux drops its pictures when the pane is resized, so they are kept to be drawn again
 
 
@@ -247,6 +248,81 @@ def redraw():
         emit(fig, record=False)
 
 
+def viewer(figs=None):
+    """Show the figures one at a time on a screen of their own (the alternate screen, like `less`): the
+    pictures never enter tmux's scrollback, which does not keep them, and the figure is drawn again
+    at the pane's size whenever the pane is resized. Keys: Right, n, j, space: next; Left, p, k:
+    previous; g: first; G: last; q, Esc: leave. In IPython: %figs."""
+    import signal
+    import termios
+    import tty
+    figs = list(_history) if figs is None else list(figs)
+    if not figs:
+        sys.stdout.write('no figure to show\n')
+        return
+    fd = 0 if os.isatty(0) else None
+    if fd is None:
+        return
+    out, opened = tty_fd()
+    if out is None:
+        out = 1
+    state = {'i': len(figs) - 1, 'dirty': True}
+    old_winch = signal.signal(signal.SIGWINCH, lambda *a: state.__setitem__('dirty', True))
+    old_attr = termios.tcgetattr(fd)
+    pt = os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'yes' or (
+        os.environ.get('TMUX') and os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'tmux')
+
+    def draw():
+        i = state['i']
+        data, size, tm = render(figs[i], reserve=1)
+        if pt:
+            data = tmux_wrap(data)
+        try:
+            rows = struct.unpack('HHHH', __import__('fcntl').ioctl(out, termios.TIOCGWINSZ, b'\0' * 8))[0]
+        except (OSError, struct.error):
+            rows = 24
+        write_all(out, b'\x1b[2J\x1b[H' + data + b'\x1b[%d;1H\x1b[2K figure %d/%d    left/right: other figure    q: leave' % (rows, i + 1, len(figs)))
+
+    try:
+        tty.setcbreak(fd)
+        write_all(out, b'\x1b[?1049h\x1b[?25l')
+        while True:
+            if state['dirty']:
+                state['dirty'] = False
+                time.sleep(0.15)          # a resize comes in bursts: draw once it settles
+                if state['dirty']:
+                    continue
+                draw()
+            if not select.select([fd], [], [], 0.2)[0]:
+                continue
+            k = os.read(fd, 8)
+            if k in (b'q', b'\x03', b'\x04'):
+                break
+            if k == b'\x1b':
+                if select.select([fd], [], [], 0.05)[0]:
+                    k += os.read(fd, 8)
+                else:
+                    break
+            j = state['i']
+            if k in (b'\x1b[C', b'\x1b[B', b'n', b'j', b' '):
+                j = min(j + 1, len(figs) - 1)
+            elif k in (b'\x1b[D', b'\x1b[A', b'p', b'k'):
+                j = max(j - 1, 0)
+            elif k == b'g':
+                j = 0
+            elif k == b'G':
+                j = len(figs) - 1
+            if j != state['i']:
+                state['i'] = j
+                state['dirty'] = True
+    finally:
+        write_all(out, b'\x1b[?25h\x1b[?1049l')
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attr)
+        signal.signal(signal.SIGWINCH, old_winch)
+        if opened:
+            os.close(out)
+
+
 def _register_magic():
     try:
         ip = get_ipython()      # noqa: F821 (defined by IPython)
@@ -260,6 +336,11 @@ def _register_magic():
         redraw()
     ip.register_magic_function(replot, 'line', 'replot')
     ip.register_magic_function(replot, 'line', 'redraw')
+
+    def figs(line=''):
+        """Show the figures one at a time on a screen of their own (arrows to change, q to leave)."""
+        viewer()
+    ip.register_magic_function(figs, 'line', 'figs')
 
 
 class FigureManagerSixel(FigureManagerBase):
