@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passkey test</title>
+<style>
+  :root { --bg:#0c1114; --fg:#d7dde0; --dim:#7d8a90; --ac:#6f7fe0; --ok:#6fcf97; --bad:#eb5757; --line:#222c31; }
+  @media (prefers-color-scheme: light) { :root { --bg:#fafafa; --fg:#1c2226; --dim:#667; --line:#dde; } }
+  body { background:var(--bg); color:var(--fg); font:15px/1.5 ui-monospace,Menlo,Consolas,monospace; margin:0; padding:24px 16px; }
+  main { max-width:760px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 4px; } p.sub { color:var(--dim); margin:0 0 20px; }
+  fieldset { border:1px solid var(--line); padding:12px 16px; margin:0 0 16px; }
+  legend { color:var(--dim); padding:0 6px; }
+  label { display:block; margin:4px 0; } select, input { background:transparent; color:var(--fg); border:1px solid var(--line); padding:4px 6px; font:inherit; }
+  button { background:var(--ac); color:#fff; border:0; padding:8px 14px; font:inherit; cursor:pointer; margin:0 8px 8px 0; }
+  button.alt { background:transparent; border:1px solid var(--ac); color:var(--ac); }
+  #log { border:1px solid var(--line); padding:10px 12px; min-height:140px; white-space:pre-wrap; word-break:break-all; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .dim { color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Passkey test</h1>
+  <p class="sub">A WebAuthn page for testing an authenticator: a USB key, a phone (hybrid, Bluetooth), KeePassXC. Nothing leaves this machine: there is no server side, only the browser's own dialog. The page works on <b>http://localhost</b> or HTTPS.</p>
+
+  <fieldset><legend>What this browser says</legend><div id="caps" class="dim">checking...</div></fieldset>
+
+  <fieldset><legend>Options</legend>
+    <label>User name <input id="user" value="tester"></label>
+    <label>Authenticator
+      <select id="attach">
+        <option value="">any (the browser lists them all)</option>
+        <option value="cross-platform">cross-platform (a key or a phone)</option>
+        <option value="platform">platform (this device)</option>
+      </select></label>
+    <label>Discoverable (a passkey, not only a second factor)
+      <select id="resident"><option value="required">required</option><option value="preferred">preferred</option><option value="discouraged">discouraged</option></select></label>
+    <label>User verification
+      <select id="uv"><option>preferred</option><option>required</option><option>discouraged</option></select></label>
+    <label>Hints <select id="hint"><option value="">none</option><option>hybrid</option><option>security-key</option><option>client-device</option></select></label>
+  </fieldset>
+
+  <button id="create">1. Create a passkey</button>
+  <button id="get" class="alt">2. Sign in with a known one</button>
+  <button id="disc" class="alt">3. Sign in, any passkey for this site</button>
+  <button id="clear" class="alt">Forget the saved id</button>
+  <div id="log" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const log = (t, c = '') => { const s = document.createElement('span'); s.className = c; s.textContent = t + '\n'; $('log').appendChild(s); };
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const KEY = 'passkey-test-credential-id';
+
+async function caps() {
+  const out = [];
+  out.push(window.isSecureContext ? 'secure context: yes' : 'secure context: NO (use http://localhost or HTTPS)');
+  if (!window.PublicKeyCredential) { out.push('WebAuthn: not available'); $('caps').textContent = out.join('\n'); $('caps').style.whiteSpace = 'pre'; return; }
+  out.push('WebAuthn: available, RP id "' + location.hostname + '"');
+  try { out.push('platform authenticator on this device: ' + (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() ? 'yes' : 'no')); } catch (e) {}
+  try { out.push('conditional UI (autofill): ' + (await PublicKeyCredential.isConditionalMediationAvailable() ? 'yes' : 'no')); } catch (e) {}
+  if (PublicKeyCredential.getClientCapabilities) {
+    try {
+      const c = await PublicKeyCredential.getClientCapabilities();
+      out.push('hybrid transport (phone via QR + Bluetooth): ' + (c.hybridTransport ? 'yes' : 'no'));
+      out.push('passkey platform authenticator: ' + (c.passkeyPlatformAuthenticator ? 'yes' : 'no'));
+    } catch (e) {}
+  }
+  out.push('saved credential id: ' + (localStorage.getItem(KEY) ? localStorage.getItem(KEY).slice(0, 16) + '...' : 'none'));
+  $('caps').textContent = out.join('\n'); $('caps').style.whiteSpace = 'pre';
+}
+
+function describe(cred) {
+  const r = cred.response;
+  log('id: ' + cred.id.slice(0, 24) + '...', 'dim');
+  log('authenticator attachment: ' + (cred.authenticatorAttachment || 'not said'));
+  if (r.getTransports) log('transports: ' + (r.getTransports().join(', ') || 'none said'));
+  const ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
+  if (ext.credProps) log('discoverable (passkey): ' + (ext.credProps.rk === undefined ? 'not said' : ext.credProps.rk));
+}
+
+$('create').onclick = async () => {
+  $('log').textContent = '';
+  const sel = {residentKey: $('resident').value, requireResidentKey: $('resident').value === 'required', userVerification: $('uv').value};
+  if ($('attach').value) sel.authenticatorAttachment = $('attach').value;
+  const opts = {publicKey: {
+    challenge: rnd(32), rp: {name: 'Passkey test', id: location.hostname},
+    user: {id: rnd(16), name: $('user').value, displayName: $('user').value},
+    pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}],
+    authenticatorSelection: sel, timeout: 120000, attestation: 'none',
+    extensions: {credProps: true},
+  }};
+  if ($('hint').value) opts.publicKey.hints = [$('hint').value];
+  try {
+    log('waiting for the authenticator...', 'dim');
+    const t0 = performance.now();
+    const cred = await navigator.credentials.create(opts);
+    localStorage.setItem(KEY, b64(cred.rawId));
+    log('created in ' + Math.round(performance.now() - t0) + ' ms', 'ok');
+    describe(cred); caps();
+  } catch (e) { log(e.name + ': ' + e.message, 'bad'); }
+};
+
+async function signIn(withId) {
+  $('log').textContent = '';
+  const pk = {challenge: rnd(32), rpId: location.hostname, userVerification: $('uv').value, timeout: 120000};
+  if (withId) {
+    const id = localStorage.getItem(KEY);
+    if (!id) { log('no saved id: create one first', 'bad'); return; }
+    pk.allowCredentials = [{type: 'public-key', id: unb64(id)}];
+  }
+  if ($('hint').value) pk.hints = [$('hint').value];
+  try {
+    log('waiting for the authenticator...', 'dim');
+    const t0 = performance.now();
+    const cred = await navigator.credentials.get({publicKey: pk});
+    log('signed in in ' + Math.round(performance.now() - t0) + ' ms', 'ok');
+    describe(cred);
+    log('user handle: ' + (cred.response.userHandle ? 'present' : 'none'));
+    log('(the signature is not checked: this page has no server)', 'dim');
+  } catch (e) { log(e.name + ': ' + e.message, 'bad'); }
+}
+$('get').onclick = () => signIn(true);
+$('disc').onclick = () => signIn(false);
+$('clear').onclick = () => { localStorage.removeItem(KEY); caps(); };
+caps();
+</script>
+</body>
+</html>
