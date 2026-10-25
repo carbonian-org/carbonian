@@ -31,156 +31,8 @@ import numpy as np
 from matplotlib.backend_bases import FigureManagerBase, _Backend
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-# ---- quantisation ------------------------------------------------------------------------------
-
-def quantize(rgb, ncolors=256, pin_share=0.002):
-    """rgb: (h, w, 3) uint8. Returns (indexes (h*w) uint8 bytes, palette [(r, g, b)]).
-    Colours that cover more than pin_share of the pixels are kept exactly (at most ncolors // 2);
-    all others are median-cut into the remaining entries and mapped to the nearest."""
-    h, w, _ = rgb.shape
-    flat = rgb.reshape(-1, 3).astype(np.uint32)
-    key = (flat[:, 0] << 16) | (flat[:, 1] << 8) | flat[:, 2]
-    uniq, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
-    cols = np.stack([(uniq >> 16) & 255, (uniq >> 8) & 255, uniq & 255], 1).astype(np.float64)
-    if len(uniq) <= ncolors:
-        pal = cols
-    else:
-        order = np.argsort(-cnt)
-        pinned = [i for i in order[:ncolors // 2] if cnt[i] >= pin_share * len(key)]
-        pal_list = [cols[i] for i in pinned]
-        rest = np.ones(len(uniq), bool)
-        rest[pinned] = False
-        def score(b):
-            """(weighted spread, channel) of a box: how much splitting it would help"""
-            if len(b) < 2:
-                return -1.0, 0
-            span = cols[b].max(0) - cols[b].min(0)
-            ch = int(span.argmax())
-            return float(span[ch]) * float(cnt[b].sum()) ** 0.5, ch
-
-        b0 = np.nonzero(rest)[0]
-        boxes = [(score(b0), b0)]
-        while len(boxes) < ncolors - len(pinned):
-            bi = max(range(len(boxes)), key=lambda n: boxes[n][0][0])
-            (sc, ch), b = boxes.pop(bi)
-            if sc < 0:
-                boxes.append(((sc, ch), b))
-                break
-            b = b[np.argsort(cols[b, ch], kind='stable')]
-            cum = np.cumsum(cnt[b])
-            cut = min(max(int(np.searchsorted(cum, cum[-1] / 2)) + 1, 1), len(b) - 1)
-            for part in (b[:cut], b[cut:]):
-                boxes.append((score(part), part))
-        boxes = [b for _, b in boxes]
-        for b in boxes:
-            if len(b):
-                pal_list.append((cols[b] * cnt[b, None]).sum(0) / cnt[b].sum())
-        pal = np.array(pal_list)
-    # nearest palette entry for every distinct colour (chunked), then one gather for the whole picture
-    near = np.empty(len(uniq), np.uint8)
-    for s in range(0, len(uniq), 2048):
-        d = ((cols[s:s + 2048, None, :] - pal[None, :, :]) ** 2).sum(2)
-        near[s:s + 2048] = d.argmin(1)
-    idx = near[inv.reshape(-1)]
-    return idx.tobytes(), [tuple(int(round(v)) for v in c) for c in pal], w, h
-
-# ---- sixel: the encoder of carbonian-map (map/carbonian-map), unchanged but for the scaling ------
-
-def sixel_rle(ch, n):
-    return '!%d%s' % (n, ch) if n > 3 else ch * n
-
-
-def encode_sixel(buf, w, h, rgb):
-    buf = bytes(buf)
-    used = sorted(set(buf))
-    reg = {idx: n for n, idx in enumerate(used)}
-    out = ['\x1bP0;1;0q"1;1;%d;%d' % (w, h)]
-    for idx in used:
-        r, g, b = rgb[idx]
-        out.append('#%d;2;%d;%d;%d' % (reg[idx], round(r * 100 / 255), round(g * 100 / 255), round(b * 100 / 255)))
-    cache = {}
-    for top in range(0, h, 6):
-        nk = min(6, h - top)
-        slices = [buf[(top + k) * w:(top + k + 1) * w] for k in range(nk)]
-        per = {}
-        x = 0
-        for sig, grp in itertools.groupby(zip(*slices)):
-            n = sum(1 for _ in grp)
-            masks = cache.get(sig)
-            if masks is None:
-                m = {}
-                for k, p in enumerate(sig):
-                    m[p] = m.get(p, 0) | (1 << k)
-                masks = cache[sig] = [(reg[i], chr(63 + v)) for i, v in m.items()]
-            for rg, ch in masks:
-                lst = per.setdefault(rg, [])
-                if lst and lst[-1][2] == ch and lst[-1][0] + lst[-1][1] == x:
-                    lst[-1][1] += n
-                else:
-                    lst.append([x, n, ch])
-            x += n
-        first = True
-        for rg in sorted(per):
-            out.append('' if first else '$')
-            first = False
-            out.append('#%d' % rg)
-            pos = 0
-            for x0, n, ch in per[rg]:
-                if x0 > pos:
-                    out.append(sixel_rle('?', x0 - pos))
-                out.append(sixel_rle(ch, n))
-                pos = x0 + n
-        out.append('-')
-    out.append('\x1b\\')
-    return ''.join(out).encode('ascii')
-
-
-def tmux_wrap(data):
-    return b'\x1bPtmux;' + data.replace(b'\x1b', b'\x1b\x1b') + b'\x1b\\'
-
-# ---- the terminal ------------------------------------------------------------------------------
-
-def tty_fd():
-    for fd in (1, 2, 0):
-        if os.isatty(fd):
-            return fd, False
-    try:
-        return os.open('/dev/tty', os.O_RDWR), True
-    except OSError:
-        return None, False
-
-
-def pane_pixels(fd):
-    """(width, height, cell_w, cell_h) of the pane in pixels, or None. TIOCGWINSZ first (foot and tmux
-    both fill it in); tmux reports the pane's pixels from the client's cell size."""
-    try:
-        import fcntl
-        import termios
-        rows, cols, xp, yp = struct.unpack('HHHH', fcntl.ioctl(fd, termios.TIOCGWINSZ, b'\0' * 8))
-    except (ImportError, OSError, struct.error):
-        return None
-    if xp and yp and rows and cols:
-        return xp, yp, xp // cols, yp // rows
-    return None
-
-
-def pane_size(fd, reserve=2):
-    if os.environ.get('CARBONIAN_MPLSIXEL_PANE'):
-        w, h = os.environ['CARBONIAN_MPLSIXEL_PANE'].lower().split('x')
-        return int(w), int(h)
-    p = pane_pixels(fd) if fd is not None else None
-    return (p[0], p[1] - reserve * p[3]) if p else None       # keep rows for the prompt
-
-
-def write_all(fd, data):
-    view = memoryview(data)
-    while len(view):
-        try:
-            n = os.write(fd, view)
-        except BlockingIOError:
-            select.select([], [fd], [], 1.0)
-            continue
-        view = view[n:]
+from carbonian_sixel import (encode_sixel, pane_pixels, pane_size, quantize, sixel_rle,  # noqa: F401
+                             tmux_wrap, tty_fd, write_all)
 
 # ---- the backend -------------------------------------------------------------------------------
 
@@ -251,11 +103,26 @@ def redraw():
         emit(fig, record=False)
 
 
+def save_figs(figs, directory=None, dpi=None):
+    """Save figures as PNG files (the palette's colours, the figure's own size at 200 dpi unless told) in `directory`
+    (default $CARBONIAN_MPLSIXEL_SAVEDIR or ~/Pictures/figures; made if missing). Returns the paths."""
+    directory = os.path.expanduser(directory or os.environ.get('CARBONIAN_MPLSIXEL_SAVEDIR') or '~/Pictures/figures')
+    os.makedirs(directory, exist_ok=True)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    paths = []
+    for n, fig in enumerate(figs, 1):
+        path = os.path.join(directory, 'fig-%s-%d.png' % (stamp, n))
+        fig.savefig(path, dpi=dpi or 200, facecolor=fig.get_facecolor())
+        paths.append(path)
+    return paths
+
+
 def viewer(figs=None):
     """Show the figures one at a time on a screen of their own (the alternate screen, like `less`): the
     pictures never enter tmux's scrollback, which does not keep them, and the figure is drawn again
     at the pane's size whenever the pane is resized. Keys: Right, n, j, space: next; Left, p, k:
-    previous; g: first; G: last; q, Esc: leave. In IPython: %figs."""
+    previous; g: first; G: last; s: save this figure as PNG, S: all; q, Esc: leave. In IPython: %figs
+    (and %savefigs [DIR] saves them without the viewer)."""
     import signal
     import termios
     import tty
@@ -269,7 +136,7 @@ def viewer(figs=None):
     out, opened = tty_fd()
     if out is None:
         out = 1
-    state = {'i': len(figs) - 1, 'dirty': True}
+    state = {'i': len(figs) - 1, 'dirty': True, 'msg': ''}
     old_winch = signal.signal(signal.SIGWINCH, lambda *a: state.__setitem__('dirty', True))
     old_attr = termios.tcgetattr(fd)
     pt = os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'yes' or (
@@ -311,7 +178,7 @@ def viewer(figs=None):
             c0 = max(0, (xp - size[0]) // 2 // cw) + 1
             r0 = max(0, (yp - 2 * ch - size[1]) // 2 // ch) + 1
         line = info(fig, size, i)[:max(cols - 1, 10)]
-        keys = 'left/right: other figure   g/G: first/last   q: leave'
+        keys = state['msg'] or 'left/right: other figure   g/G: first/last   s: save this   S: save all   q: leave'
         write_all(out, b'\x1b[2J\x1b[%d;%dH' % (r0, c0) + data +
                   b'\x1b[%d;1H\x1b[2K\x1b[7m %s \x1b[0m\x1b[%d;1H\x1b[2K %s' % (rows - 1, line.encode(), rows, keys.encode()))
 
@@ -344,8 +211,16 @@ def viewer(figs=None):
                 j = 0
             elif k == b'G':
                 j = len(figs) - 1
+            elif k in (b's', b'S'):
+                try:
+                    paths = save_figs([figs[j]] if k == b's' else figs)
+                    state['msg'] = 'saved %s' % (paths[0] if len(paths) == 1 else '%d figures in %s' % (len(paths), os.path.dirname(paths[0])))
+                except Exception as e:
+                    state['msg'] = 'could not save: %s' % e
+                state['dirty'] = True
             if j != state['i']:
                 state['i'] = j
+                state['msg'] = ''
                 state['dirty'] = True
     finally:
         write_all(out, b'\x1b[?25h\x1b[?1049l')
@@ -373,6 +248,12 @@ def _register_magic():
         """Show the figures one at a time on a screen of their own (arrows to change, q to leave)."""
         viewer()
     ip.register_magic_function(figs, 'line', 'figs')
+
+    def savefigs(line=''):
+        """Save the last figures as PNG files: %savefigs [DIR] (default ~/Pictures/figures)."""
+        for p in save_figs(list(_history), line.strip() or None):
+            print(p)
+    ip.register_magic_function(savefigs, 'line', 'savefigs')
 
 
 class FigureManagerSixel(FigureManagerBase):

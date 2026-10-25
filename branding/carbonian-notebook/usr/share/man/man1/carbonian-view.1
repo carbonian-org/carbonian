@@ -1,0 +1,45 @@
+.TH CARBONIAN-VIEW 1 "" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-view \- images and Markdown in the terminal, drawn with sixel
+.SH SYNOPSIS
+.B carbonian\-view
+.I FILE
+[\fIFILE\fR...]
+.SH DESCRIPTION
+Shows images and Markdown files in the terminal (foot, and tmux 3.8) as sixel pictures, on the alternate screen like
+.BR less (1):
+nothing enters tmux's scrollback, and the page is drawn again when the pane is resized.
+.PP
+An image (png, jpg, gif, webp, bmp, tiff) is one page, fitted to the window keeping its proportion (it also enlarges,
+up to four times), centred, with a line that says the format, the size in pixels, the size of the file and the size shown.
+A Markdown file is a run of pages: the text drawn by
+.BR glow (1)
+at the window's width, and each local image of the file (\fB![alt](path)\fR, relative to the file) on a page of its own,
+where it would be. A link to a URL or a missing file stays in the text. Without glow the text is shown as it is.
+.SH KEYS
+.TP
+Right, n
+next page
+.TP
+Left, p
+previous page
+.TP
+Down, j / Up, k
+a line of text
+.TP
+Space, PgDn / b, PgUp
+a screen of text; Space goes on to the next page at the end
+.TP
+g, G
+first, last page
+.TP
+q, Esc
+leave
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_MPLSIXEL_COLORS
+colours of the sixel picture (256).
+.SH SEE ALSO
+.BR carbonian\-notebook (1),
+.BR glow (1),
+.BR tmux (1)
