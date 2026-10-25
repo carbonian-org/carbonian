@@ -143,7 +143,7 @@ Rules that hold now:
   turns it off by what the machine has.
 
 The split (done 25/10/2026, see [adr/0003](adr/0003-test-net-before-refactor.md)): the main file went
-from 7,924 to about 5,000 lines. All shared types are in `src/shell.h`, with the prototypes of the
+from 7,924 to about 4,000 lines. All shared types are in `src/shell.h`, with the prototypes of the
 core functions the modules call at its end. Each module has a header that declares only what the rest
 of the shell calls, and a comment at the top of its `.c` naming the owner of every timer, scene node,
 buffer and listener it creates.
@@ -160,12 +160,19 @@ buffer and listener it creates.
 | `gestures.c` | touchpad swipes, pinch and hold |
 | `sheets.c` | the panels (drawer, widgets, quick settings, launcher, hot spot, monitor) and the widgets' grip |
 | `ctl.c` | the control socket and every verb of `carbonian-ctl` |
+| `lock.c` | the session lock (ext-session-lock): the covering rects and the lock's listeners |
+| `animations.c` | the animation speed and the easing curve |
+| `hotcorner.c` | the hot spot's hot corner, its glow and `hotspot.conf` |
+| `overview_glue.c` | opening and closing the overview, the live previews, going to a space |
+| `thumbs.c` | pictures for the overview: the GPU downscale, a client's texture as an image, `space_picture` |
+| `slide.c` | the slide between tmux windows |
 
 The core (`carbonian-shell.c`) keeps what is tangled: outputs, screens, toplevels, the dock, spaces,
 keyboard routing and the pointer. Older modules (`overview.c`, `frame.c`, `dock.c`, `panes.c`,
-`canvas.c`, `text.c`, `greeter.c`, `ime.c`, `wallpaper.c`) are as before. A next cut, if one is
-wanted, is the overview's glue and the hot corner; the core's remaining weight is the screens and
-toplevels code, which is the part least worth cutting.
+`canvas.c`, `text.c`, `greeter.c`, `ime.c`, `wallpaper.c`) are as before. What is left in the core
+(about 4,000 lines) is screens, toplevels, outputs, spaces, the dock, keyboard routing, the pointer and
+`main()`: they read and write the same state and call one another, so cutting them would be a change
+of design and not a move. They are not planned.
 
 ## 6. Security model
 
