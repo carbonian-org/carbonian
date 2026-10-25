@@ -129,6 +129,5 @@
   "git.decorations.enabled": true,                      // names colour by status in the explorer (modified/added/deleted)
   "problems.decorations.enabled": true,
   "security.workspace.trust.banner": "never",
-  "chat.commandCenter.enabled": false,
-  "chat.disableAIFeatures": true
+  "chat.commandCenter.enabled": false
 }
