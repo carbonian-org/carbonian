@@ -1,0 +1,19 @@
+{
+  "title": "Tabs",
+  "file": "tabs.conf",
+  "applies": "next window",
+  "items": [
+    {
+      "key": "name",
+      "type": "choice",
+      "values": [
+        "auto",
+        "process",
+        "directory",
+        "manual"
+      ],
+      "default": "auto",
+      "desc": "what names a tab: the directory for a shell and the program otherwise, always the program, always the directory, or you"
+    }
+  ]
+}

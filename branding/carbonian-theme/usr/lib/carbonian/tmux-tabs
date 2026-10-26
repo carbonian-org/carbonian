@@ -1,0 +1,23 @@
+#!/bin/sh
+# tmux-tabs: applies tabs.conf (how a tab, a tmux window, is named) to the running tmux server. Run by
+# tmux.conf at start and by its after-new-window hook, so a change of the file is picked up at the next
+# window; `carbonian-ctl tabs reload` runs it at once. The user's file wins over /etc/carbonian/tabs.conf.
+name=auto
+for f in /etc/carbonian/tabs.conf "${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/tabs.conf"; do
+  [ -r "$f" ] || continue
+  while read -r key val _; do
+    case $key in
+      name=*) val=${key#name=}; key=name ;;
+    esac
+    [ "$key" = name ] || continue
+    case $val in auto|process|directory|manual) name=$val ;; esac   # a bad value is ignored
+  done < "$f"
+done
+case $name in
+  process)   fmt='#{pane_current_command}'; auto=on ;;
+  directory) fmt='#{b:pane_current_path}'; auto=on ;;
+  manual)    fmt='#{pane_current_command}'; auto=off ;;
+  *)         fmt='#{?#{==:#{pane_current_command},zsh},#{b:pane_current_path},#{pane_current_command}}'; auto=on ;;
+esac
+# one tmux call: the format and the switch for windows without their own, and the policy for the bar's mark
+exec tmux set -gw automatic-rename-format "$fmt" \; set -gw automatic-rename "$auto" \; set -g @carbonian-tabs "$name"
