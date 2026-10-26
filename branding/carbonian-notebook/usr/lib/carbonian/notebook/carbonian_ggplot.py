@@ -7,7 +7,7 @@
 
 The R file defines theme_carbonian() (and theme_carbonian_void()), scale_{colour,fill}_carbonian(), the continuous scales, makes both
 the defaults (theme_set, ggplot2.discrete.*, scale_*_continuous), recolours the geoms whose default is
-black, and carbonian_sixel(TRUE) which makes a plot print as a sixel picture (ragg PNG -> img2sixel)
+black, carbonian_par()/carbonian_lattice() (base graphics and lattice take the palette on every new page or device), and carbonian_sixel(TRUE) which makes a plot print as a sixel picture (ragg PNG -> img2sixel)
 instead of opening a window. Source it from ~/.Rprofile:  source("~/.config/carbonian/ggplot.R")
 Colours come from the same palette as the matplotlib style (carbonian_mplstyle.py): the figure is the
 terminal's background, text its foreground, grid lines tones.line, the cycle starts with the accent.
@@ -84,6 +84,29 @@ update_geom_defaults("label", list(colour = carbonian$fg, fill = carbonian$panel
 update_geom_defaults("bar", list(fill = carbonian$accent, colour = NA))
 update_geom_defaults("col", list(fill = carbonian$accent, colour = NA))
 update_geom_defaults("boxplot", list(fill = carbonian$panel, colour = carbonian$accent))
+
+# base graphics (plot, persp, image, contour, hist...): the palette on every new page, and its cycle as palette()
+carbonian_par <- function() graphics::par(bg = carbonian$bg, fg = carbonian$fg, col = carbonian$fg, col.axis = carbonian$tick,
+                                          col.lab = carbonian$fg, col.main = carbonian$bright, col.sub = carbonian$tick)
+palette(carbonian$cycle)
+setHook("before.plot.new", function() carbonian_par())
+
+# lattice (wireframe, cloud, levelplot, xyplot...): its theme from the palette, for every new device
+carbonian_lattice <- function() {
+  th <- lattice::standard.theme(color = TRUE)
+  th$background$col <- carbonian$bg
+  for (k in c("plot.symbol", "plot.line", "plot.polygon", "box.dot", "box.rectangle", "box.umbrella", "dot.symbol", "dot.line", "add.line", "reference.line"))
+    th[[k]]$col <- if (k == "reference.line") carbonian$grid else if (k %%in%% c("dot.line", "box.umbrella")) carbonian$line else carbonian$accent
+  for (k in c("superpose.symbol", "superpose.line", "superpose.polygon")) th[[k]]$col <- carbonian$cycle
+  th$regions$col <- grDevices::colorRampPalette(carbonian$ramp)(100)
+  th$strip.background$col <- rep(carbonian$panel, 7); th$strip.shingle$col <- rep(carbonian$line, 7); th$strip.border$col <- rep(carbonian$line, 7)
+  th$axis.line$col <- carbonian$line; th$axis.text$col <- carbonian$tick
+  th$par.xlab.text$col <- carbonian$fg; th$par.ylab.text$col <- carbonian$fg; th$par.zlab.text$col <- carbonian$fg
+  th$par.main.text$col <- carbonian$bright; th$par.sub.text$col <- carbonian$tick
+  th$add.text$col <- carbonian$fg
+  th
+}
+if (requireNamespace("lattice", quietly = TRUE)) lattice::lattice.options(default.theme = carbonian_lattice)
 
 # carbonian_sixel(TRUE): a plot prints in the terminal as a sixel picture, sized for the pane.
 carbonian_sixel <- function(on = TRUE) {
