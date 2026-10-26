@@ -36,10 +36,23 @@ A Jupyter console instead of IPython (needs jupyter\-console).
 Run the file, then stay in IPython.
 .TP
 .I FILE.ipynb
-Run the notebook's code cells in order, by the kernel the notebook names (R: Rscript; anything else: IPython with the palette's
-matplotlib style), then show its figures one page at a time with carbonian\-view (arrows, q).
-It runs in a temporary tree that links the project's folders but has an empty docs/, so what a notebook exports there is thrown away.
-Also available as \fBcarbonian\-nb\fR.
+Run the notebook's code cells in order, cell by cell, by the kernel the notebook names (R: Rscript; anything else: IPython with the
+palette's matplotlib style), and show what each cell printed and drew: the notebook's Markdown cells, a line \fBIn [n]\fR with the
+first line of the cell, its text output and its figures (as sixel, fitted to the pane). HTML tables are shown as text. An error in a
+cell is shown and the run goes on, as in Jupyter. A line on the terminal tells which cell is running. The run happens in a temporary
+tree that links the project's folders but has an empty docs/, so what a notebook exports there is thrown away.
+Also available as \fBcarbonian\-nb\fR. Options before the file:
+.RS
+.TP
+.B \-\-last, \-\-preview
+Run nothing: show the output saved in the notebook file, its last run.
+.TP
+.B \-\-nav
+Open the result in carbonian\-view, a page at a time with the arrows (text pages and one page per figure), instead of printing it.
+.TP
+.B \-\-code
+Also show the code of each cell.
+.RE
 .SH ENVIRONMENT
 .TP
 .B MPLBACKEND

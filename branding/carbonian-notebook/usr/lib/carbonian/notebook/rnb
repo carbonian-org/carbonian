@@ -1,24 +1,55 @@
 #!/bin/sh
-# rnb NOTEBOOK.ipynb: run an R notebook's code cells in order (Rscript, from the notebook's folder),
-# then show its figures one page at a time with carbonian-view. It runs in a temporary tree that links the project's
-# folders (data, scripts, ...) but has an empty docs/: what a notebook exports there is thrown away, the project is not touched.
+# carbonian-rnb [--nav] [--code] NOTEBOOK.ipynb: run an R notebook's code cells in order, cell by cell (Rscript, one top-level call per cell), keeping each cell's text
+# output and figures, and show them: by default all of it in the terminal, in order (the figures as sixel); --nav opens a
+# report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code.
+# It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook
+# exports there is thrown away, the project is not touched. An error in a cell is shown and the run goes on, as in Jupyter.
 set -eu
-nb=${1:?usage: rnb NOTEBOOK.ipynb}
+nav=; code=; nb=
+for a in "$@"; do
+    case $a in
+        --nav) nav=1 ;;
+        --code) code=--code ;;
+        -*) echo "usage: carbonian-rnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        *) nb=$a ;;
+    esac
+done
+[ -n "$nb" ] || { echo "usage: carbonian-rnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-rnb.XXXXXX")
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
+RUNNER = r"""
+.TMP <- "@TMP@"
+.titles <- readLines(file.path(.TMP, "titles"), warn = FALSE)
+.nb_run <- function(i) {
+  writeLines(paste0(i, "\t", .titles[i]), file.path(.TMP, "progress"))
+  cat(sprintf("\n@@CELL %d\n", i))
+  png(sprintf("%s/c%02d_%%02d.png", .TMP, i), width = 1500, height = 950, res = 130)
+  tryCatch({
+    for (e in parse(file.path(.TMP, sprintf("cell_%d.R", i)), keep.source = FALSE)) {
+      r <- withVisible(eval(e, globalenv()))
+      if (r$visible) print(r$value)
+    }
+  }, error = function(err) cat("Error:", conditionMessage(err), "\n"))
+  while (dev.cur() > 1) dev.off()
+}
+for (.i in seq_along(.titles)) if (nzchar(.titles[.i]) || file.exists(file.path(.TMP, sprintf("cell_%d.R", .i)))) .nb_run(.i)
+"""
 nb, tmp = sys.argv[1:]
 cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
 def title(s):
     for l in s.splitlines():
         l = l.strip().lstrip('#').strip()
         if l:
-            return l[:60].replace('"', "'").replace('\\', '/').replace('%', ' ')
+            return l[:60].replace('\t', ' ')
     return ''
-code = '\n\n'.join('writeLines("%d\\t%s", "%s/progress")\n' % (i + 1, title(c), tmp) + c for i, c in enumerate(cells))
+for i, c in enumerate(cells, 1):
+    open('%s/cell_%d.R' % (tmp, i), 'w').write(c)
+open(tmp + '/titles', 'w').write('\n'.join(title(c) for c in cells) + '\\n')
 open(tmp + '/cells', 'w').write(str(len(cells)))
-open(tmp + '/run.R', 'w').write('png("%s/fig_%%02d.png", width = 1500, height = 950, res = 130)\n' % tmp + code + '\ndev.off()\n')
+open(tmp + '/run.R', 'w').write(RUNNER.replace('@TMP@', tmp))
 PY
 root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
 for e in "$root"/*; do
@@ -27,7 +58,7 @@ for e in "$root"/*; do
 done
 for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
 mkdir -p "$work/docs"
-echo "running $name ..."
+echo "running $name ..." >&2
 (cd "$work/$(basename "$dir")" && Rscript "$tmp/run.R" > "$tmp/run.log" 2>&1) &
 pid=$!
 n=$(cat "$tmp/cells" 2>/dev/null || echo 0); start=$(date +%s)
@@ -42,7 +73,8 @@ if [ -t 2 ]; then
 fi
 wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
-set -- "$tmp"/fig_*.png
-[ -e "$1" ] || { echo "no figures; log: $tmp/run.log"; exit 0; }
-echo "$# figures (log: $tmp/run.log)"
-exec carbonian-view "$@"
+if [ -n "$nav" ]; then
+    python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
+    exec carbonian-view "$tmp/report.md"
+fi
+exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --print

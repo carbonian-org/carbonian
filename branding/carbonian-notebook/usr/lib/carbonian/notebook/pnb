@@ -1,42 +1,73 @@
 #!/bin/sh
-# pnb NOTEBOOK.ipynb: run a Python notebook's code cells in order (IPython, from the notebook's folder), with
-# the palette's matplotlib style, then show its figures one page at a time with carbonian-view (R notebooks: rnb, run by carbonian-nb).
-# It runs in a temporary tree that links the project's folders but has an empty docs/: what a notebook writes there is
-# thrown away. Every plt.show() and every figure left open at the end becomes a page; %matplotlib lines are skipped.
+# carbonian-pnb [--nav] [--code] NOTEBOOK.ipynb: run a Python notebook's code cells in order, cell by cell (IPython's own shell, with the palette's matplotlib style), keeping each cell's text
+# output and figures, and show them: by default all of it in the terminal, in order (the figures as sixel); --nav opens a
+# report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code.
+# It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook
+# exports there is thrown away, the project is not touched. An error in a cell is shown and the run goes on, as in Jupyter.
 set -eu
-nb=${1:?usage: pnb NOTEBOOK.ipynb}
+nav=; code=; nb=
+for a in "$@"; do
+    case $a in
+        --nav) nav=1 ;;
+        --code) code=--code ;;
+        -*) echo "usage: carbonian-pnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        *) nb=$a ;;
+    esac
+done
+[ -n "$nb" ] || { echo "usage: carbonian-pnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/pnb.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-pnb.XXXXXX")
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
+RUNNER = r"""
+import os, sys
+TMP = "@TMP@"
+os.environ["MPLBACKEND"] = "Agg"
+sys.path.insert(0, "/usr/lib/carbonian/notebook")
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+try:
+    import carbonian_mplstyle as _ms
+    _ms.use()
+except Exception as _e:
+    print("carbonian style not applied:", _e, file=sys.stderr)
+from IPython.core.interactiveshell import InteractiveShell
+sh = InteractiveShell.instance()
+titles = open(TMP + "/titles").read().split("\n")
+n = int(open(TMP + "/cells").read())
+cur = [0]
+k = [0]
+def page(*a, **kw):
+    for fig in plt.get_fignums():
+        k[0] += 1
+        plt.figure(fig).savefig("%s/c%02d_%02d.png" % (TMP, cur[0], k[0]), dpi=130)
+    plt.close("all")
+plt.show = page
+for i in range(1, n + 1):
+    cur[0], k[0] = i, 0
+    open(TMP + "/progress", "w").write("%d\t%s" % (i, titles[i - 1]))
+    print("\n@@CELL %d" % i, flush=True)
+    src = "\n".join(l for l in open("%s/cell_%d.py" % (TMP, i)).read().splitlines() if not l.lstrip().startswith("%matplotlib"))
+    sh.run_cell(src)
+    page()
+    sys.stdout.flush()
+    sys.stderr.flush()
+"""
 nb, tmp = sys.argv[1:]
 cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
 def title(s):
     for l in s.splitlines():
         l = l.strip().lstrip('#').strip()
         if l:
-            return l[:60].replace('"', "'").replace('\\', '/').replace('%', ' ')
+            return l[:60].replace('\t', ' ')
     return ''
-body = '\n\n'.join('open("%s/progress", "w").write("%d\\t%s")\n' % (tmp, i + 1, title(c)) + '\n'.join(l for l in c.splitlines() if not l.lstrip().startswith('%matplotlib')) for i, c in enumerate(cells))
+for i, c in enumerate(cells, 1):
+    open('%s/cell_%d.py' % (tmp, i), 'w').write(c)
+open(tmp + '/titles', 'w').write('\n'.join(title(c) for c in cells) + '\\n')
 open(tmp + '/cells', 'w').write(str(len(cells)))
-pre = '''import os, sys
-os.environ["MPLBACKEND"] = "Agg"
-sys.path.insert(0, "/usr/lib/carbonian/notebook")
-import matplotlib.pyplot as _plt
-_plt.switch_backend("Agg")   # a startup file may have imported pyplot before MPLBACKEND was read
-try:
-    import carbonian_mplstyle as _ms; _ms.use()
-except Exception as _e:
-    print("carbonian style not applied:", _e)
-_n = [0]
-def _page(*a, **k):
-    for _i in _plt.get_fignums():
-        _n[0] += 1
-        _plt.figure(_i).savefig("%s/fig_%%03d.png" %% _n[0], dpi=130)
-    _plt.close("all")
-_plt.show = _page
-''' % tmp
-open(tmp + '/run.ipy', 'w').write(pre + body + '\n_page()\n')
+open(tmp + '/run.py', 'w').write(RUNNER.replace('@TMP@', tmp))
 PY
 root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
 for e in "$root"/*; do
@@ -45,8 +76,8 @@ for e in "$root"/*; do
 done
 for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
 mkdir -p "$work/docs"
-echo "running $name ..."
-(cd "$work/$(basename "$dir")" && MPLBACKEND=Agg ipython3 --colors=NoColor --no-banner "$tmp/run.ipy" > "$tmp/run.log" 2>&1) &
+echo "running $name ..." >&2
+(cd "$work/$(basename "$dir")" && MPLBACKEND=Agg python3 "$tmp/run.py" > "$tmp/run.log" 2>&1) &
 pid=$!
 n=$(cat "$tmp/cells" 2>/dev/null || echo 0); start=$(date +%s)
 if [ -t 2 ]; then
@@ -60,7 +91,8 @@ if [ -t 2 ]; then
 fi
 wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
-set -- "$tmp"/fig_*.png
-[ -e "$1" ] || { echo "no figures; log: $tmp/run.log"; exit 0; }
-echo "$# figures (log: $tmp/run.log)"
-exec carbonian-view "$@"
+if [ -n "$nav" ]; then
+    python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
+    exec carbonian-view "$tmp/report.md"
+fi
+exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --print

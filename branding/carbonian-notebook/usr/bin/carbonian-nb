@@ -1,14 +1,39 @@
 #!/bin/sh
-# carbonian-nb NOTEBOOK.ipynb: run a notebook and show its figures, by the kernel the notebook names
-# (metadata.kernelspec): R (ir) -> rnb, anything else -> pnb (Python), both in /usr/lib/carbonian/notebook.
+# carbonian-nb [--last] [--nav] [--code] NOTEBOOK.ipynb: show a notebook's text outputs and figures, in order. It runs the notebook
+# by the kernel it names (metadata.kernelspec): R (ir) -> rnb, anything else -> pnb (Python); --last (or --preview) runs nothing and
+# shows the output saved in the file, its last run; --nav opens a report in carbonian-view (a page at a time, arrows) instead of
+# printing it; --code adds each cell's code. The helpers sit next to this script or in /usr/lib/carbonian/notebook.
 set -eu
-nb=${1:?usage: carbonian-nb NOTEBOOK.ipynb}
+nb=; last=; nav=; code=
+for a in "$@"; do
+    case $a in
+        *.ipynb) nb=$a ;;
+        --last|--preview) last=1 ;;
+        --nav) nav=1 ;;
+        --code) code=--code ;;
+        *) echo "carbonian-nb: unknown option $a (--last, --nav, --code)" >&2; exit 2 ;;
+    esac
+done
+[ -n "$nb" ] || { echo "usage: carbonian-nb [--last] [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+helper() { if [ -f "$here/$1" ]; then echo "$here/$1"; else echo "/usr/lib/carbonian/notebook/$2"; fi; }
+if [ -n "$last" ]; then
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-nb.XXXXXX")
+    rep=$(helper nbreport.py nbreport.py)
+    if [ -n "$nav" ]; then
+        python3 "$rep" "$nb" "$tmp" $code --stored --md
+        exec carbonian-view "$tmp/report.md"
+    fi
+    exec python3 "$rep" "$nb" "$tmp" $code --stored --print
+fi
 lang=$(python3 -I -c 'import json,sys
 m = json.load(open(sys.argv[1])).get("metadata", {})
 k = m.get("kernelspec", {})
 print((k.get("language") or m.get("language_info", {}).get("name") or k.get("name") or "python").lower())' "$nb")
+args=; [ -n "$nav" ] && args=--nav
 case $lang in
-	r|ir) exec /usr/lib/carbonian/notebook/rnb "$nb" ;;
-	python*|ipython*|"") exec /usr/lib/carbonian/notebook/pnb "$nb" ;;
-	*) echo "carbonian-nb: no runner for the kernel \"$lang\" (R and Python only)" >&2; exit 1 ;;
+    r|ir) run=$(helper carbonian-rnb rnb) ;;
+    python*|ipython*|"") run=$(helper carbonian-pnb pnb) ;;
+    *) echo "carbonian-nb: no runner for the kernel \"$lang\" (R and Python only)" >&2; exit 1 ;;
 esac
+exec "$run" $args $code "$nb"
