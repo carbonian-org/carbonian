@@ -1,31 +1,41 @@
 #!/bin/sh
 # A carbonian-palette hook: VS Code takes the new palette's colour theme. "$1" is the palette's name (also in CARBONIAN_PALETTE).
-# Every settings.json it knows of gets "workbench.colorTheme": "Carbonian NAME", by a one-line edit that leaves the comments and the rest of
-# the file alone: VS Code's own (~/.config/Code), VSCodium's, and the profile of the vscode-work function (~/.vscode-work/data). Others:
-# CARBONIAN_VSCODE_SETTINGS="FILE FILE...". The theme extension has to be in that VS Code (apply.sh --with-extension, or copy the folder to its
-# extensions directory); a file without the Carbonian theme set (no "Carbonian" in its colorTheme) is changed only if CARBONIAN_VSCODE_FORCE=1.
-# Install: cp palette-hook.sh ~/.config/carbonian/palette.d/50-vscode && chmod +x ~/.config/carbonian/palette.d/50-vscode
+# It follows what the user chose: only a settings.json that already names a Carbonian theme ("workbench.colorTheme": "Carbonian ...", which
+# carbonian-vscode --apply sets) gets the new one, by a one-line edit that leaves the comments and the rest of the file alone. It knows VS Code's own
+# (~/.config/Code, extensions in ~/.vscode), VSCodium's, and the profile of the vscode-work function (~/.vscode-work); more:
+# CARBONIAN_VSCODE_PROFILES="SETTINGS_FILE:EXTENSIONS_DIR ...". In each of these profiles the theme extension is installed (copied) if it is missing.
+# Installed by the package carbonian-vscode as /etc/carbonian/palette.d/50-vscode; by hand: cp palette-hook.sh ~/.config/carbonian/palette.d/50-vscode
 pal=${1:-$CARBONIAN_PALETTE}
 [ -n "$pal" ] || exit 0
+SRC=/usr/share/carbonian/vscode
+[ -f "$SRC/package.json" ] || SRC=${CARBONIAN_VSCODE:-$HOME/dev/carbonian/carbonian/vscode}
 name="Carbonian $(printf '%s' "$pal" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "$pal" | cut -c2-)"
-for f in "$HOME/.config/Code/User/settings.json" "$HOME/.config/VSCodium/User/settings.json" "$HOME/.vscode-work/data/User/settings.json" $CARBONIAN_VSCODE_SETTINGS; do
+for prof in "$HOME/.config/Code/User/settings.json:$HOME/.vscode/extensions" \
+            "$HOME/.config/VSCodium/User/settings.json:$HOME/.vscode-oss/extensions" \
+            "$HOME/.vscode-work/data/User/settings.json:$HOME/.vscode-work/extensions" $CARBONIAN_VSCODE_PROFILES; do
+    f=${prof%%:*}; ext=${prof#*:}
     [ -f "$f" ] || continue
-    python3 - "$f" "$name" <<'PY'
-import os, re, sys
-path, name = sys.argv[1:]
+    python3 - "$f" "$name" "$ext" "$SRC" <<'PY'
+import json, os, re, shutil, sys
+path, name, ext, src = sys.argv[1:]
 s = open(path).read()
 pat = re.compile(r'("workbench\.colorTheme"\s*:\s*)"([^"]*)"')
 m = pat.search(s)
-if m:
-    if 'Carbonian' not in m.group(2) and not os.environ.get('CARBONIAN_VSCODE_FORCE'):
-        sys.exit(0)                      # the user chose another theme: not ours to change
-    s = pat.sub(lambda m: m.group(1) + '"%s"' % name, s, count=1)
-else:
-    i = s.find('{')
-    if i < 0:
-        sys.exit(0)
-    s = s[:i + 1] + '\n    "workbench.colorTheme": "%s",' % name + s[i + 1:]
+if not m or 'Carbonian' not in m.group(2):
+    sys.exit(0)                          # not a profile that uses the Carbonian theme: not ours to change
+s = pat.sub(lambda m: m.group(1) + '"%s"' % name, s, count=1)
 open(path, 'w').write(s)
+try:                                     # the theme extension in that profile, if it is missing
+    ver = json.load(open(os.path.join(src, 'package.json')))['version']
+    dst = os.path.join(ext, 'carbonian.carbonian-theme-' + ver)
+    if os.path.isdir(ext) and not os.path.isdir(dst):
+        os.makedirs(dst)
+        for n in ('package.json', 'LICENSE.md', 'README.md'):
+            if os.path.exists(os.path.join(src, n)):
+                shutil.copy2(os.path.join(src, n), dst)
+        shutil.copytree(os.path.join(src, 'themes'), os.path.join(dst, 'themes'))
+except (OSError, ValueError, KeyError):
+    pass
 PY
 done
 exit 0

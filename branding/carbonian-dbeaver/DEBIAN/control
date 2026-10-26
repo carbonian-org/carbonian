@@ -1,0 +1,14 @@
+Package: carbonian-dbeaver
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: python3
+Suggests: dbeaver-ce
+Section: database
+Priority: optional
+Description: DBeaver in the palette's colours
+ carbonian-dbeaver starts DBeaver (dbeaver-ce, from dbeaver.io) with a theme made from the current
+ palette: panels, tabs, menus, fields, the data grid, the SQL editor and the diagram take the
+ palette instead of the Eclipse dark greys and blues. DBeaver has no place for a stylesheet of one's own,
+ so the theme is a small bundle, generated per user, that the launcher adds to DBeaver's bundle list.
+ A palette hook makes it again at each change of palette (an open DBeaver needs a restart).

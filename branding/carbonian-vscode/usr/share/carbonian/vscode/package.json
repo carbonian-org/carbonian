@@ -1,0 +1,58 @@
+{
+  "name": "carbonian-theme",
+  "displayName": "Carbonian",
+  "description": "Colour themes generated from the Carbonian palettes, so VS Code and the terminal beside it look like one thing.",
+  "version": "0.1.0",
+  "publisher": "carbonian",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "contributes": {
+    "themes": [
+      {
+        "label": "Carbonian Amber",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-amber-color-theme.json"
+      },
+      {
+        "label": "Carbonian Forest",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-forest-color-theme.json"
+      },
+      {
+        "label": "Carbonian Grey",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-grey-color-theme.json"
+      },
+      {
+        "label": "Carbonian Lilac",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-lilac-color-theme.json"
+      },
+      {
+        "label": "Carbonian Ocean",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-ocean-color-theme.json"
+      },
+      {
+        "label": "Carbonian Oliva",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-oliva-color-theme.json"
+      },
+      {
+        "label": "Carbonian Solarized",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-solarized-color-theme.json"
+      },
+      {
+        "label": "Carbonian Wine",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbonian-wine-color-theme.json"
+      }
+    ]
+  }
+}

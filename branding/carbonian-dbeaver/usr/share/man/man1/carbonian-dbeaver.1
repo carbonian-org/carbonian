@@ -1,0 +1,32 @@
+.TH CARBONIAN\-DBEAVER 1 "October 2026" "Carbonian" "User Commands"
+.SH NAME
+carbonian\-dbeaver \- DBeaver in the palette's colours
+.SH SYNOPSIS
+.B carbonian\-dbeaver
+[\fIDBEAVER OPTIONS\fR]
+.SH DESCRIPTION
+Starts DBeaver (\fB/usr/bin/dbeaver\fR, the package dbeaver\-ce) with a theme made from the palette (see \fBcarbonian\-palette\fR(1)).
+DBeaver's dark look is Eclipse's dark theme, with fixed greys and blues, and no place for a stylesheet of one's own. A theme is an extension of a
+bundle, so the launcher makes a small bundle (\fI~/.local/share/carbonian/dbeaver\-theme\fR, by \fI/usr/lib/carbonian/dbeaver/gen\-dbeaver\-theme.py\fR:
+the dark stylesheets of DBeaver and Eclipse, with every colour mapped to the palette), adds it to a private copy of DBeaver's bundle list and chooses it
+as the theme. The bundle is made again when the palette changed, and the list at each start, so that an update of DBeaver is followed.
+.PP
+The palette hook \fI/etc/carbonian/palette.d/70\-dbeaver\fR makes the bundle again at each \fBcarbonian\-palette set\fR, and notifies when DBeaver is
+open: an open DBeaver keeps the colours it started with. The hook does nothing for a user who never ran the launcher.
+.PP
+To start DBeaver this way from its menu entry or as \fBdbeaver\fR, put a link first in the PATH:
+.B ln \-s /usr/bin/carbonian\-dbeaver ~/.local/bin/dbeaver
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_DBEAVER=off
+Starts the stock DBeaver, with its own dark theme.
+.TP
+.B CARBONIAN_DBEAVER_DRY=1
+Prints what would be done and starts nothing.
+.SH FILES
+.I ~/.local/share/carbonian/dbeaver\-theme
+the bundle;
+.I ~/.local/share/carbonian/dbeaver/bundles.info
+the private bundle list.
+.SH SEE ALSO
+.BR carbonian\-palette (1)

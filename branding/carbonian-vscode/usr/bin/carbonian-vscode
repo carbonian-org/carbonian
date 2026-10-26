@@ -1,0 +1,3 @@
+#!/bin/sh
+# carbonian-vscode: puts the Carbonian colour theme (and, without --no-preset, the terminal-like settings) in VS Code: see carbonian-vscode(1)
+exec /usr/share/carbonian/vscode/apply.sh "$@"

@@ -1,0 +1,133 @@
+// Carbonian: the "terminal app" look for VS Code. JSONC (comments allowed), meant for settings.json.
+// apply.sh merges it into your settings (dry run by default); nothing here touches keybindings.
+// "workbench.colorTheme" is filled in by apply.sh from the palette (Carbonian <Label>).
+// To get a piece of the chrome back, change just that key (docs/vscode.md lists them).
+{
+  "workbench.colorTheme": "Carbonian Amber",
+
+  // ---- fonts: the same stack as foot.ini, ligatures off, so code looks like terminal text
+  "editor.fontFamily": "'JetBrains Mono', 'Symbols Nerd Font Mono', monospace",
+  "editor.fontSize": 14,
+  "editor.fontLigatures": false,
+  "editor.lineHeight": 1.4,
+  "editor.letterSpacing": 0,
+  "terminal.integrated.fontFamily": "'JetBrains Mono', 'Symbols Nerd Font Mono', monospace",
+  "terminal.integrated.fontSize": 14,
+  "terminal.integrated.lineHeight": 1.0,
+  "terminal.integrated.fontLigatures.enabled": false,
+  "terminal.integrated.minimumContrastRatio": 1,       // keep the palette's own ANSI colours, no auto-correction
+  "terminal.integrated.cursorStyle": "block",
+  "terminal.integrated.cursorBlinking": false,
+  "terminal.integrated.drawBoldTextInBrightColors": true,   // as foot does
+  "terminal.integrated.gpuAcceleration": "auto",
+  "terminal.integrated.defaultLocation": "view",
+  "terminal.integrated.tabs.enabled": false,           // one terminal at a time, like a pane
+  "terminal.integrated.smoothScrolling": false,
+  "terminal.integrated.cursorStyleInactive": "outline",
+  "terminal.integrated.enablePersistentSessions": false,
+  "terminal.integrated.shellIntegration.decorationsEnabled": "never",
+  "terminal.integrated.stickyScroll.enabled": false,
+  "terminal.integrated.scrollback": 10000,
+
+  // ---- the cursor and the text area
+  "editor.cursorStyle": "block",
+  "editor.cursorBlinking": "solid",
+  "editor.cursorSmoothCaretAnimation": "off",
+  "editor.smoothScrolling": false,
+  "editor.minimap.enabled": false,
+  "editor.lineNumbers": "on",
+  "editor.renderLineHighlight": "line",               // "none" for a plainer screen
+  "editor.renderWhitespace": "none",
+  "editor.guides.indentation": false,
+  "editor.guides.bracketPairs": false,
+  "editor.bracketPairColorization.enabled": true,       // the colours are the theme's (accent, yellow, cyan, green...)
+  "editor.glyphMargin": false,                          // no gutter icons column (breakpoints still show in the line numbers)
+  "editor.folding": false,
+  "editor.foldingHighlight": false,
+  "editor.lightbulb.enabled": "off",
+  "editor.hover.delay": 600,
+  "editor.occurrencesHighlight": "off",
+  "editor.selectionHighlight": false,
+  "editor.overviewRulerBorder": false,
+  "editor.hideCursorInOverviewRuler": true,
+  "editor.scrollbar.vertical": "hidden",
+  "editor.scrollbar.horizontal": "hidden",
+  "editor.scrollbar.verticalScrollbarSize": 6,
+  "editor.scrollbar.horizontalScrollbarSize": 6,
+  "editor.scrollBeyondLastLine": false,
+  "editor.stickyScroll.enabled": false,
+  "editor.padding.top": 4,
+  "editor.inlayHints.enabled": "off",
+  "editor.codeLens": false,
+  "editor.roundedSelection": false,
+  "editor.matchBrackets": "always",
+  "editor.semanticHighlighting.enabled": true,
+  "breadcrumbs.enabled": false,
+  "scm.diffDecorations": "none",                        // no coloured stripes in the gutter
+
+  // ---- the workbench chrome
+  "workbench.activityBar.location": "hidden",           // use ctrl+shift+e / ctrl+shift+g to open a view
+  "workbench.statusBar.visible": true,                  // kept: it is the terminal's status line (tmux has one too), quiet in the theme
+  "workbench.editor.showTabs": "single",                // one tab, the open file's name; "none" removes it too
+  "workbench.editor.tabActionCloseVisibility": false,
+  "workbench.editor.enablePreview": true,
+  "workbench.editor.showIcons": false,
+  "workbench.editor.editorActionsLocation": "hidden",
+  "workbench.layoutControl.enabled": false,
+  "workbench.sideBar.location": "left",
+  "workbench.tree.indent": 12,
+  "workbench.tree.renderIndentGuides": "none",
+  "workbench.list.smoothScrolling": false,
+  "workbench.startupEditor": "none",
+  "workbench.tips.enabled": false,
+  "workbench.welcomePage.walkthroughs.openOnInstall": false,
+  "workbench.iconTheme": null,                          // no file icons: names only, as ls shows them
+  "workbench.productIconTheme": "Default",
+  "workbench.reduceMotion": "on",
+  "workbench.view.alwaysShowHeaderActions": false,
+  "workbench.panel.defaultLocation": "bottom",
+  "workbench.enableExperiments": false,
+  "workbench.settings.enableNaturalLanguageSearch": false,
+  "workbench.editor.empty.hint": "hidden",
+
+  // ---- the window: no menu bar, no title bar clutter
+  // On Wayland, "custom" draws VS Code's own title bar, which can be hidden completely (customTitleBarVisibility);
+  // "native" would ask the compositor for a frame, and carbonian-shell draws none for a docked guest, so
+  // "custom" + never gives the least chrome. Unverified in the real shell: see docs/vscode.md.
+  "window.titleBarStyle": "custom",
+  "window.customTitleBarVisibility": "never",
+  "window.menuBarVisibility": "hidden",                 // alt still shows it for a moment ("toggle" if you want that)
+  "window.commandCenter": false,
+  "window.controlsStyle": "hidden",
+  "window.dialogStyle": "custom",
+  "window.restoreWindows": "none",
+  "window.newWindowDimensions": "inherit",
+  "window.zoomLevel": 0,
+  "window.nativeTabs": false,
+
+  // ---- zen mode: the full terminal feel (ctrl+k z); the side bar, status bar, line numbers all go
+  "zenMode.fullScreen": false,                          // a docked guest must not change the space
+  "zenMode.hideActivityBar": true,
+  "zenMode.hideStatusBar": true,
+  "zenMode.hideLineNumbers": false,
+  "zenMode.hideTabs": true,
+  "zenMode.centerLayout": false,
+  "zenMode.silentNotifications": true,
+  "zenMode.restore": true,
+
+  // ---- quiet: nothing is sent, nothing is suggested (project principle: no telemetry)
+  "telemetry.telemetryLevel": "off",
+  "update.mode": "none",                                // Carbonian's packages and the archive update the program
+  "update.showReleaseNotes": false,
+  "extensions.autoCheckUpdates": false,
+  "extensions.autoUpdate": false,
+  "extensions.ignoreRecommendations": true,
+  "extensions.showRecommendationsOnlyOnDemand": true,
+  "npm.fetchOnlinePackageInfo": false,
+  "json.schemaDownload.enable": false,
+  "git.autofetch": false,
+  "git.decorations.enabled": true,                      // names colour by status in the explorer (modified/added/deleted)
+  "problems.decorations.enabled": true,
+  "security.workspace.trust.banner": "never",
+  "chat.commandCenter.enabled": false
+}

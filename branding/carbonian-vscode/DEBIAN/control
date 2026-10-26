@@ -1,0 +1,14 @@
+Package: carbonian-vscode
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: python3
+Suggests: code
+Section: editors
+Priority: optional
+Description: VS Code in the palette's colours
+ One colour theme for VS Code per Carbonian palette, made from the palette files (editor, tabs, side bar,
+ terminal with the palette's own 16 colours, diffs, notebooks), and carbonian-vscode, which puts the theme
+ for the current palette in VS Code's settings (and, if asked, a preset that removes most of the chrome).
+ A palette hook (/etc/carbonian/palette.d/50-vscode) follows each change of palette in every VS Code
+ profile that already uses a Carbonian theme, and installs the theme extension in the profiles it knows.

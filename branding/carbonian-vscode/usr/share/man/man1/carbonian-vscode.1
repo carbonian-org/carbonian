@@ -1,0 +1,22 @@
+.TH CARBONIAN\-VSCODE 1 "October 2026" "Carbonian" "User Commands"
+.SH NAME
+carbonian\-vscode \- VS Code in the palette's colours
+.SH SYNOPSIS
+.B carbonian\-vscode
+[\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-palette\fR \fINAME\fR|\fBcurrent\fR] [\fB\-\-settings\fR \fIFILE\fR] [\fB\-\-with\-extension\fR] [\fB\-\-no\-preset\fR]
+.SH DESCRIPTION
+Puts the Carbonian colour theme of a palette in VS Code's settings.json (\fB"workbench.colorTheme"\fR), and by default a preset of
+settings that makes VS Code look like the terminal next to it (no activity bar, minimap, breadcrumbs or title bar, one tab, the terminal's font).
+Nothing is written without \fB\-\-apply\fR: the default is a dry run that prints the diff. The settings file is backed up first.
+\fB\-\-no\-preset\fR sets only the colour theme. \fB\-\-with\-extension\fR copies the theme extension to \fI~/.vscode/extensions\fR (restart VS Code).
+\fB\-\-settings\fR names another settings file, for VSCodium or another profile. The themes are in \fI/usr/share/carbonian/vscode/themes\fR, one per
+palette, with the palette's own 16 colours in the terminal.
+.PP
+The palette hook \fI/etc/carbonian/palette.d/50\-vscode\fR follows \fBcarbonian\-palette set\fR in every profile whose settings already name a Carbonian
+theme (VS Code, VSCodium and the vscode\-work profile), by a one\-line edit that keeps the comments, and installs the extension in those profiles
+if it is missing. A profile with another theme is left alone.
+.SH FILES
+.I /usr/share/carbonian/vscode
+the themes, the extension manifest, the preset.
+.SH SEE ALSO
+.BR carbonian\-palette (1)
