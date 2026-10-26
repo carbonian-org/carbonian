@@ -1,0 +1,14 @@
+#!/bin/sh
+# carbonian-nb NOTEBOOK.ipynb: run a notebook and show its figures, by the kernel the notebook names
+# (metadata.kernelspec): R (ir) -> rnb, anything else -> pnb (Python), both in /usr/lib/carbonian/notebook.
+set -eu
+nb=${1:?usage: carbonian-nb NOTEBOOK.ipynb}
+lang=$(python3 -I -c 'import json,sys
+m = json.load(open(sys.argv[1])).get("metadata", {})
+k = m.get("kernelspec", {})
+print((k.get("language") or m.get("language_info", {}).get("name") or k.get("name") or "python").lower())' "$nb")
+case $lang in
+	r|ir) exec /usr/lib/carbonian/notebook/rnb "$nb" ;;
+	python*|ipython*|"") exec /usr/lib/carbonian/notebook/pnb "$nb" ;;
+	*) echo "carbonian-nb: no runner for the kernel \"$lang\" (R and Python only)" >&2; exit 1 ;;
+esac

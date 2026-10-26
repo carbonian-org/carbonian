@@ -1,0 +1,27 @@
+#!/bin/sh
+# carbonian-rnb NOTEBOOK.ipynb: run an R notebook's code cells in order (Rscript, from the notebook's folder),
+# then show its figures one page at a time with carbonian-view. It runs in a temporary tree that links the project's
+# folders (data, scripts, ...) but has an empty docs/: what a notebook exports there is thrown away, the project is not touched.
+set -eu
+nb=${1:?usage: carbonian-rnb NOTEBOOK.ipynb}
+dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-rnb.XXXXXX")
+python3 -I - "$dir/$name" "$tmp" <<'PY'
+import json, sys
+nb, tmp = sys.argv[1:]
+code = '\n\n'.join(''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code')
+open(tmp + '/run.R', 'w').write('png("%s/fig_%%02d.png", width = 1500, height = 950, res = 130)\n' % tmp + code + '\ndev.off()\n')
+PY
+root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
+for e in "$root"/*; do
+    b=$(basename "$e")
+    case "$b" in docs|"$(basename "$dir")") ;; *) ln -s "$e" "$work/$b" ;; esac
+done
+for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
+mkdir -p "$work/docs"
+echo "running $name ..."
+(cd "$work/$(basename "$dir")" && Rscript "$tmp/run.R" > "$tmp/run.log" 2>&1) || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+set -- "$tmp"/fig_*.png
+[ -e "$1" ] || { echo "no figures; log: $tmp/run.log"; exit 0; }
+echo "$# figures (log: $tmp/run.log)"
+exec carbonian-view "$@"

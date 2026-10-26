@@ -1,0 +1,45 @@
+#!/bin/sh
+# carbonian-pnb NOTEBOOK.ipynb: run a Python notebook's code cells in order (IPython, from the notebook's folder), with
+# the palette's matplotlib style, then show its figures one page at a time with carbonian-view (R notebooks: rnb, run by carbonian-nb).
+# It runs in a temporary tree that links the project's folders but has an empty docs/: what a notebook writes there is
+# thrown away. Every plt.show() and every figure left open at the end becomes a page; %matplotlib lines are skipped.
+set -eu
+nb=${1:?usage: carbonian-pnb NOTEBOOK.ipynb}
+dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-pnb.XXXXXX")
+python3 -I - "$dir/$name" "$tmp" <<'PY'
+import json, sys
+nb, tmp = sys.argv[1:]
+cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
+body = '\n\n'.join('\n'.join(l for l in c.splitlines() if not l.lstrip().startswith('%matplotlib')) for c in cells)
+pre = '''import os, sys
+os.environ["MPLBACKEND"] = "Agg"
+sys.path.insert(0, "/usr/lib/carbonian/notebook")
+import matplotlib.pyplot as _plt
+try:
+    import carbonian_mplstyle as _ms; _ms.use()
+except Exception as _e:
+    print("carbonian style not applied:", _e)
+_n = [0]
+def _page(*a, **k):
+    for _i in _plt.get_fignums():
+        _n[0] += 1
+        _plt.figure(_i).savefig("%s/fig_%%03d.png" %% _n[0], dpi=130)
+    _plt.close("all")
+_plt.show = _page
+''' % tmp
+open(tmp + '/run.ipy', 'w').write(pre + body + '\n_page()\n')
+PY
+root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
+for e in "$root"/*; do
+    b=$(basename "$e")
+    case "$b" in docs|"$(basename "$dir")") ;; *) ln -s "$e" "$work/$b" ;; esac
+done
+for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
+mkdir -p "$work/docs"
+echo "running $name ..."
+(cd "$work/$(basename "$dir")" && ipython3 --colors=NoColor --no-banner "$tmp/run.ipy" > "$tmp/run.log" 2>&1) || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+set -- "$tmp"/fig_*.png
+[ -e "$1" ] || { echo "no figures; log: $tmp/run.log"; exit 0; }
+echo "$# figures (log: $tmp/run.log)"
+exec carbonian-view "$@"
