@@ -153,7 +153,7 @@ as in the REPL), a Makie figure that is displayed (the value of a cell, or `disp
   `jnb` includes it once CairoMakie is loaded (`CARBONIAN_PALETTE=off` skips it).
 - **Julia itself** is not in Debian trixie. It is a Suggests, installed from julialang.org (tarball, 1.11.7 tested) or juliaup, with `carbonian-jnb --setup` adding CairoMakie to the
   shared environment `@carbonian`; a `Project.toml` in the notebook's folder (or the one above) wins, or `CARBONIAN_JULIA_PROJECT`. About 1.2 GB of `~/.julia` after the first install.
-- **Cost**: the first run of a session pays Makie's compilation (see the numbers below); the gallery runs in one Julia process, so it pays once.
+- **Cost** (G15, Julia 1.11.7, CairoMakie): installing the packages 3.5 min (precompile 154 s, 267 dependencies), 1.2 GB in `~/.julia`; the whole gallery (36 plots, one Julia process) runs in 62 s, since each new kind of plot compiles on its first use; a notebook with no Makie in it runs at once (1 s for three cells).
 - **3D**: Makie's 3D plots are pictures, not turnable in `carbonian-view` (the matplotlib trick of pickling a figure has no Makie equivalent; a resident Julia process fed `azimuth/elevation`
   would be the way, and the compile time is the obstacle). Not built.
 - **Not Pi**: Julia does not run well on armv7; the notebooks there stay R and Python.
