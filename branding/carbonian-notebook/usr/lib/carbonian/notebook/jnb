@@ -1,19 +1,20 @@
 #!/bin/sh
-# carbonian-jnb [--nav] [--code] [--figs] NOTEBOOK.ipynb: run a Julia notebook's code cells in order, cell by cell (julia, one top-level expression at a time),
+# carbonian-jnb [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb: run a Julia notebook's code cells in order, cell by cell (julia, one top-level expression at a time),
 # keeping each cell's text output and its Makie figures (CairoMakie, the palette's theme), and show them: by default all of it in the terminal, in order (the
 # figures as sixel); --nav opens a report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code; --figs shows only the figures.
 # It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook exports there is thrown away.
 # An error in a cell is shown and the run goes on, as in Jupyter. Julia's project is the notebook's (a Project.toml in its folder or the one above) or
 # else the environment @carbonian (CairoMakie), which `carbonian-jnb --setup` makes.
 set -eu
-nav=; code=; figs=; nb=; setup=
+nav=; code=; figs=; nb=; save=; setup=
 for a in "$@"; do
     case $a in
         --nav) nav=1 ;;
         --code) code=--code ;;
         --figs) figs=--figs ;;
+        --save) save=1 ;;
         --setup) setup=1 ;;
-        -*) echo "usage: carbonian-jnb [--setup] [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        -*) echo "usage: carbonian-jnb [--setup] [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb" >&2; exit 2 ;;
         *) nb=$a ;;
     esac
 done
@@ -21,7 +22,7 @@ command -v julia >/dev/null 2>&1 || { echo "carbonian-jnb: julia is not installe
 if [ -n "$setup" ]; then
     exec julia --project=@carbonian -e 'using Pkg; Pkg.add("CairoMakie"); Pkg.precompile()'
 fi
-[ -n "$nb" ] || { echo "usage: carbonian-jnb [--setup] [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2; }
+[ -n "$nb" ] || { echo "usage: carbonian-jnb [--setup] [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-jnb.XXXXXX")
@@ -121,6 +122,7 @@ if [ -t 2 ]; then
 fi
 wait "$pid" || { keep=1; tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
+[ -z "${save:-}" ] || python3 "$here/nbreport.py" "$dir/$name" "$tmp" --save || { keep=1; exit 1; }    # the outputs go back into the notebook
 if [ -n "$nav" ]; then
     if [ -n "$figs" ]; then
         set -- "$tmp"/c*_[0-9][0-9].png    # only the pictures, in the order of the cells

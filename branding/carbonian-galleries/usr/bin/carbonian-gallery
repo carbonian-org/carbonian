@@ -4,7 +4,7 @@
 #   carbonian-gallery ggplot       36 ggplot2 plots (R)             carbonian-gallery 3d      41 matplotlib 3D plots
 #   carbonian-gallery matplotlib   26 matplotlib plots (Python)     carbonian-gallery 3d-r    21 3D plots in R
 #   carbonian-gallery julia        Makie plots (Julia, CairoMakie); julia-tour and julia-sim: Julia examples with code
-#   carbonian-gallery NAME OPTIONS the same, with carbonian-notebook's options instead of the default (--nav --figs):
+#   carbonian-gallery NAME OPTIONS the same, with carbonian-notebook's options instead of the default (--nav --figs); --save needs a copy (--copy DIR):
 #                                  none = everything in the terminal with the texts; --nav = pages; --figs = only figures; --code
 #   carbonian-gallery --copy DIR   copy the notebooks to DIR, to edit or run in your own tools
 #   carbonian-gallery --path       where they are installed

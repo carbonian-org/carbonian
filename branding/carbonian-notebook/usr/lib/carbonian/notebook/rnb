@@ -1,21 +1,22 @@
 #!/bin/sh
-# carbonian-rnb [--nav] [--code] [--figs] NOTEBOOK.ipynb: run an R notebook's code cells in order, cell by cell (Rscript, one top-level call per cell), keeping each cell's text
+# carbonian-rnb [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb: run an R notebook's code cells in order, cell by cell (Rscript, one top-level call per cell), keeping each cell's text
 # output and figures, and show them: by default all of it in the terminal, in order (the figures as sixel); --nav opens a
 # report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code; --figs shows only the figures (no text, no cell titles).
 # It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook
 # exports there is thrown away, the project is not touched. An error in a cell is shown and the run goes on, as in Jupyter.
 set -eu
-nav=; code=; figs=; nb=
+nav=; code=; figs=; nb=; save=
 for a in "$@"; do
     case $a in
         --nav) nav=1 ;;
         --code) code=--code ;;
         --figs) figs=--figs ;;
-        -*) echo "usage: carbonian-rnb [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        --save) save=1 ;;
+        -*) echo "usage: carbonian-rnb [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb" >&2; exit 2 ;;
         *) nb=$a ;;
     esac
 done
-[ -n "$nb" ] || { echo "usage: carbonian-rnb [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2; }
+[ -n "$nb" ] || { echo "usage: carbonian-rnb [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-rnb.XXXXXX")
@@ -76,6 +77,7 @@ if [ -t 2 ]; then
 fi
 wait "$pid" || { keep=1; tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
+[ -z "${save:-}" ] || python3 "$here/nbreport.py" "$dir/$name" "$tmp" --save || { keep=1; exit 1; }    # the outputs go back into the notebook
 if [ -n "$nav" ]; then
     if [ -n "$figs" ]; then
         set -- "$tmp"/c*_[0-9][0-9].png    # only the pictures, in the order of the cells

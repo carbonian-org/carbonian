@@ -157,3 +157,13 @@ as in the REPL), a Makie figure that is displayed (the value of a cell, or `disp
 - **3D**: Makie's 3D plots are pictures, not turnable in `carbonian-view` (the matplotlib trick of pickling a figure has no Makie equivalent; a resident Julia process fed `azimuth/elevation`
   would be the way, and the compile time is the obstacle). Not built.
 - **Not Pi**: Julia does not run well on armv7; the notebooks there stay R and Python.
+
+## Saving a run (`--save`)
+
+`carbonian-nb --save NOTEBOOK.ipynb` (also `carbonian-notebook FILE.ipynb --save`) runs the notebook as usual and writes the outputs back into the file, as Jupyter's
+save does: the text of each cell as a stream output, an error as an error output (ename, evalue, traceback), the figures as `image/png` display data and the execution
+counts; everything else in the file is kept. Afterwards `--last` shows that run. Python, R and Julia notebooks save the same nbformat (validated with nbformat in
+`devtools/notebook/test-save.sh`). `--nav`, `--figs` and `--code` only change what is shown, the whole run is saved. The file is written atomically (a temporary file in
+its folder, then a rename), a failed run leaves it as it was, and `--save` with `--last` is refused (exit 2, nothing runs). A file that cannot be written (the packaged
+galleries) is refused before the run (exit 1) with the advice to copy it first: `carbonian-gallery --copy DIR`. Not done: a per-palette cache of the galleries' figures
+and a grid (contact sheet) view in carbonian-view; both wait for the user.

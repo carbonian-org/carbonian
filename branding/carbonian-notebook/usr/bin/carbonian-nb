@@ -2,9 +2,10 @@
 # carbonian-nb [--last] [--nav] [--code] [--figs] NOTEBOOK.ipynb: show a notebook's text outputs and figures, in order. It runs the notebook
 # by the kernel it names (metadata.kernelspec): R (ir) -> rnb, Julia -> jnb, anything else -> pnb (Python); --last (or --preview) runs nothing and
 # shows the output saved in the file, its last run; --nav opens a report in carbonian-view (a page at a time, arrows) instead of
-# printing it; --code adds each cell's code; --figs shows only the figures. The helpers sit next to this script or in /usr/lib/carbonian/notebook.
+# printing it; --code adds each cell's code; --figs shows only the figures; --save runs the notebook and writes the outputs back into the file, as Jupyter's
+# save does (text, errors, figures as image/png, execution counts; atomic; not with --last). The helpers sit next to this script or in /usr/lib/carbonian/notebook.
 set -eu
-nb=; last=; nav=; code=; figs=
+nb=; last=; nav=; code=; figs=; save=
 for a in "$@"; do
     case $a in
         *.ipynb) nb=$a ;;
@@ -12,11 +13,17 @@ for a in "$@"; do
         --nav) nav=1 ;;
         --code) code=--code ;;
         --figs) figs=--figs ;;
-        *) echo "carbonian-nb: unknown option $a (--last, --nav, --code, --figs)" >&2; exit 2 ;;
+        --save) save=--save ;;
+        *) echo "carbonian-nb: unknown option $a (--last, --nav, --code, --figs, --save)" >&2; exit 2 ;;
     esac
 done
-[ -n "$nb" ] || { echo "usage: carbonian-nb [--last] [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2; }
+[ -n "$nb" ] || { echo "usage: carbonian-nb [--last] [--nav] [--code] [--figs] [--save] NOTEBOOK.ipynb" >&2; exit 2; }
 [ -f "$nb" ] || { echo "carbonian-nb: no such notebook: $nb" >&2; exit 1; }
+[ -z "$save" ] || [ -z "$last" ] || { echo "carbonian-nb: --save and --last do not go together: --last runs nothing, so there is nothing to save" >&2; exit 2; }
+if [ -n "$save" ] && { [ ! -w "$nb" ] || [ ! -w "$(dirname "$nb")" ]; }; then   # before the run, not after it
+    echo "carbonian-nb: cannot save into $nb (not writable, like the packaged galleries); copy it first: carbonian-gallery --copy DIR" >&2
+    exit 1
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 helper() { if [ -f "$here/$1" ]; then echo "$here/$1"; else echo "/usr/lib/carbonian/notebook/$2"; fi; }
 if [ -n "$last" ]; then
@@ -47,4 +54,4 @@ case $lang in
     python*|ipython*|"") run=$(helper carbonian-pnb pnb) ;;
     *) echo "carbonian-nb: no runner for the kernel \"$lang\" (R, Julia and Python only)" >&2; exit 1 ;;
 esac
-exec "$run" $args $code $figs "$nb"
+exec "$run" $args $code $figs $save "$nb"

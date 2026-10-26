@@ -55,6 +55,14 @@ Also show the code of each cell.
 .TP
 .B \-\-figs
 Only the figures: no text output, no cell titles, no Markdown cells. With \fB\-\-nav\fR the viewer gets just the pictures, a page each.
+.TP
+.B \-\-save
+Run the notebook as without \fB\-\-last\fR and write the outputs back into the .ipynb file, as Jupyter's save does: the text of each cell, an error as an error
+output, the figures as image/png and the execution counts; everything else in the file is kept. After it, \fB\-\-last\fR shows that run. It works for Python, R and Julia
+notebooks and goes with \fB\-\-nav\fR, \fB\-\-figs\fR and \fB\-\-code\fR (they only change what is shown; the whole run is saved). The file is written atomically
+(a temporary file in the same folder, then a rename), so a failed run leaves the notebook as it was; a notebook that cannot be written (the packaged galleries in
+/usr/share are read\-only) is refused before the run, and \fBcarbonian\-gallery \-\-copy DIR\fR gives a copy to save into. \fB\-\-save\fR with \fB\-\-last\fR is refused (exit 2): that run
+executes nothing.
 .RE
 .SH ENVIRONMENT
 .TP

@@ -3,7 +3,7 @@
 '@@CELL n' markers the runner prints, and the c<n>_<k>.png figures of each cell) as a report, cell by cell: the notebook's
 Markdown cells, a line `In [n] first line of the cell`, the cell's text output, its figures.
 --print  to the terminal, in order, the figures as sixel (carbonian_mplsixel.py); --md  write TMPDIR/report.md for carbonian-view.
---code   also show each cell's code.   --figs  only the figures: no text, no cell titles.   --extract  write the stored figures and stop.   --stored  no run: the outputs saved in the notebook file itself (its last run).
+--code   also show each cell's code.   --figs  only the figures: no text, no cell titles.   --extract  write the stored figures and stop.   --save  write this run's outputs back into the notebook file (atomically) and stop.   --stored  no run: the outputs saved in the notebook file itself (its last run).
 """
 import base64, glob, json, os, re, subprocess, sys
 
@@ -73,6 +73,75 @@ def clip(s):
         s = '\n'.join(lines[:MAX_LINES] + ['... %d more lines (the whole log: %s/run.log)' % (len(lines) - MAX_LINES, tmp)])
     return s
 
+
+def split_error(t):
+    """(text before the error, ename, evalue, traceback lines) of a cell's output, or None: IPython's traceback, or the 'Error: ...' line
+    the R and Julia runners print."""
+    m = re.search(r'^-{20,}\n(\w+)\s+Traceback \(most recent call last\)', t, re.M)
+    if m:
+        tb = t[m.start():].splitlines()
+        last = [l for l in tb if l.strip()][-1]
+        return t[:m.start()], m.group(1), (last.split(': ', 1)[1] if ': ' in last else ''), tb
+    m = re.search(r'^Error(?: in [^:\n]*)?: ?(.*)$', t, re.M | re.S)
+    if m:
+        body = m.group(0).strip('\n')
+        return t[:m.start()], 'Error', m.group(1).splitlines()[0].strip() if m.group(1).strip() else '', body.splitlines()
+    return None
+
+
+def save_notebook():
+    """--save: the outputs of this run go back into the notebook file, as Jupyter would save them (stream text, an error, the figures as
+    image/png, the execution counts); everything else in the file is kept. Atomic: a temp file in the same folder, then a rename."""
+    full = json.load(open(nb))
+    n, figs_total = 0, 0
+    for c in full['cells']:
+        if c['cell_type'] != 'code':
+            continue
+        n += 1
+        t = text.get(n, '')
+        outs = []
+        err = split_error(t)
+        if err:
+            t = err[0]
+        t = t.strip('\n')
+        if t:
+            outs.append({'output_type': 'stream', 'name': 'stdout', 'text': (t + '\n').splitlines(True)})
+        if err:
+            outs.append({'output_type': 'error', 'ename': err[1], 'evalue': err[2], 'traceback': err[3]})
+        for f in sorted(glob.glob('%s/c%02d_[0-9][0-9].png' % (tmp, n))):
+            figs_total += 1
+            outs.append({'output_type': 'display_data', 'metadata': {},
+                         'data': {'image/png': base64.b64encode(open(f, 'rb').read()).decode(), 'text/plain': ['<Figure>']}})
+        c['outputs'] = outs
+        c['execution_count'] = n
+    try:
+        import nbformat
+        nbformat.validate(nbformat.from_dict(full))
+    except ImportError:
+        pass
+    except Exception as e:
+        sys.exit('carbonian-nb: not saved, the result is not a valid notebook: %s' % str(e).splitlines()[0])
+    import tempfile
+    d = os.path.dirname(os.path.abspath(nb))
+    fd, tmpname = tempfile.mkstemp(prefix='.' + os.path.basename(nb) + '.', suffix='.tmp', dir=d)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            json.dump(full, fh, indent=1, ensure_ascii=False)
+            fh.write('\n')
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmpname, os.stat(nb).st_mode & 0o7777)
+        os.replace(tmpname, nb)
+    except BaseException:
+        if os.path.exists(tmpname):
+            os.unlink(tmpname)
+        raise
+    print('saved: %s (%d code cells, %d figures)' % (nb, n, figs_total), file=sys.stderr)
+
+
+if '--save' in flags:
+    save_notebook()
+    sys.exit(0)
 
 stored_note = '(the output saved in the file: its last run, nothing was run)' if '--stored' in flags else ''
 def fit(path):
