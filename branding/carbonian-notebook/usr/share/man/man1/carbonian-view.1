@@ -15,7 +15,11 @@ up to four times), centred, with a line that says the format, the size in pixels
 A Markdown file is a run of pages: the text drawn by
 .BR glow (1)
 at the window's width, and each local image of the file (\fB![alt](path)\fR, relative to the file) on a page of its own,
-where it would be. A link to a URL or a missing file stays in the text. Without glow the text is shown as it is.
+where it would be. An image on the web (an http or https URL, in the file or on the command line) is fetched only
+after you say so: the page asks (\fBy\fR this image, \fBs\fR this site for this run, \fBa\fR this site always, \fBn\fR not now),
+and see
+.BR view.conf (5).
+Another kind of link or a missing file stays in the text. Without glow the text is shown as it is.
 .SH KEYS
 .TP
 Right, n
@@ -40,6 +44,7 @@ leave
 .B CARBONIAN_MPLSIXEL_COLORS
 colours of the sixel picture (256).
 .SH SEE ALSO
+.BR view.conf (5),
 .BR carbonian\-notebook (1),
 .BR glow (1),
 .BR tmux (1)

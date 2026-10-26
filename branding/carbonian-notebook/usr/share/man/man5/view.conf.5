@@ -1,0 +1,42 @@
+.TH VIEW.CONF 5 "" "Carbonian" "Carbonian Manual"
+.SH NAME
+view.conf \- carbonian-view: images on the web
+.SH DESCRIPTION
+.BR carbonian\-view (1)
+fetches an image on the web only after the user says so: a Markdown image with an http(s) URL, or a URL on the
+command line, is a page that asks first. The answers are
+.B y
+(this image),
+.B s
+(this site, for this run) and
+.B a
+(this site always: it adds an
+.B allow
+line to the user's file). Nothing is sent but the request (no cookies, no referrer), a redirect to another site is
+refused, and the content type and the size are checked.
+.PP
+One
+.I key value
+per line, in the order when, what, how much. Lines starting with # are comments. The user's file is read after the
+system's.
+.SH KEYS
+.TP
+.B remote ask
+When: what to do about an image on the web:
+.B ask
+(the page asks first, the default),
+.B never
+or
+.BR always .
+.TP
+.BI allow " HOST"
+What: a site fetched without asking, one per line.
+.TP
+.B size\-limit 10MB
+How much: the largest image fetched (\fBb\fR, \fBkb\fR or \fBmb\fR).
+.SH FILES
+.I /etc/carbonian/view.conf
+.br
+.I ~/.config/carbonian/view.conf
+.SH SEE ALSO
+.BR carbonian\-view (1)
