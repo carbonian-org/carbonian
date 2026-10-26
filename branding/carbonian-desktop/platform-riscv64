@@ -4,6 +4,7 @@ network-manager      # Wi-Fi and airplane mode (nmcli)
 rfkill
 pipewire             # sound (wpctl), with the PulseAudio and ALSA routes apps expect
 pipewire-pulse
+pipewire-alsa        # ALSA's default through PipeWire: an app with a direct ALSA sink no longer fights it for the card
 wireplumber
 pulsemixer           # the volume tile's terminal app
 brightnessctl        # a laptop's backlight
