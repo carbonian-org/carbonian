@@ -49,7 +49,7 @@ function theme_carbonian(; fontsize = 14)
                    xlabelcolor = carbonian.fg, ylabelcolor = carbonian.fg, zlabelcolor = carbonian.fg, titlecolor = carbonian.bright,
                    xtickcolor = carbonian.line, ytickcolor = carbonian.line, ztickcolor = carbonian.line,
                    xgridvisible = true, ygridvisible = true, zgridvisible = true, backgroundcolor = carbonian.bg),
-          Legend = (framevisible = false, labelcolor = carbonian.fg, titlecolor = carbonian.bright, bgcolor = carbonian.bg),
+          Legend = (framevisible = false, labelcolor = carbonian.fg, titlecolor = carbonian.bright, backgroundcolor = carbonian.bg),
           Colorbar = (labelcolor = carbonian.fg, ticklabelcolor = carbonian.tick, tickcolor = carbonian.line, spinecolor = carbonian.line))
 end
 

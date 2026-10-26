@@ -3,7 +3,7 @@
 #   carbonian-gallery              list the galleries
 #   carbonian-gallery ggplot       36 ggplot2 plots (R)             carbonian-gallery 3d      41 matplotlib 3D plots
 #   carbonian-gallery matplotlib   26 matplotlib plots (Python)     carbonian-gallery 3d-r    21 3D plots in R
-#   carbonian-gallery julia        Makie plots (Julia, CairoMakie)
+#   carbonian-gallery julia        Makie plots (Julia, CairoMakie); julia-tour and julia-sim: Julia examples with code
 #   carbonian-gallery NAME OPTIONS the same, with carbonian-notebook's options instead of the default (--nav --figs):
 #                                  none = everything in the terminal with the texts; --nav = pages; --figs = only figures; --code
 #   carbonian-gallery --copy DIR   copy the notebooks to DIR, to edit or run in your own tools
@@ -16,6 +16,8 @@ file_of() {
 		3d|3d-matplotlib) echo gallery_3d_matplotlib.ipynb ;;
 		3d-r) echo gallery_3d_r.ipynb ;;
 		julia) echo gallery_julia.ipynb ;;
+		julia-tour) echo gallery_julia_tour.ipynb ;;
+		julia-sim) echo gallery_julia_sim.ipynb ;;
 		*.ipynb) echo "$1" ;;
 		*) return 1 ;;
 	esac
@@ -25,7 +27,9 @@ list() {
 		"matplotlib   matplotlib: lines, scatter, bars, histograms, boxes, images, contours, fields, 3D basics, polar" \
 		"3d           matplotlib 3D: surfaces, curves, solids, vector fields, projections and views" \
 		"3d-r         3D in R: persp, image/contour, lattice (wireframe, cloud, levelplot), scatterplot3d" \
-		"julia        Makie in Julia: 2D charts and 3D (surface, wireframe, Lorenz, torus, Möbius...); needs julia and CairoMakie"
+		"julia        Makie in Julia: 2D charts and 3D (surface, wireframe, Lorenz, torus, Möbius...); needs julia and CairoMakie" \
+		"julia-tour   a tour of Julia: functions, multiple dispatch, Taylor, Newton, linear algebra, speed, Mandelbrot" \
+		"julia-sim    simulations in Julia: RK4 (pendulum, Lorenz), Monte Carlo, regression, logistic map, life, heat and wave"
 }
 case ${1:-} in
 	""|list|-l|--list) list; exit 0 ;;

@@ -1,5 +1,5 @@
 Package: carbonian-galleries
-Version: 13.0+carbonian2
+Version: 13.0+carbonian3
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-notebook
@@ -8,8 +8,8 @@ Suggests: python3-scipy, r-base-core, r-cran-ggplot2, r-cran-ragg, r-cran-mass, 
 Section: science
 Priority: optional
 Description: galleries of plots in the palette: ggplot2, matplotlib, and 3D in both
- Five notebooks with one plot of each kind, to see the palette (carbonian-palette) on every sort of chart and to copy
- from: ggplot2 in R (36 plots), matplotlib (26), matplotlib 3D (41) and 3D in R (21: persp, lattice, scatterplot3d); and one in Julia (Makie), which needs Julia.
+ Seven notebooks with one plot of each kind, to see the palette (carbonian-palette) on every sort of chart and to copy
+ from: ggplot2 in R (36 plots), matplotlib (26), matplotlib 3D (41) and 3D in R (21: persp, lattice, scatterplot3d); and three in Julia (Makie: 36 plots, a tour of the language, simulations), which need Julia.
  carbonian-gallery opens one in carbonian-notebook, the figures only, a page at a time with the arrows. The notebooks
  take the palette through ~/.config/carbonian/ggplot.R and carbonian_mplstyle (carbonian-notebook), and are plain
  Jupyter notebooks otherwise. rgl and plot3D are not used on purpose: they pull the OpenGL stack.

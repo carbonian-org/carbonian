@@ -30,7 +30,7 @@ trap 'exit 130' INT TERM HUP
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
 RUNNER = r"""
-using Printf
+using Printf, REPL
 const TMP = "@TMP@"
 const titles = split(read(joinpath(TMP, "titles"), String), '\n')
 const CELL = Ref(0)
@@ -69,7 +69,7 @@ function run_cell(i)
             ex === nothing && break
             quiet = endswith(rstrip(code[pos:prevind(code, nxt)]), ";")
             last = Meta.parse(code, nxt; raise = true)[1] === nothing         # nothing but blanks and comments follows
-            v = Core.eval(Main, ex)
+            v = Core.eval(Main, REPL.softscope(ex))                 # as in Jupyter: a loop at the top level may assign to a global
             last && !quiet && v !== nothing && show_value(v)
             pos = nxt
         end

@@ -68,8 +68,8 @@ plots; `demo.py --style carbonian --palette ocean` shows another palette without
 
 ## Galleries (carbonian-galleries)
 
-Five notebooks with one plot of each kind, to see the palette on every sort of chart and to copy from: `ggplot` (36 plots in R),
-`matplotlib` (26), `3d` (41, matplotlib 3D) and `3d-r` (21: `persp`, `image`/`contour`, lattice, scatterplot3d) and `julia` (Makie, 2D and 3D; see "Julia" below). They are in the package
+Seven notebooks with one plot of each kind, to see the palette on every sort of chart and to copy from: `ggplot` (36 plots in R),
+`matplotlib` (26), `3d` (41, matplotlib 3D) and `3d-r` (21: `persp`, `image`/`contour`, lattice, scatterplot3d) and `julia` (Makie, 2D and 3D; see "Julia" below), with `julia-tour` (language tour with code) and `julia-sim` (simulations). They are in the package
 `carbonian-galleries` (`/usr/share/carbonian/galleries`); `carbonian-gallery NAME` opens one in `carbonian-notebook` with `--nav --figs`
 (the figures only, a page each), any other option after the name replaces that, `--copy DIR` copies them out. R's base graphics and lattice
 take the palette from the generated `~/.config/carbonian/ggplot.R` (the palette hook `50-ggplot` remakes it at each change); `rgl` and `plot3D`
