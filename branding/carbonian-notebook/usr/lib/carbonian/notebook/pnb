@@ -29,8 +29,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 try:
-    import carbonian_mplstyle as _ms
-    _ms.use()
+    if os.environ.get("CARBONIAN_PALETTE") != "off":
+        import carbonian_mplstyle as _ms
+        _ms.use()
 except Exception as _e:
     print("carbonian style not applied:", _e, file=sys.stderr)
 from IPython.core.interactiveshell import InteractiveShell

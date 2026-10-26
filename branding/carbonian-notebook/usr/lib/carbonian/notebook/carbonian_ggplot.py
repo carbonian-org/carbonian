@@ -5,7 +5,7 @@
     carbonian_ggplot.py --install [NAME]                          ~/.config/carbonian/ggplot.R and R_PROFILE hint
     import carbonian_ggplot; carbonian_ggplot.use()               plotnine: theme_carbonian() + colour scales
 
-The R file defines theme_carbonian(), scale_{colour,fill}_carbonian(), the continuous scales, makes both
+The R file defines theme_carbonian() (and theme_carbonian_void()), scale_{colour,fill}_carbonian(), the continuous scales, makes both
 the defaults (theme_set, ggplot2.discrete.*, scale_*_continuous), recolours the geoms whose default is
 black, and carbonian_sixel(TRUE) which makes a plot print as a sixel picture (ragg PNG -> img2sixel)
 instead of opening a window. Source it from ~/.Rprofile:  source("~/.config/carbonian/ggplot.R")
@@ -71,10 +71,8 @@ scale_fill_discrete <- function(...) scale_fill_carbonian(...)
 # an ordered factor takes a ramp of the palette (without its darkest step, which is the background), not viridis
 scale_colour_ordinal <- function(...) discrete_scale("colour", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
 scale_fill_ordinal <- function(...) discrete_scale("fill", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
-# the complete themes a notebook may call by name give the palette's too: no plot comes out as a white page
-for (.t in c("theme_gray", "theme_grey", "theme_bw", "theme_linedraw", "theme_light", "theme_dark", "theme_minimal", "theme_classic"))
-  assign(.t, function(base_size = 11, ...) theme_carbonian(base_size), envir = globalenv())
-theme_void <- function(base_size = 11, ...) theme_carbonian(base_size) +
+# theme_carbonian_void(): the palette's theme without axes or grid (pies, maps). Named, not a replacement for theme_void().
+theme_carbonian_void <- function(base_size = 11, ...) theme_carbonian(base_size) +
   theme(axis.text = element_blank(), axis.title = element_blank(), axis.ticks = element_blank(), axis.line = element_blank(), panel.grid = element_blank())
 for (g in c("point", "line", "path", "smooth", "text", "label", "step", "area", "density", "freqpoly", "hline", "vline", "abline", "segment"))
   try(update_geom_defaults(g, list(colour = carbonian$accent)), silent = TRUE)
