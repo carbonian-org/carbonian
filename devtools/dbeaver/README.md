@@ -20,3 +20,10 @@ Two traps found on the way: the theme id has to say "dark" (DBeaver picks its da
 bundle needs a new version at every run (Eclipse caches the extensions of a bundle and does not read a changed plugin.xml of the same version;
 the stale cache silently falls back to the stock dark theme, grey panels). The stylesheets that DBeaver and Eclipse register for e4_dark (data
 grid, SQL editor, ER diagram, preferences) are copied into the bundle with the same colour mapping.
+
+## Following the palette
+
+`palette-hook.sh` is a carbonian-palette hook (install as `~/.config/carbonian/palette.d/70-dbeaver`): at each `carbonian-palette set` it makes the bundle again
+for the new palette (the launcher would do it at the next start anyway) and, if DBeaver is open, sends a notification asking for a restart: an open DBeaver
+keeps the colours it started with. `vscode/palette-hook.sh` (as `50-vscode`) sets the Carbonian theme of the new palette in every VS Code settings.json it
+finds (Code, VSCodium, the vscode-work profile) by a one-line edit that keeps the comments, and leaves alone a file whose theme is not a Carbonian one.
