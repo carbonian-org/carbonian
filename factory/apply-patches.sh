@@ -18,7 +18,10 @@ R=$(cat $P/REVISION 2>/dev/null || echo 1); tag=+carbonian$R
 # contain +carbonian (the unpatched/patched split below relies on it).
 [ -s $P/TAG ] && tag=$(cat $P/TAG)
 ls $D/*$tag.dsc >/dev/null 2>&1 && { echo "$p: already patched"; exit 0; }
-dsc=$(ls $D/*.dsc $D/unpatched/*.dsc 2>/dev/null | grep -v '+carbonian' | head -1)
+# the newest unpatched source: apt-get source may have left trixie's older one next to the one we follow
+# (tmux: 3.5a-3 beside 3.8-1, and head -1 took 3.5a, which the patch does not fit)
+dsc=$(for f in $(ls $D/*.dsc $D/unpatched/*.dsc 2>/dev/null | grep -v '+carbonian'); do
+	echo "$(awk '/^Version:/{print $2; exit}' "$f") $f"; done | sort -V -k1,1 | tail -1 | cut -d' ' -f2)
 [ -n "$dsc" ] || { echo "$p: no source"; exit 1; }
 case $dsc in */unpatched/*) mv "$dsc" $D/; dsc=$D/$(basename "$dsc") ;; esac   # next to its tarballs
 ver=$(awk '/^Version:/{print $2}' "$dsc"); nver=${ver#*:}$tag
