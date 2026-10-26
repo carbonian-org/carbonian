@@ -4,7 +4,7 @@ Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: python3, python3-matplotlib, python3-numpy, python3-pil, ipython3
 Recommends: glow, jupyter-console, python3-ipykernel, libsixel-bin
-Suggests: r-cran-ggplot2, r-cran-ragg, r-cran-scatterplot3d, r-cran-mass, python3-scipy
+Suggests: r-cran-ggplot2, r-cran-ragg
 Section: science
 Priority: optional
 Description: Python with plots drawn in the terminal, in the palette's colours
