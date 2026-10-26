@@ -1,0 +1,46 @@
+[Unit]
+Description=Carbonian network-egress monitor (observes and logs locally; sends nothing)
+Documentation=man:carbonian-netwatchd(8) man:carbonian-netwatch(1)
+After=local-fs.target
+# Starts before the network comes up, so the first packets of a session are seen.
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/carbonian-netwatch/carbonian-netwatchd
+Restart=on-failure
+RestartSec=3
+Nice=5
+# Root, but with only what it needs: a raw capture socket (CAP_NET_RAW), the sockets and
+# command lines of other users' processes in /proc (CAP_SYS_PTRACE, CAP_DAC_READ_SEARCH),
+# and the group/mode of its own log files (CAP_CHOWN, CAP_FOWNER).
+User=root
+CapabilityBoundingSet=CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+AmbientCapabilities=
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_PACKET AF_UNIX
+ProtectSystem=strict
+LogsDirectory=carbonian-netwatch
+LogsDirectoryMode=0750
+RuntimeDirectory=carbonian-netwatch
+RuntimeDirectoryMode=0755
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
