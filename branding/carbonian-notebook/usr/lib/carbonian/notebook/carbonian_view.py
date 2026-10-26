@@ -216,8 +216,11 @@ class Viewer:
         return rows, cols, xp, yp
 
     def status(self, rows, cols, info):
-        return (b'\x1b[%d;1H\x1b[2K\x1b[7m %s \x1b[0m\x1b[%d;1H\x1b[2K %s' %
-                (rows - 1, info[:max(cols - 3, 10)].encode(), rows, KEYS.encode()))
+        # quiet: the page counter in the text colour, the rest and the keys in the palette's dim (ANSI bright black), no reverse bar
+        info = info[:max(cols - 3, 10)]
+        page, _, rest = info.partition('  ')
+        return (b'\x1b[%d;1H\x1b[2K \x1b[1m%s\x1b[0m\x1b[90m  %s\x1b[0m\x1b[%d;1H\x1b[2K\x1b[90m %s\x1b[0m' %
+                (rows - 1, page.encode(), rest.encode(), rows, KEYS.encode()))
 
     def allowed(self, url):
         h = host_of(url)
