@@ -21,7 +21,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 helper() { if [ -f "$here/$1" ]; then echo "$here/$1"; else echo "/usr/lib/carbonian/notebook/$2"; fi; }
 if [ -n "$last" ]; then
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-nb.XXXXXX")
-    trap 'rm -rf "$tmp"' EXIT      # the folder goes away with the run
+    trap '[ -n "${CARBONIAN_KEEP_RUN:-}" ] && echo "kept: $tmp" >&2 || rm -rf "$tmp"' EXIT      # the folder goes away with the run
     trap 'exit 130' INT TERM HUP
     rep=$(helper nbreport.py nbreport.py)
     if [ -n "$nav" ]; then

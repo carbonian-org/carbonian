@@ -19,7 +19,7 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-pnb.XXXXXX")
-trap '[ -n "${keep:-}" ] || rm -rf "$tmp"' EXIT      # the folder goes away with the run (it only stays when the run failed: its log)
+trap '[ -n "${keep:-}${CARBONIAN_KEEP_RUN:-}" ] && { [ -z "${CARBONIAN_KEEP_RUN:-}" ] || echo "kept: $tmp" >&2; } || rm -rf "$tmp"' EXIT      # the folder goes away with the run (it only stays when the run failed: its log)
 trap 'exit 130' INT TERM HUP
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
