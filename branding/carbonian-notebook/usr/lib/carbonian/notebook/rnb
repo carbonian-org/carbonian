@@ -1,15 +1,23 @@
 #!/bin/sh
-# carbonian-rnb NOTEBOOK.ipynb: run an R notebook's code cells in order (Rscript, from the notebook's folder),
+# rnb NOTEBOOK.ipynb: run an R notebook's code cells in order (Rscript, from the notebook's folder),
 # then show its figures one page at a time with carbonian-view. It runs in a temporary tree that links the project's
 # folders (data, scripts, ...) but has an empty docs/: what a notebook exports there is thrown away, the project is not touched.
 set -eu
-nb=${1:?usage: carbonian-rnb NOTEBOOK.ipynb}
+nb=${1:?usage: rnb NOTEBOOK.ipynb}
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-rnb.XXXXXX")
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
 nb, tmp = sys.argv[1:]
-code = '\n\n'.join(''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code')
+cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
+def title(s):
+    for l in s.splitlines():
+        l = l.strip().lstrip('#').strip()
+        if l:
+            return l[:60].replace('"', "'").replace('\\', '/').replace('%', ' ')
+    return ''
+code = '\n\n'.join('writeLines("%d\\t%s", "%s/progress")\n' % (i + 1, title(c), tmp) + c for i, c in enumerate(cells))
+open(tmp + '/cells', 'w').write(str(len(cells)))
 open(tmp + '/run.R', 'w').write('png("%s/fig_%%02d.png", width = 1500, height = 950, res = 130)\n' % tmp + code + '\ndev.off()\n')
 PY
 root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
@@ -20,7 +28,20 @@ done
 for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
 mkdir -p "$work/docs"
 echo "running $name ..."
-(cd "$work/$(basename "$dir")" && Rscript "$tmp/run.R" > "$tmp/run.log" 2>&1) || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+(cd "$work/$(basename "$dir")" && Rscript "$tmp/run.R" > "$tmp/run.log" 2>&1) &
+pid=$!
+n=$(cat "$tmp/cells" 2>/dev/null || echo 0); start=$(date +%s)
+if [ -t 2 ]; then
+    while kill -0 "$pid" 2>/dev/null; do
+        cur=0; title=
+        [ -r "$tmp/progress" ] && IFS='	' read -r cur title < "$tmp/progress" || :
+        printf '\r\033[K  cell %s/%s  %ss  %s' "$cur" "$n" $(( $(date +%s) - start )) "$title" >&2
+        sleep 0.4
+    done
+    printf '\r\033[K' >&2
+fi
+wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+echo "  $n cells in $(( $(date +%s) - start ))s" >&2
 set -- "$tmp"/fig_*.png
 [ -e "$1" ] || { echo "no figures; log: $tmp/run.log"; exit 0; }
 echo "$# figures (log: $tmp/run.log)"

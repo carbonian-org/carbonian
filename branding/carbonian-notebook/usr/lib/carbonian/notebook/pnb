@@ -1,21 +1,29 @@
 #!/bin/sh
-# carbonian-pnb NOTEBOOK.ipynb: run a Python notebook's code cells in order (IPython, from the notebook's folder), with
+# pnb NOTEBOOK.ipynb: run a Python notebook's code cells in order (IPython, from the notebook's folder), with
 # the palette's matplotlib style, then show its figures one page at a time with carbonian-view (R notebooks: rnb, run by carbonian-nb).
 # It runs in a temporary tree that links the project's folders but has an empty docs/: what a notebook writes there is
 # thrown away. Every plt.show() and every figure left open at the end becomes a page; %matplotlib lines are skipped.
 set -eu
-nb=${1:?usage: carbonian-pnb NOTEBOOK.ipynb}
+nb=${1:?usage: pnb NOTEBOOK.ipynb}
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-pnb.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/pnb.XXXXXX")
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
 nb, tmp = sys.argv[1:]
 cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
-body = '\n\n'.join('\n'.join(l for l in c.splitlines() if not l.lstrip().startswith('%matplotlib')) for c in cells)
+def title(s):
+    for l in s.splitlines():
+        l = l.strip().lstrip('#').strip()
+        if l:
+            return l[:60].replace('"', "'").replace('\\', '/').replace('%', ' ')
+    return ''
+body = '\n\n'.join('open("%s/progress", "w").write("%d\\t%s")\n' % (tmp, i + 1, title(c)) + '\n'.join(l for l in c.splitlines() if not l.lstrip().startswith('%matplotlib')) for i, c in enumerate(cells))
+open(tmp + '/cells', 'w').write(str(len(cells)))
 pre = '''import os, sys
 os.environ["MPLBACKEND"] = "Agg"
 sys.path.insert(0, "/usr/lib/carbonian/notebook")
 import matplotlib.pyplot as _plt
+_plt.switch_backend("Agg")   # a startup file may have imported pyplot before MPLBACKEND was read
 try:
     import carbonian_mplstyle as _ms; _ms.use()
 except Exception as _e:
@@ -38,7 +46,20 @@ done
 for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
 mkdir -p "$work/docs"
 echo "running $name ..."
-(cd "$work/$(basename "$dir")" && ipython3 --colors=NoColor --no-banner "$tmp/run.ipy" > "$tmp/run.log" 2>&1) || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+(cd "$work/$(basename "$dir")" && MPLBACKEND=Agg ipython3 --colors=NoColor --no-banner "$tmp/run.ipy" > "$tmp/run.log" 2>&1) &
+pid=$!
+n=$(cat "$tmp/cells" 2>/dev/null || echo 0); start=$(date +%s)
+if [ -t 2 ]; then
+    while kill -0 "$pid" 2>/dev/null; do
+        cur=0; title=
+        [ -r "$tmp/progress" ] && IFS='	' read -r cur title < "$tmp/progress" || :
+        printf '\r\033[K  cell %s/%s  %ss  %s' "$cur" "$n" $(( $(date +%s) - start )) "$title" >&2
+        sleep 0.4
+    done
+    printf '\r\033[K' >&2
+fi
+wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+echo "  $n cells in $(( $(date +%s) - start ))s" >&2
 set -- "$tmp"/fig_*.png
 [ -e "$1" ] || { echo "no figures; log: $tmp/run.log"; exit 0; }
 echo "$# figures (log: $tmp/run.log)"
