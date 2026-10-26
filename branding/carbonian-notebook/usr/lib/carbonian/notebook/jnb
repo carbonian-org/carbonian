@@ -1,0 +1,133 @@
+#!/bin/sh
+# carbonian-jnb [--nav] [--code] [--figs] NOTEBOOK.ipynb: run a Julia notebook's code cells in order, cell by cell (julia, one top-level expression at a time),
+# keeping each cell's text output and its Makie figures (CairoMakie, the palette's theme), and show them: by default all of it in the terminal, in order (the
+# figures as sixel); --nav opens a report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code; --figs shows only the figures.
+# It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook exports there is thrown away.
+# An error in a cell is shown and the run goes on, as in Jupyter. Julia's project is the notebook's (a Project.toml in its folder or the one above) or
+# else the environment @carbonian (CairoMakie), which `carbonian-jnb --setup` makes.
+set -eu
+nav=; code=; figs=; nb=; setup=
+for a in "$@"; do
+    case $a in
+        --nav) nav=1 ;;
+        --code) code=--code ;;
+        --figs) figs=--figs ;;
+        --setup) setup=1 ;;
+        -*) echo "usage: carbonian-jnb [--setup] [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        *) nb=$a ;;
+    esac
+done
+command -v julia >/dev/null 2>&1 || { echo "carbonian-jnb: julia is not installed (https://julialang.org/downloads/ or juliaup)" >&2; exit 1; }
+if [ -n "$setup" ]; then
+    exec julia --project=@carbonian -e 'using Pkg; Pkg.add("CairoMakie"); Pkg.precompile()'
+fi
+[ -n "$nb" ] || { echo "usage: carbonian-jnb [--setup] [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-jnb.XXXXXX")
+trap '[ -n "${keep:-}${CARBONIAN_KEEP_RUN:-}" ] && { [ -z "${CARBONIAN_KEEP_RUN:-}" ] || echo "kept: $tmp" >&2; } || rm -rf "$tmp"' EXIT      # the folder goes away with the run (it only stays when the run failed: its log)
+trap 'exit 130' INT TERM HUP
+python3 -I - "$dir/$name" "$tmp" <<'PY'
+import json, sys
+RUNNER = r"""
+using Printf
+const TMP = "@TMP@"
+const titles = split(read(joinpath(TMP, "titles"), String), '\n')
+const CELL = Ref(0)
+const KFIG = Ref(0)
+const MK = Ref{Any}(nothing)      # the Makie module, once CairoMakie is loaded
+# as in Jupyter, only the value of a cell's last expression is shown: a Makie figure is saved as a PNG, any other value prints as text
+function show_value(x)
+    if MK[] !== nothing && x isa Union{MK[].FigureLike, MK[].Scene}
+        KFIG[] += 1
+        MK[].save(@sprintf("%s/c%02d_%02d.png", TMP, CELL[], KFIG[]), x; px_per_unit = 1.5)
+    else
+        display(x)
+    end
+end
+if any(contains(read(joinpath(TMP, f), String), "Makie") for f in readdir(TMP) if startswith(f, "cell_"))
+    try
+        @eval Main using CairoMakie
+        Main.CairoMakie.activate!(type = "png")
+        MK[] = Main.CairoMakie.Makie
+        pal = joinpath(get(ENV, "XDG_CONFIG_HOME", joinpath(homedir(), ".config")), "carbonian", "makie.jl")
+        get(ENV, "CARBONIAN_PALETTE", "") == "off" || !isfile(pal) || Base.include(Main, pal)
+    catch err
+        println("Error: Makie could not be loaded: ", sprint(showerror, err))
+    end
+end
+function run_cell(i)
+    CELL[] = i; KFIG[] = 0
+    write(joinpath(TMP, "progress"), "$i\t$(titles[i])")
+    @printf("\n@@CELL %d\n", i)
+    flush(stdout)
+    code = read(joinpath(TMP, "cell_$i.jl"), String)
+    pos = 1
+    try
+        while true
+            ex, nxt = Meta.parse(code, pos; raise = true)
+            ex === nothing && break
+            quiet = endswith(rstrip(code[pos:prevind(code, nxt)]), ";")
+            last = Meta.parse(code, nxt; raise = true)[1] === nothing         # nothing but blanks and comments follows
+            v = Core.eval(Main, ex)
+            last && !quiet && v !== nothing && show_value(v)
+            pos = nxt
+        end
+    catch err
+        println("Error: ", sprint(showerror, err))
+    end
+    flush(stdout)
+end
+for i in eachindex(titles)
+    isfile(joinpath(TMP, "cell_$i.jl")) && run_cell(i)
+end
+"""
+nb, tmp = sys.argv[1:]
+cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
+def title(s):
+    for l in s.splitlines():
+        l = l.strip().lstrip('#').strip()
+        if l:
+            return l[:60].replace('\t', ' ')
+    return ''
+for i, c in enumerate(cells, 1):
+    open('%s/cell_%d.jl' % (tmp, i), 'w').write(c)
+open(tmp + '/titles', 'w').write('\n'.join(title(c) for c in cells))
+open(tmp + '/cells', 'w').write(str(len(cells)))
+open(tmp + '/run.jl', 'w').write(RUNNER.replace('@TMP@', tmp))
+PY
+root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
+for e in "$root"/*; do
+    b=$(basename "$e")
+    case "$b" in docs|"$(basename "$dir")") ;; *) ln -s "$e" "$work/$b" ;; esac
+done
+for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
+mkdir -p "$work/docs"
+echo "running $name ..." >&2
+proj=@carbonian
+for p in "$dir" "$(dirname "$dir")"; do [ -f "$p/Project.toml" ] && { proj=$p; break; }; done
+[ -z "${CARBONIAN_JULIA_PROJECT:-}" ] || proj=$CARBONIAN_JULIA_PROJECT
+(cd "$work/$(basename "$dir")" && JULIA_PROJECT=$proj julia -q "$tmp/run.jl" > "$tmp/run.log" 2>&1) &
+pid=$!
+n=$(cat "$tmp/cells" 2>/dev/null || echo 0); start=$(date +%s)
+if [ -t 2 ]; then
+    while kill -0 "$pid" 2>/dev/null; do
+        cur=0; title=
+        [ -r "$tmp/progress" ] && IFS='	' read -r cur title < "$tmp/progress" || :
+        printf '\r\033[K  cell %s/%s  %ss  %s' "$cur" "$n" $(( $(date +%s) - start )) "$title" >&2
+        sleep 0.4
+    done
+    printf '\r\033[K' >&2
+fi
+wait "$pid" || { keep=1; tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+echo "  $n cells in $(( $(date +%s) - start ))s" >&2
+if [ -n "$nav" ]; then
+    if [ -n "$figs" ]; then
+        set -- "$tmp"/c*_[0-9][0-9].png    # only the pictures, in the order of the cells
+        [ -e "$1" ] || { echo "no figures" >&2; exit 0; }
+        carbonian-view "$@"; exit $?
+    fi
+    python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
+    carbonian-view "$tmp/report.md"; exit $?
+fi
+python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code $figs --print; exit $?

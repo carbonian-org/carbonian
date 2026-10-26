@@ -1,2 +1,3 @@
 /etc/carbonian/view.conf
 /etc/carbonian/palette.d/50-ggplot
+/etc/carbonian/palette.d/60-makie

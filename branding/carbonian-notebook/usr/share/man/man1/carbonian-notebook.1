@@ -36,7 +36,7 @@ A Jupyter console instead of IPython (needs jupyter\-console).
 Run the file, then stay in IPython.
 .TP
 .I FILE.ipynb
-Run the notebook's code cells in order, cell by cell, by the kernel the notebook names (R: Rscript; anything else: IPython with the
+Run the notebook's code cells in order, cell by cell, by the kernel the notebook names (R: Rscript; Julia: julia with CairoMakie; anything else: IPython with the
 palette's matplotlib style), and show what each cell printed and drew: the notebook's Markdown cells, a line \fBIn [n]\fR with the
 first line of the cell, its text output and its figures (as sixel, fitted to the pane). HTML tables are shown as text. An error in a
 cell is shown and the run goes on, as in Jupyter. A line on the terminal tells which cell is running. The run happens in a temporary
@@ -90,6 +90,16 @@ a PNG made with
 .B png()
 can be opened with
 .BR carbonian\-view (1).
+.SH JULIA
+A Julia notebook (a kernel named julia) is run cell by cell by
+.BR jnb ,
+which loads CairoMakie when a cell mentions Makie, saves each displayed Makie figure as a picture, and takes the palette from
+.I ~/.config/carbonian/makie.jl
+(theme_carbonian(); the palette hook 60\-makie keeps it up to date). Julia is only suggested (it is large and not in Debian): install it from julialang.org or with juliaup, then
+.B carbonian\-jnb \-\-setup
+adds CairoMakie to the shared environment @carbonian. The notebook's own Project.toml wins when there is one. Make the theme file once with
+.BR "/usr/lib/carbonian/notebook/carbonian_makie.py \-\-install" .
+The 3D plots of Makie are pictures (no live turning).
 .SH FILES
 .I /usr/lib/carbonian/notebook
 .br

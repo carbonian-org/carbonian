@@ -68,8 +68,8 @@ plots; `demo.py --style carbonian --palette ocean` shows another palette without
 
 ## Galleries (carbonian-galleries)
 
-Four notebooks with one plot of each kind, to see the palette on every sort of chart and to copy from: `ggplot` (36 plots in R),
-`matplotlib` (26), `3d` (41, matplotlib 3D) and `3d-r` (21: `persp`, `image`/`contour`, lattice, scatterplot3d). They are in the package
+Five notebooks with one plot of each kind, to see the palette on every sort of chart and to copy from: `ggplot` (36 plots in R),
+`matplotlib` (26), `3d` (41, matplotlib 3D) and `3d-r` (21: `persp`, `image`/`contour`, lattice, scatterplot3d) and `julia` (Makie, 2D and 3D; see "Julia" below). They are in the package
 `carbonian-galleries` (`/usr/share/carbonian/galleries`); `carbonian-gallery NAME` opens one in `carbonian-notebook` with `--nav --figs`
 (the figures only, a page each), any other option after the name replaces that, `--copy DIR` copies them out. R's base graphics and lattice
 take the palette from the generated `~/.config/carbonian/ggplot.R` (the palette hook `50-ggplot` remakes it at each change); `rgl` and `plot3D`
@@ -142,3 +142,18 @@ and differential equations in the box).
 - Open questions before building anything: which Julia packages would be worth shipping, whether a `Suggests: julia` would ever
   be possible without a Debian package, and whether the palette theme should be a `Plots.jl` theme generated like
   `carbonian_ggplot.py` does for R (the palette is read from /var/lib/carbonian/palette).
+
+## Julia
+
+Same idea as for R and Python, 26/10. `jnb` (`carbonian-jnb`) runs a Julia notebook cell by cell: each top-level expression is evaluated in turn (a trailing `;` hides its value,
+as in the REPL), a Makie figure that is displayed (the value of a cell, or `display(fig)`) is saved as a PNG, other values print as text, an error shows and the run goes on.
+`carbonian-nb` picks it for a kernel whose language is julia; the report, `--nav`, `--figs`, `--code` and `--last` are the same, since they only read text and PNGs.
+
+- **Palette**: `carbonian_makie.py --install` writes `~/.config/carbonian/makie.jl` (`carbonian` colours, `theme_carbonian()`, `set_carbonian!()`); the hook `palette.d/60-makie` remakes it at each palette change.
+  `jnb` includes it once CairoMakie is loaded (`CARBONIAN_PALETTE=off` skips it).
+- **Julia itself** is not in Debian trixie. It is a Suggests, installed from julialang.org (tarball, 1.11.7 tested) or juliaup, with `carbonian-jnb --setup` adding CairoMakie to the
+  shared environment `@carbonian`; a `Project.toml` in the notebook's folder (or the one above) wins, or `CARBONIAN_JULIA_PROJECT`. About 1.2 GB of `~/.julia` after the first install.
+- **Cost**: the first run of a session pays Makie's compilation (see the numbers below); the gallery runs in one Julia process, so it pays once.
+- **3D**: Makie's 3D plots are pictures, not turnable in `carbonian-view` (the matplotlib trick of pickling a figure has no Makie equivalent; a resident Julia process fed `azimuth/elevation`
+  would be the way, and the compile time is the obstacle). Not built.
+- **Not Pi**: Julia does not run well on armv7; the notebooks there stay R and Python.

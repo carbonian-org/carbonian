@@ -1,0 +1,3 @@
+#!/bin/sh
+# carbonian-jnb: the Julia notebook runner (see carbonian-notebook(1), "JULIA"); `carbonian-jnb --setup` installs CairoMakie.
+exec /usr/lib/carbonian/notebook/jnb "$@"
