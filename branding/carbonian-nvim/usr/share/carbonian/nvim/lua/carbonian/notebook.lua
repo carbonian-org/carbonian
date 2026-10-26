@@ -216,11 +216,53 @@ local function view(last)
   tmux({ 'split-window', '-h', '-c', vim.fn.fnamemodify(nb.path, ':h'), 'sh -c ' .. vim.fn.shellescape(cmd) })
 end
 
+---------------------------------------------------------------------------- the look of the cells
+
+-- Each `# %%` line is a bar with the cell's label on the right (In [n], numbered as carbonian-notebook shows them, or markdown),
+-- a rule across the window lies above it, and a Markdown cell has a tint of its own. The colours follow the colour scheme (the
+-- palette): change the groups below with :highlight to taste.
+local ns = vim.api.nvim_create_namespace('carbonian_notebook')
+vim.api.nvim_set_hl(0, 'CarbonianCellMarker', { link = 'Folded', default = true })
+vim.api.nvim_set_hl(0, 'CarbonianCellLabel', { link = 'Title', default = true })
+vim.api.nvim_set_hl(0, 'CarbonianCellRule', { link = 'Comment', default = true })
+vim.api.nvim_set_hl(0, 'CarbonianMarkdownCell', { link = 'ColorColumn', default = true })
+
+function M.decorate(buf)
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local width = vim.o.columns
+  local n, markdown = 0, false
+  for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    if line:match(MARK) then
+      markdown = line:find('[markdown]', 1, true) ~= nil
+      local label = 'markdown'
+      if not markdown then n = n + 1; label = 'In [' .. n .. ']' end
+      local opts = {
+        line_hl_group = 'CarbonianCellMarker',
+        virt_text = { { ' ' .. label .. ' ', 'CarbonianCellLabel' } },
+        virt_text_pos = 'right_align',
+        priority = 20,
+      }
+      if i > 1 then
+        opts.virt_lines = { { { string.rep('─', width), 'CarbonianCellRule' } } }
+        opts.virt_lines_above = true
+      end
+      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, opts)
+    elseif markdown then
+      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { line_hl_group = 'CarbonianMarkdownCell', priority = 10 })
+    end
+  end
+end
+
 ---------------------------------------------------------------------------- keys
 
 function M.attach(buf)
   if vim.b[buf].carbonian_notebook_keys then return end
   vim.b[buf].carbonian_notebook_keys = true
+  M.decorate(buf)
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'BufEnter', 'VimResized' }, {
+    group = group, buffer = buf, callback = function() M.decorate(buf) end,
+  })
   local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = desc }) end
   map('n', ']]', jump(1), 'Next cell')
   map('n', '[[', jump(-1), 'Previous cell')
