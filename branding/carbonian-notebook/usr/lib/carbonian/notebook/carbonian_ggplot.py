@@ -5,9 +5,9 @@
     carbonian_ggplot.py --install [NAME]                          ~/.config/carbonian/ggplot.R and R_PROFILE hint
     import carbonian_ggplot; carbonian_ggplot.use()               plotnine: theme_carbonian() + colour scales
 
-The R file defines theme_carbonian(), scale_{colour,fill}_carbonian(), the continuous scales, makes both
+The R file defines theme_carbonian() (and theme_carbonian_void()), scale_{colour,fill}_carbonian(), the continuous scales, makes both
 the defaults (theme_set, ggplot2.discrete.*, scale_*_continuous), recolours the geoms whose default is
-black, and carbonian_sixel(TRUE) which makes a plot print as a sixel picture (ragg PNG -> img2sixel)
+black, carbonian_par()/carbonian_lattice() (base graphics and lattice take the palette on every new page or device), and carbonian_sixel(TRUE) which makes a plot print as a sixel picture (ragg PNG -> img2sixel)
 instead of opening a window. Source it from ~/.Rprofile:  source("~/.config/carbonian/ggplot.R")
 Colours come from the same palette as the matplotlib style (carbonian_mplstyle.py): the figure is the
 terminal's background, text its foreground, grid lines tones.line, the cycle starts with the accent.
@@ -38,7 +38,7 @@ carbonian <- list(bg = "#%(bg)s", panel = "#%(panel)s", line = "#%(line)s", grid
                   sixel = if (nzchar(Sys.getenv("CARBONIAN_MPLSIXEL")) || file.exists("%(mod)s")) c("python3", Sys.getenv("CARBONIAN_MPLSIXEL", "%(mod)s")) else "img2sixel")
 
 theme_carbonian <- function(base_size = 11, base_family = "DejaVu Sans Mono") {
-  theme_minimal(base_size = base_size, base_family = base_family) %%+replace%% theme(
+  ggplot2::theme_minimal(base_size = base_size, base_family = base_family) %%+replace%% theme(
     plot.background = element_rect(fill = carbonian$bg, colour = NA),
     panel.background = element_rect(fill = carbonian$bg, colour = NA),
     panel.grid.major = element_line(colour = carbonian$grid, linewidth = 0.4),
@@ -68,6 +68,13 @@ scale_colour_continuous <- function(...) scale_colour_carbonian_c(...)
 scale_fill_continuous <- function(...) scale_fill_carbonian_c(...)
 scale_colour_discrete <- function(...) scale_colour_carbonian(...)
 scale_fill_discrete <- function(...) scale_fill_carbonian(...)
+# an ordered factor takes a ramp of the palette (without its darkest step, which is the background), not viridis
+scale_colour_ordinal <- function(...) discrete_scale("colour", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
+scale_fill_ordinal <- function(...) discrete_scale("fill", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
+# theme_carbonian_void(): the palette's theme without axes or grid (pies, maps). Named, not a replacement for theme_void().
+theme_carbonian_void <- function(base_size = 11, ...) theme_carbonian(base_size) +
+  theme(axis.text = element_blank(), axis.title = element_blank(), axis.ticks = element_blank(), axis.line = element_blank(),
+        panel.grid = element_blank(), panel.grid.major = element_blank(), panel.grid.minor = element_blank())   # the specific elements win over panel.grid
 for (g in c("point", "line", "path", "smooth", "text", "label", "step", "area", "density", "freqpoly", "hline", "vline", "abline", "segment"))
   try(update_geom_defaults(g, list(colour = carbonian$accent)), silent = TRUE)
 for (g in c("bar", "col", "area", "density", "boxplot", "violin", "tile", "raster"))
@@ -77,6 +84,29 @@ update_geom_defaults("label", list(colour = carbonian$fg, fill = carbonian$panel
 update_geom_defaults("bar", list(fill = carbonian$accent, colour = NA))
 update_geom_defaults("col", list(fill = carbonian$accent, colour = NA))
 update_geom_defaults("boxplot", list(fill = carbonian$panel, colour = carbonian$accent))
+
+# base graphics (plot, persp, image, contour, hist...): the palette on every new page, and its cycle as palette()
+carbonian_par <- function() graphics::par(bg = carbonian$bg, fg = carbonian$fg, col = carbonian$fg, col.axis = carbonian$tick,
+                                          col.lab = carbonian$fg, col.main = carbonian$bright, col.sub = carbonian$tick)
+palette(carbonian$cycle)
+setHook("before.plot.new", function() carbonian_par())
+
+# lattice (wireframe, cloud, levelplot, xyplot...): its theme from the palette, for every new device
+carbonian_lattice <- function() {
+  th <- lattice::standard.theme(color = TRUE)
+  th$background$col <- carbonian$bg
+  for (k in c("plot.symbol", "plot.line", "plot.polygon", "box.dot", "box.rectangle", "box.umbrella", "dot.symbol", "dot.line", "add.line", "reference.line"))
+    th[[k]]$col <- if (k == "reference.line") carbonian$grid else if (k %%in%% c("dot.line", "box.umbrella")) carbonian$line else carbonian$accent
+  for (k in c("superpose.symbol", "superpose.line", "superpose.polygon")) th[[k]]$col <- carbonian$cycle
+  th$regions$col <- grDevices::colorRampPalette(carbonian$ramp)(100)
+  th$strip.background$col <- rep(carbonian$panel, 7); th$strip.shingle$col <- rep(carbonian$line, 7); th$strip.border$col <- rep(carbonian$line, 7)
+  th$axis.line$col <- carbonian$line; th$axis.text$col <- carbonian$tick
+  th$par.xlab.text$col <- carbonian$fg; th$par.ylab.text$col <- carbonian$fg; th$par.zlab.text$col <- carbonian$fg
+  th$par.main.text$col <- carbonian$bright; th$par.sub.text$col <- carbonian$tick
+  th$add.text$col <- carbonian$fg
+  th
+}
+if (requireNamespace("lattice", quietly = TRUE)) lattice::lattice.options(default.theme = carbonian_lattice)
 
 # carbonian_sixel(TRUE): a plot prints in the terminal as a sixel picture, sized for the pane.
 carbonian_sixel <- function(on = TRUE) {

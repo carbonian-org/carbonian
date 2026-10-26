@@ -66,6 +66,16 @@ python3 -m venv --system-site-packages ~/.venvs/euporie && ~/.venvs/euporie/bin/
 again in a new session to follow it. Each demo (`demo.py`, `demo.R`, `demo_plotnine.py`, `demo.ipynb`) draws the five
 plots; `demo.py --style carbonian --palette ocean` shows another palette without touching the system's.
 
+## Galleries (carbonian-galleries)
+
+Four notebooks with one plot of each kind, to see the palette on every sort of chart and to copy from: `ggplot` (36 plots in R),
+`matplotlib` (26), `3d` (41, matplotlib 3D) and `3d-r` (21: `persp`, `image`/`contour`, lattice, scatterplot3d). They are in the package
+`carbonian-galleries` (`/usr/share/carbonian/galleries`); `carbonian-gallery NAME` opens one in `carbonian-notebook` with `--nav --figs`
+(the figures only, a page each), any other option after the name replaces that, `--copy DIR` copies them out. R's base graphics and lattice
+take the palette from the generated `~/.config/carbonian/ggplot.R` (the palette hook `50-ggplot` remakes it at each change); `rgl` and `plot3D`
+are not used on purpose, they pull the OpenGL stack. `CARBONIAN_PALETTE=off` shows the libraries' own look. Running every gallery on the eight
+palettes gave no error and every figure on the palette's background (the `theme_bw()` kept as ggplot2's own is the one exception).
+
 ## Known limits
 
 - Sixel is 256 colours at most and no dithering here: gradients of a few thousand distinct colours are smooth

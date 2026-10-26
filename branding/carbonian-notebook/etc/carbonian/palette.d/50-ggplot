@@ -1,0 +1,8 @@
+#!/bin/sh
+# A carbonian-palette hook: R's ggplot2 takes the palette. ~/.config/carbonian/ggplot.R (the file the notebooks load when it exists)
+# is made from the palette, so it is made again at each change. Nothing is created for a user who never made it
+# (carbonian_ggplot.py --install does that once). A running R session keeps the old colours; a new run takes the new ones.
+G=${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/ggplot.R
+[ -f "$G" ] || exit 0
+python3 /usr/lib/carbonian/notebook/carbonian_ggplot.py --install >/dev/null 2>&1
+exit 0

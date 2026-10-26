@@ -3,7 +3,7 @@
 '@@CELL n' markers the runner prints, and the c<n>_<k>.png figures of each cell) as a report, cell by cell: the notebook's
 Markdown cells, a line `In [n] first line of the cell`, the cell's text output, its figures.
 --print  to the terminal, in order, the figures as sixel (carbonian_mplsixel.py); --md  write TMPDIR/report.md for carbonian-view.
---code   also show each cell's code.   --stored  no run: the outputs saved in the notebook file itself (its last run).
+--code   also show each cell's code.   --figs  only the figures: no text, no cell titles.   --extract  write the stored figures and stop.   --stored  no run: the outputs saved in the notebook file itself (its last run).
 """
 import base64, glob, json, os, re, subprocess, sys
 
@@ -95,14 +95,19 @@ def fit(path):
         return path
 
 
+if '--extract' in flags:
+    sys.exit(0)
+only_figs = '--figs' in flags
 md = ['# ' + os.path.basename(nb)] + ([stored_note] if stored_note else [])
-if '--print' in flags:
+if '--print' in flags and not only_figs:
     bold, accent, dim, off = '\x1b[1m', '\x1b[1;35m', '\x1b[2m', '\x1b[0m'
     print(bold + os.path.basename(nb) + off + ('  ' + dim + stored_note + off if stored_note else ''))
 n = 0
 for c in cells:
     src = ''.join(c['source'])
     if c['cell_type'] == 'markdown':
+        if only_figs:
+            continue
         if '--md' in flags:
             md.append(src)
         elif src.strip():
@@ -115,18 +120,20 @@ for c in cells:
     figs = sorted(glob.glob('%s/c%02d_*.png' % (tmp, n)))
     head = 'In [%d]  %s' % (n, first_line(src))
     if '--md' in flags:
-        md.append('**%s**' % head.replace('*', ' '))
-        if '--code' in flags:
-            md.append('```\n' + src + '\n```')
-        if out:
-            md.append('```\n' + out + '\n```')
+        if not only_figs:
+            md.append('**%s**' % head.replace('*', ' '))
+            if '--code' in flags:
+                md.append('```\n' + src + '\n```')
+            if out:
+                md.append('```\n' + out + '\n```')
         md.extend('![](%s)' % f for f in figs)
     else:
-        print('\n' + accent + head + off)
-        if '--code' in flags:
-            print(dim + src.rstrip() + off)
-        if out:
-            print(out)
+        if not only_figs:
+            print('\n' + accent + head + off)
+            if '--code' in flags:
+                print(dim + src.rstrip() + off)
+            if out:
+                print(out)
         for f in figs:
             sys.stdout.flush()
             if sixel:

@@ -72,6 +72,7 @@ def rc(pal):
     """The rcParams of the style, as an ordered list of (key, value) with colours as hex without #."""
     c = colors(pal)
     grid = mix(c['bg'], c['line'], 0.8)
+    pane = mix(c['bg'], c['line'], 0.35)
     return [
         ('figure.facecolor', c['bg']), ('figure.edgecolor', c['bg']), ('savefig.facecolor', c['bg']),
         ('savefig.edgecolor', c['bg']),
@@ -82,6 +83,7 @@ def rc(pal):
         ('xtick.color', mix(c['fg'], c['bg'], 0.25)),
         ('ytick.color', mix(c['fg'], c['bg'], 0.25)), ('text.color', c['fg']),
         ('legend.facecolor', c['panel']), ('legend.edgecolor', c['line']), ('legend.framealpha', 0.9),
+        ('axes3d.xaxis.panecolor', pane), ('axes3d.yaxis.panecolor', pane), ('axes3d.zaxis.panecolor', pane),   # the 3D panes
         ('lines.linewidth', 2.0), ('patch.edgecolor', c['bg']), ('hist.bins', 30),
         ('font.family', 'DejaVu Sans Mono'), ('font.size', 11),
         ('axes.prop_cycle', "cycler('color', [%s])" % ', '.join("'%s'" % x for x in c['cycle'])),

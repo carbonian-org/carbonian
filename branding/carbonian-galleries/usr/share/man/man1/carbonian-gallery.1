@@ -1,0 +1,49 @@
+.TH CARBONIAN\-GALLERY 1 "October 2026" "Carbonian" "User Commands"
+.SH NAME
+carbonian\-gallery \- open a gallery of plots drawn in the palette
+.SH SYNOPSIS
+.B carbonian\-gallery
+[\fINAME\fR [\fIOPTIONS\fR]]
+.br
+.B carbonian\-gallery \-\-copy
+.I DIR
+.br
+.B carbonian\-gallery \-\-path
+.SH DESCRIPTION
+Four notebooks with one plot of each kind show the palette (see \fBcarbonian\-palette\fR(1)) on every sort of chart, and give examples to copy from.
+Without arguments the galleries are listed. With a \fINAME\fR the gallery runs in \fBcarbonian\-notebook\fR(1), by default with \fB\-\-nav \-\-figs\fR:
+only the figures, one page each, moved with the arrows. The notebooks take the palette through \fI~/.config/carbonian/ggplot.R\fR
+(which \fBcarbonian\-palette\fR makes again at each change, through a hook) and through the matplotlib style of \fBcarbonian\-notebook\fR.
+.SH GALLERIES
+.TP
+.B ggplot
+ggplot2 in R: points, lines, bars, histograms and densities, boxes and violins, smooths, tiles, contours, facets, polar charts.
+.TP
+.B matplotlib
+matplotlib in Python: lines, scatter, bars, histograms, boxes, images, contours, vector fields, polar charts.
+.TP
+.B 3d
+matplotlib 3D: surfaces, curves, solids, vector fields, projections and views.
+.TP
+.B 3d\-r
+3D in R: \fBpersp\fR(), \fBimage\fR/\fBcontour\fR, lattice (\fBwireframe\fR, \fBcloud\fR, \fBlevelplot\fR) and scatterplot3d.
+.SH OPTIONS
+Anything after the name replaces the default and goes to \fBcarbonian\-notebook\fR: no option shows everything in the terminal with the texts,
+\fB\-\-nav\fR pages it, \fB\-\-figs\fR keeps only the figures, \fB\-\-code\fR adds the code of each cell.
+.TP
+.B \-\-copy DIR
+Copy the notebooks to \fIDIR\fR, to edit or to run in other tools.
+.TP
+.B \-\-path
+Print where they are installed (\fI/usr/share/carbonian/galleries\fR).
+.SH FILES
+.TP
+.I /usr/share/carbonian/galleries/gallery_*.ipynb
+The notebooks.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_PALETTE=off
+Plots in the libraries' own look, not the palette's.
+.SH SEE ALSO
+.BR carbonian\-notebook (1),
+.BR carbonian\-palette (1)

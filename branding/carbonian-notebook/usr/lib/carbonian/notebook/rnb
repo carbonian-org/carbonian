@@ -1,20 +1,21 @@
 #!/bin/sh
-# carbonian-rnb [--nav] [--code] NOTEBOOK.ipynb: run an R notebook's code cells in order, cell by cell (Rscript, one top-level call per cell), keeping each cell's text
+# carbonian-rnb [--nav] [--code] [--figs] NOTEBOOK.ipynb: run an R notebook's code cells in order, cell by cell (Rscript, one top-level call per cell), keeping each cell's text
 # output and figures, and show them: by default all of it in the terminal, in order (the figures as sixel); --nav opens a
-# report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code.
+# report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code; --figs shows only the figures (no text, no cell titles).
 # It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook
 # exports there is thrown away, the project is not touched. An error in a cell is shown and the run goes on, as in Jupyter.
 set -eu
-nav=; code=; nb=
+nav=; code=; figs=; nb=
 for a in "$@"; do
     case $a in
         --nav) nav=1 ;;
         --code) code=--code ;;
-        -*) echo "usage: carbonian-rnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        --figs) figs=--figs ;;
+        -*) echo "usage: carbonian-rnb [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2 ;;
         *) nb=$a ;;
     esac
 done
-[ -n "$nb" ] || { echo "usage: carbonian-rnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2; }
+[ -n "$nb" ] || { echo "usage: carbonian-rnb [--nav] [--code] [--figs] NOTEBOOK.ipynb" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-rnb.XXXXXX")
@@ -26,7 +27,7 @@ RUNNER = r"""
 .nb_run <- function(i) {
   writeLines(paste0(i, "\t", .titles[i]), file.path(.TMP, "progress"))
   cat(sprintf("\n@@CELL %d\n", i))
-  png(sprintf("%s/c%02d_%%02d.png", .TMP, i), width = 1500, height = 950, res = 130)
+  png(sprintf("%s/c%02d_%%02d.png", .TMP, i), width = 1500, height = 950, res = 130, bg = if (exists("carbonian")) carbonian$bg else "white")
   tryCatch({
     for (e in parse(file.path(.TMP, sprintf("cell_%d.R", i)), keep.source = FALSE)) {
       r <- withVisible(eval(e, globalenv()))
@@ -74,7 +75,12 @@ fi
 wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
 if [ -n "$nav" ]; then
+    if [ -n "$figs" ]; then
+        set -- "$tmp"/c*_[0-9][0-9].png    # only the pictures, in the order of the cells
+        [ -e "$1" ] || { echo "no figures" >&2; exit 0; }
+        exec carbonian-view "$@"
+    fi
     python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
     exec carbonian-view "$tmp/report.md"
 fi
-exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --print
+exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code $figs --print
