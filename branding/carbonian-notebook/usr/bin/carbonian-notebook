@@ -5,7 +5,7 @@
 #   carbonian-notebook console     a Jupyter console instead of IPython
 #   carbonian-notebook FILE.py     run the file, then stay in IPython
 #   carbonian-notebook FILE.ipynb  run the notebook by its kernel (R or Python), every text output and figure in order (carbonian-nb);
-#                                  --last: show the output saved in the file, nothing runs; --nav: a page at a time (arrows); --code
+#                                  --last: show the output saved in the file, nothing runs; --nav: a page at a time (arrows); --code; --figs: only the figures
 #   carbonian-notebook -h          this text
 # Anything else goes to ipython3 as it is. A MPLBACKEND or CARBONIAN_MPLSIXEL_STYLE you set wins.
 LIB=/usr/lib/carbonian/notebook
@@ -18,7 +18,7 @@ MPLBACKEND=${MPLBACKEND:-module://carbonian_mplsixel}; export MPLBACKEND
 CARBONIAN_MPLSIXEL_STYLE=${CARBONIAN_MPLSIXEL_STYLE:-auto}; export CARBONIAN_MPLSIXEL_STYLE
 for a in "$@"; do case $a in *.ipynb) exec /usr/bin/carbonian-nb "$@" ;; esac; done
 for a in "$@"; do
-	case $a in --last|--preview|--nav|--code) echo "carbonian-notebook: $a needs a notebook (a .ipynb file); got: $*" >&2; exit 2 ;; esac
+	case $a in --last|--preview|--nav|--code|--figs) echo "carbonian-notebook: $a needs a notebook (a .ipynb file); got: $*" >&2; exit 2 ;; esac
 done
 case ${1:-} in
 	demo) shift; exec ipython3 --no-banner -i "$LIB/demo.py" -- --style carbonian "$@" ;;
