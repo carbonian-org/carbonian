@@ -9,5 +9,6 @@ end
 require('carbonian.options')
 require('carbonian.keymaps')
 require('carbonian.autocmds')
+require('carbonian.notebook')
 require('carbonian.lazy')
 require('carbonian.doctor')
