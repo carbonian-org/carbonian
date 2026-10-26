@@ -80,6 +80,8 @@ update_geom_defaults("boxplot", list(fill = carbonian$panel, colour = carbonian$
 
 # carbonian_sixel(TRUE): a plot prints in the terminal as a sixel picture, sized for the pane.
 carbonian_sixel <- function(on = TRUE) {
+  for (pkg in c("ggplot2", "ragg")) if (on && !requireNamespace(pkg, quietly = TRUE))
+    stop("carbonian_sixel needs the R package ", pkg, ": sudo apt install r-cran-", pkg, call. = FALSE)
   if (on) assign("print.ggplot", function(x, newpage = is.null(vp), vp = NULL, ...) {
       f <- tempfile(fileext = ".png"); on.exit(unlink(f))
       w <- as.integer(Sys.getenv("CARBONIAN_GG_WIDTH", "1000")); h <- as.integer(Sys.getenv("CARBONIAN_GG_HEIGHT", "500"))

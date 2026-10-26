@@ -50,6 +50,24 @@ yes (default): the figure is drawn at a dpi that fits the pane; no keeps its siz
 .TP
 .B CARBONIAN_MPLSIXEL_PANE
 WxH pixels, when the terminal does not say.
+.SH R
+The package also ships a ggplot2 theme for R in the palette's colours and a way to print ggplot figures in the terminal as sixel
+pictures. Install the R packages first (they are only suggested, R is large):
+.B sudo apt install r\-cran\-ggplot2 r\-cran\-ragg
+Then
+.B /usr/lib/carbonian/notebook/carbonian_ggplot.py \-\-install
+writes
+.I ~/.config/carbonian/ggplot.R
+and
+.B source("~/.config/carbonian/ggplot.R"); carbonian_sixel(TRUE)
+(in
+.I ~/.Rprofile
+to make it permanent) makes each plot print in the pane. R figures do not go through
+.BR %figs ;
+a PNG made with
+.B png()
+can be opened with
+.BR carbonian\-view (1).
 .SH FILES
 .I /usr/lib/carbonian/notebook
 .br
