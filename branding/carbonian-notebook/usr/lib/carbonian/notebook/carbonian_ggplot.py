@@ -73,7 +73,8 @@ scale_colour_ordinal <- function(...) discrete_scale("colour", palette = functio
 scale_fill_ordinal <- function(...) discrete_scale("fill", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
 # theme_carbonian_void(): the palette's theme without axes or grid (pies, maps). Named, not a replacement for theme_void().
 theme_carbonian_void <- function(base_size = 11, ...) theme_carbonian(base_size) +
-  theme(axis.text = element_blank(), axis.title = element_blank(), axis.ticks = element_blank(), axis.line = element_blank(), panel.grid = element_blank())
+  theme(axis.text = element_blank(), axis.title = element_blank(), axis.ticks = element_blank(), axis.line = element_blank(),
+        panel.grid = element_blank(), panel.grid.major = element_blank(), panel.grid.minor = element_blank())   # the specific elements win over panel.grid
 for (g in c("point", "line", "path", "smooth", "text", "label", "step", "area", "density", "freqpoly", "hline", "vline", "abline", "segment"))
   try(update_geom_defaults(g, list(colour = carbonian$accent)), silent = TRUE)
 for (g in c("bar", "col", "area", "density", "boxplot", "violin", "tile", "raster"))
