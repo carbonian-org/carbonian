@@ -8,10 +8,16 @@ a run of pages: the text drawn by glow in the palette's colours, and each local 
 page of its own, where it would be. The pages are shown on the alternate screen, like `less`, so nothing enters tmux's
 scrollback; the page is drawn again when the pane is resized.
 
+An image on the web (`![alt](https://...)` in a Markdown file, or a URL on the command line) is fetched only after you say so:
+the page asks (y: this image, s: this site for this session, a: this site always, n: not now). "Always" adds `allow HOST`
+to ~/.config/carbonian/view.conf; see view.conf(5). Nothing is sent but the request (no cookies, no referrer), redirects to
+another site are refused, and a file is at most `size-limit` (10 MB by default).
+
 Keys: Right, n: next page; Left, p: previous; Down, j / Up, k: a line of text; Space, PgDn / b, PgUp: a screen of
 text (Space goes on to the next page at the end); g, G: first, last; q, Esc: leave.
 Needs python3-pil and python3-numpy; glow for Markdown (without it the text is shown as it is).
 """
+import io
 import os
 import re
 import select
@@ -22,6 +28,9 @@ import sys
 import termios
 import time
 import tty
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import numpy as np
 
@@ -31,6 +40,75 @@ from carbonian_sixel import encode_sixel, pane_pixels, quantize, tmux_wrap, tty_
 IMAGE_EXT = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff')
 IMG_MD = re.compile(r'!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)')
 KEYS = 'left/right: page   j/k, space/b: text   g/G: first/last   q: leave'
+
+
+# ---- images on the web: only after the user says so -------------------------------------------------------------
+
+USER_CONF = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'view.conf')
+
+
+class Policy:
+    """view.conf (/etc/carbonian, then the user's, which wins): `remote ask|never|always`, `allow HOST`, `size-limit 10MB`."""
+
+    def __init__(self):
+        self.remote = 'ask'
+        self.allow = set()
+        self.limit = 10 * 1024 * 1024
+        for path in ('/etc/carbonian/view.conf', USER_CONF):
+            try:
+                lines = open(path, encoding='utf-8').read().split('\n')
+            except OSError:
+                continue
+            for line in lines:
+                w = line.split()
+                if len(w) != 2 or w[0].startswith('#'):
+                    continue
+                if w[0] == 'remote' and w[1] in ('ask', 'never', 'always'):
+                    self.remote = w[1]
+                elif w[0] == 'allow':
+                    self.allow.add(w[1].lower())
+                elif w[0] == 'size-limit':
+                    m = re.fullmatch(r'(\d+)\s*(kb|mb|b)?', w[1].lower())
+                    if m:
+                        self.limit = int(m.group(1)) * {'kb': 1024, 'mb': 1024 * 1024, 'b': 1, None: 1}[m.group(2)]
+
+    def remember(self, host):
+        """The `a` answer: write `allow HOST` into the user's file (the other lines stay as they are)."""
+        os.makedirs(os.path.dirname(USER_CONF), exist_ok=True)
+        with open(USER_CONF, 'a', encoding='utf-8') as f:
+            f.write('allow %s\n' % host)
+        self.allow.add(host)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect to another host is refused: the user allowed one site, not wherever it points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            raise urllib.error.URLError('redirected to another site (%s): refused' % urllib.parse.urlsplit(newurl).hostname)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_image(url, limit):
+    """The bytes of an image on the web (no cookies, no referrer), or an exception that says why not."""
+    req = urllib.request.Request(url, headers={'User-Agent': 'carbonian-view', 'Accept': 'image/*'})
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(req, timeout=15) as r:
+        ctype = (r.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+        if ctype and not ctype.startswith('image/'):
+            raise ValueError('not an image (%s)' % ctype)
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('larger than size-limit (%d KB)' % (limit // 1024))
+    return data
+
+
+def host_of(url):
+    return (urllib.parse.urlsplit(url).hostname or '').lower()
+
+
+def is_remote(ref):
+    return ref.lower().startswith(('http://', 'https://'))
 
 
 class Page:
@@ -48,12 +126,16 @@ def md_pages(path):
     for m in IMG_MD.finditer(text):
         ref = m.group(2)
         local = os.path.join(base, ref)
-        if '://' in ref or not os.path.isfile(local):
-            continue                              # a link or a missing file stays in the text
+        remote = is_remote(ref)
+        if not remote and (('://' in ref) or not os.path.isfile(local)):
+            continue                              # another kind of link or a missing file stays in the text
         chunk = text[pos:m.start()]
         if chunk.strip():
             pages.append(Page('text', '%s (text %d)' % (os.path.basename(path), len(pages) + 1), md=chunk))
-        pages.append(Page('image', m.group(1) or os.path.basename(ref), path=local))
+        if remote:
+            pages.append(Page('remote', m.group(1) or ref, url=ref))
+        else:
+            pages.append(Page('image', m.group(1) or os.path.basename(ref), path=local))
         pos = m.end()
         n += 1
     if text[pos:].strip() or not pages:
@@ -65,7 +147,9 @@ def pages_of(files):
     pages = []
     for f in files:
         low = f.lower()
-        if low.endswith(('.md', '.markdown')):
+        if is_remote(f):
+            pages.append(Page('remote', f, url=f))
+        elif low.endswith(('.md', '.markdown')):
             pages += md_pages(f)
         elif low.endswith(IMAGE_EXT):
             pages.append(Page('image', os.path.basename(f), path=f))
@@ -90,7 +174,7 @@ def image_sixel(path, box):
     """The image fitted to box (w, h) pixels keeping its proportion (it also enlarges, up to 4x). Returns (sixel, (w, h),
     info text)."""
     from PIL import Image
-    im = Image.open(path)
+    im = Image.open(io.BytesIO(path) if isinstance(path, bytes) else path)
     fmt, size0 = im.format, im.size
     if im.mode in ('RGBA', 'LA', 'P'):
         im = im.convert('RGBA')
@@ -103,7 +187,7 @@ def image_sixel(path, box):
         im = im.resize((w, h), Image.LANCZOS)
     buf, pal, w, h = quantize(np.ascontiguousarray(np.asarray(im)), int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
     data = encode_sixel(buf, w, h, pal)
-    kb = os.path.getsize(path) / 1024.0
+    kb = (len(path) if isinstance(path, bytes) else os.path.getsize(path)) / 1024.0
     return data, (w, h), '%s  %dx%d px  %.0f KB  shown at %dx%d' % (fmt, size0[0], size0[1], kb, w, h)
 
 
@@ -115,6 +199,10 @@ class Viewer:
         self.dirty = True
         self.lines = {}                    # the glow lines of a text page, at the width they were made for
         self.msg = ''
+        self.policy = Policy()
+        self.session = set()               # hosts the user allowed for this run only
+        self.once = set()                  # images the user allowed one by one
+        self.fetched = {}                  # url -> the image's bytes, or ('error', why)
         self.out, self.opened = tty_fd()
         if self.out is None:
             self.out = 1
@@ -131,18 +219,57 @@ class Viewer:
         return (b'\x1b[%d;1H\x1b[2K\x1b[7m %s \x1b[0m\x1b[%d;1H\x1b[2K %s' %
                 (rows - 1, info[:max(cols - 3, 10)].encode(), rows, KEYS.encode()))
 
+    def allowed(self, url):
+        h = host_of(url)
+        return (self.policy.remote == 'always' or h in self.policy.allow or h in self.session or url in self.once)
+
+    def asking(self, p):
+        """A page of an image on the web that is waiting for the user's answer."""
+        return p.kind == 'remote' and p.url not in self.fetched and self.policy.remote != 'never' and not self.allowed(p.url)
+
+    def note(self, rows, cols, lines, head):
+        out = [b'\x1b[2J\x1b[H']
+        for r, line in enumerate(lines):
+            out.append(b'\x1b[%d;3H%s' % (3 + r, line.encode()))
+        out.append(self.status(rows, cols, head))
+        write_all(self.out, b''.join(out))
+
     def draw(self):
         rows, cols, xp, yp = self.size()
         p = self.pages[self.i]
         head = '%d/%d  %s' % (self.i + 1, len(self.pages), p.title)
+        src = p.path if p.kind == 'image' else None
+        if p.kind == 'remote':
+            h = host_of(p.url)
+            if self.policy.remote == 'never':
+                return self.note(rows, cols, ['Images on the web are off (remote never in view.conf).', '', '  ' + p.url], head)
+            if self.asking(p):
+                return self.note(rows, cols, [
+                    'This page wants an image from the web:', '', '  ' + p.url, '',
+                    'Fetching it shows %s your address and that you opened this file.' % h,
+                    'Nothing else is sent: no cookies, no referrer.', '',
+                    '  y   fetch this image now',
+                    '  s   allow %s for this session' % h,
+                    '  a   allow %s always (adds `allow %s` to %s)' % (h, h, USER_CONF.replace(os.path.expanduser('~'), '~')),
+                    '  n   not now (next page)'], head + '  |  asks first')
+            if p.url not in self.fetched:
+                self.note(rows, cols, ['fetching %s ...' % p.url], head)
+                try:
+                    self.fetched[p.url] = fetch_image(p.url, self.policy.limit)
+                except Exception as e:        # the page says why
+                    self.fetched[p.url] = ('error', str(getattr(e, 'reason', e)))
+            got = self.fetched[p.url]
+            if isinstance(got, tuple):
+                return self.note(rows, cols, ['Could not fetch %s' % p.url, '', '  ' + got[1]], head + '  |  error')
+            src = got
         out = [b'\x1b[2J\x1b[H']
-        if p.kind == 'image':
+        if src is not None:
             cw, ch = (xp // cols, yp // rows) if xp and yp and rows and cols else (10, 20)
             box = (xp or cols * cw, (yp or rows * ch) - 2 * ch)
             try:
-                data, size, info = image_sixel(p.path, box)
+                data, size, info = image_sixel(src, box)
             except Exception as e:       # an unreadable file: say so on the page
-                out.append(b'\x1b[3;3H%s' % ('cannot read %s: %s' % (p.path, e)).encode())
+                out.append(b'\x1b[3;3H%s' % ('cannot read %s: %s' % (p.title, e)).encode())
                 info = 'error'
             else:
                 if os.environ.get('CARBONIAN_MPLSIXEL_PASSTHROUGH') == 'yes':
@@ -195,7 +322,19 @@ class Viewer:
                 p = self.pages[self.i]
                 rows = self.size()[0]
                 room = max(1, rows - 2)
-                if k in (b'\x1b[C', b'n'):
+                if self.asking(p) and k in (b'y', b's', b'a'):
+                    h = host_of(p.url)
+                    if k == b's':
+                        self.session.add(h)
+                    elif k == b'a':
+                        try:
+                            self.policy.remember(h)
+                        except OSError:
+                            self.session.add(h)          # could not write the file: this run only
+                    else:
+                        self.once.add(p.url)             # this image only
+                    self.dirty = True
+                elif k in (b'\x1b[C', b'n'):
                     self.move(1)
                 elif k in (b'\x1b[D', b'p'):
                     self.move(-1)
