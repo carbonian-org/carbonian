@@ -28,3 +28,5 @@ Environment of the backend: `CARBONIAN_MPLSIXEL_COLORS` (256), `_FIT` (`no` keep
 `_PANE` (`WxH` pixels when the terminal does not say), `_PASSTHROUGH` (`yes` wraps for tmux's
 `allow-passthrough`, not needed with tmux 3.8), `_STYLE` (a palette name or `auto`: apply the style on import),
 `_TIMING` (a line with the times on stderr).
+
+Other languages (Julia and the rest) are not supported yet; what is known and the open questions are in `docs/notebook.md`, "Other languages".

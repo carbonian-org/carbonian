@@ -93,3 +93,33 @@ Recommends of a `carbonian-notebook` (or `carbonian-desktop`): `ipython3`, `jupy
 `euporie`, `plotnine`, `syxel`, `matplotlib-backend-sixel`, `plotext`. The `notebook/` files go to
 `/usr/lib/carbonian/notebook` (they are plain Python modules; the backend and the style are stdlib + numpy +
 matplotlib), with `demo*` in `/usr/share/doc`.
+
+## Other languages (future support, noted 25/10/2026)
+
+Nothing here is built. It is what we know, for when a second language is wanted.
+
+**What is supported today.** Python (the sixel backend, `%figs`, `carbonian-view`) and R (the ggplot2 theme and
+`carbonian_sixel(TRUE)`, both through `carbonian_ggplot.py`; R figures do not go through `%figs`). The R side needs
+`r-cran-ggplot2` and `r-cran-ragg`, which are only Suggests (R is large); `carbonian_sixel` says so when they are missing.
+
+**What other languages are used in notebooks.** Any language with a Jupyter kernel runs in `jupyter console` or euporie:
+Python (`ipykernel`), R (`IRkernel`), SQL (`jupysql` magics), Julia (`IJulia`), Scala (Almond), Bash (`bash_kernel`),
+JavaScript and TypeScript (`tslab`, Deno's kernel), Octave and MATLAB, and less often Java, C and C++ (`xeus-cling`), Rust
+(`evcxr`), Go (`gophernotes`), Haskell, Ruby, Kotlin, C# and F# (.NET Interactive). Other formats: Quarto (Python, R, Julia,
+Observable), Pluto.jl, Marimo, Zeppelin, Livebook, Mathematica, Org-babel. The kernel of a language does not draw sixel by itself:
+the picture has to be produced by something in that language.
+
+**A generic way in for any language:** make a PNG and open it with `carbonian-view` (it fits the window, a page per image).
+
+**Julia, the one asked about.** A language for numerical and scientific computing (JIT-compiled, multiple dispatch, linear algebra
+and differential equations in the box).
+- Debian trixie has no `julia` package (checked 25/10/2026: `apt-cache policy julia` has no candidate). It would come from julialang.org
+  (a downloaded binary, or juliaup), and its packages (`Plots`, `DifferentialEquations`, `IJulia`) are downloaded from the
+  internet by `Pkg` on first use. That is outbound traffic the project's "nothing leaves without you" rule wants confirmed first:
+  run it with `carbonian-netwatch` on (devtools/netwatch) and write down what it fetches.
+- Plots in the terminal: `ImageInTerminal.jl` draws `Plots` and images as sixel in foot, and tmux 3.8 passes them on. Not tested here.
+- Notebook: the `IJulia` kernel under `jupyter console`; Pluto.jl is a reactive notebook in a browser (not terminal).
+- The first run of a package compiles for a while (minutes on the Dell); it is cached afterwards. A few hundred MB on disk.
+- Open questions before building anything: which Julia packages would be worth shipping, whether a `Suggests: julia` would ever
+  be possible without a Debian package, and whether the palette theme should be a `Plots.jl` theme generated like
+  `carbonian_ggplot.py` does for R (the palette is read from /var/lib/carbonian/palette).
