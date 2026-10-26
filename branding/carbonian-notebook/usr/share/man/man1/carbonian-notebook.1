@@ -1,0 +1,61 @@
+.TH CARBONIAN-NOTEBOOK 1 "" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-notebook \- IPython with plots drawn in the terminal, in the palette's colours
+.SH SYNOPSIS
+.B carbonian\-notebook
+[\fBdemo\fR | \fBconsole\fR | \fIFILE.py\fR | \fIIPYTHON\-ARGS\fR]
+.SH DESCRIPTION
+Starts IPython with a matplotlib backend that sends each figure to the terminal as a sixel picture
+(foot, and tmux 3.8) sized to the pane, in the colours of the current palette. With no argument it
+opens an IPython session; \fBplt.show()\fR draws the figures in the pane.
+.PP
+tmux keeps sixel pictures only on the visible screen: after a resize they are dropped, and they are not
+in the scrollback. In IPython,
+.B %figs
+shows the last 20 figures one at a time on a screen of their own (Right, n, j or space: next; Left, p
+or k: previous; g, G: first, last; q or Esc: leave), drawn again at every resize, and
+.B %replot
+(also \fB%redraw\fR) clears the screen and draws them again once. In the viewer,
+.B s
+saves the figure on show as a PNG file and
+.B S
+saves them all, in
+.I ~/Pictures/figures
+(or \fBCARBONIAN_MPLSIXEL_SAVEDIR\fR); the viewer fits the figure to the window keeping its proportion and shows a line about it.
+.B %savefigs
+[\fIDIR\fR] saves them without the viewer.
+.SH ARGUMENTS
+.TP
+.B demo
+The same session, with five demo plots already drawn (lines, scatter, histogram, heatmap, a dark figure).
+.TP
+.B console
+A Jupyter console instead of IPython (needs jupyter\-console).
+.TP
+.I FILE.py
+Run the file, then stay in IPython.
+.SH ENVIRONMENT
+.TP
+.B MPLBACKEND
+The backend; set it to use another one (default: module://carbonian_mplsixel).
+.TP
+.B CARBONIAN_MPLSIXEL_STYLE
+A palette name, a file, or auto (the system's palette); applied when the backend loads.
+.TP
+.B CARBONIAN_MPLSIXEL_COLORS
+Colours of the sixel picture (256).
+.TP
+.B CARBONIAN_MPLSIXEL_FIT
+yes (default): the figure is drawn at a dpi that fits the pane; no keeps its size.
+.TP
+.B CARBONIAN_MPLSIXEL_PANE
+WxH pixels, when the terminal does not say.
+.SH FILES
+.I /usr/lib/carbonian/notebook
+.br
+the backend, the style (carbonian_mplstyle), the R and plotnine themes and the demos.
+.SH SEE ALSO
+.BR carbonian\-view (1),
+.BR ipython3 (1),
+.BR carbonian\-palette (1),
+.BR tmux (1)

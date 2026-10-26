@@ -1,0 +1,3 @@
+#!/bin/sh
+# carbonian-view: images and Markdown in the terminal, drawn with sixel. See man carbonian-view.
+exec python3 /usr/lib/carbonian/notebook/carbonian_view.py "$@"
