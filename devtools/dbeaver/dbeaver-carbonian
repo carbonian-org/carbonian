@@ -1,0 +1,32 @@
+#!/bin/sh
+# dbeaver (Carbonian): starts DBeaver with the Carbonian theme, in the colours of the current palette.
+#   DBeaver has no place for a stylesheet of one's own, but a theme is an Eclipse extension, so gen-dbeaver-theme.py writes a small bundle
+#   (~/.local/share/carbonian/dbeaver-theme) and this script adds it to DBeaver's bundle list (a private copy of bundles.info, remade at every
+#   start so that a DBeaver update is followed), makes the bundle again when the palette changed, and chooses the theme.
+#   CARBONIAN_DBEAVER=off starts the stock DBeaver (its own dark theme); CARBONIAN_DBEAVER_DRY=1 only prints what it would do.
+REAL=/usr/bin/dbeaver
+STOCK_THEME=org.eclipse.e4.ui.css.theme.e4_dark
+D=${XDG_DATA_HOME:-$HOME/.local/share}/carbonian
+PREFS=${XDG_DATA_HOME:-$HOME/.local/share}/DBeaverData/workspace6/.metadata/.plugins/org.eclipse.core.runtime/.settings/org.eclipse.e4.ui.css.swt.theme.prefs
+GEN=/usr/lib/carbonian/dbeaver/gen-dbeaver-theme.py
+[ -f "$GEN" ] || GEN=$(dirname "$(readlink -f "$0")")/gen-dbeaver-theme.py
+set_theme() {   # the theme DBeaver starts with (written before the start; it is only read there)
+    [ -d "$(dirname "$PREFS")" ] || return 0
+    printf 'eclipse.preferences.version=1\nthemeid=%s\n' "$1" > "$PREFS"
+}
+SYS=$(ls -d /usr/share/dbeaver-ce/configuration/org.eclipse.equinox.simpleconfigurator/bundles.info 2>/dev/null)
+if [ "${CARBONIAN_DBEAVER:-on}" = off ] || [ -z "$SYS" ] || [ ! -f "$GEN" ] || ! command -v python3 >/dev/null 2>&1; then
+    [ -n "${CARBONIAN_DBEAVER_DRY:-}" ] && { echo "stock theme"; exit 0; }
+    set_theme "$STOCK_THEME"; exec "$REAL" "$@"
+fi
+pal=$(cat /etc/carbonian/palette 2>/dev/null || echo forest)
+if [ "$(cat "$D/dbeaver-theme/.palette" 2>/dev/null)" != "$pal" ] || [ ! -f "$D/dbeaver-theme/plugin.xml" ]; then
+    [ -n "${CARBONIAN_DBEAVER_DRY:-}" ] && echo "would make the theme for $pal" || {
+        python3 "$GEN" --out "$D/dbeaver-theme" >/dev/null 2>&1 && echo "$pal" > "$D/dbeaver-theme/.palette"; }
+fi
+if [ ! -f "$D/dbeaver-theme/plugin.xml" ]; then set_theme "$STOCK_THEME"; exec "$REAL" "$@"; fi
+mkdir -p "$D/dbeaver"
+{ cat "$SYS"; echo "carbonian.dbeaver.theme,1.0.0,file:$D/dbeaver-theme/,4,false"; } > "$D/dbeaver/bundles.info"
+[ -n "${CARBONIAN_DBEAVER_DRY:-}" ] && { echo "carbonian theme ($pal), bundles $D/dbeaver/bundles.info"; exit 0; }
+set_theme carbonian.theme
+JAVA_TOOL_OPTIONS="-Dorg.eclipse.equinox.simpleconfigurator.configUrl=file:$D/dbeaver/bundles.info${JAVA_TOOL_OPTIONS:+ $JAVA_TOOL_OPTIONS}" exec "$REAL" "$@"
