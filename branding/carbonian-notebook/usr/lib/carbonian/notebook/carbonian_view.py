@@ -47,6 +47,7 @@ IMG_MD = re.compile(r'!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)')
 KEYS = 'left/right: page   j/k, space/b: text   g/G: first/last   q: leave'
 GRAB_KEYS = '3D  arrows: turn   mouse drag: turn   wheel, +/-: zoom   r: reset   a: spin   Esc, Enter: let go   q: leave'
 MOUSE = re.compile(rb'\x1b\[<(\d+);(\d+);(\d+)([Mm])')
+MOUSE_OFF = b'\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l'   # every mouse mode this viewer or a terminal could have on
 CSI = re.compile(rb'\x1b\[[0-9;?]*[A-Za-z~]')
 
 
@@ -308,6 +309,7 @@ class Viewer:
         if self.out is None:
             self.out = 1
         self.grab = None                   # the 3D plot being turned (Grab3D), or None
+        self.mouse_used = False            # the mouse was turned on at some point: reports may still be in flight at the exit
         self.drag = None                   # the mouse's last cell while a button is down
         self.spin = False                  # the plot turns by itself
         self.last_size = None              # the size of the last 3D frame: the screen is cleared when it changes
@@ -453,11 +455,12 @@ class Viewer:
             self.msg, self.dirty = '3D: %s' % e, True
             return
         write_all(self.out, b'\x1b[?1002h\x1b[?1006h')      # the mouse: buttons and drags, in the SGR form
+        self.mouse_used = True
         self.spin, self.drag, self.last_size = False, None, None
         self.frame3d(False)
 
     def grab_off(self):
-        write_all(self.out, b'\x1b[?1002l\x1b[?1006l')
+        write_all(self.out, MOUSE_OFF)
         self.grab, self.spin, self.drag = None, False, None
         self.dirty = True
 
@@ -563,6 +566,8 @@ class Viewer:
         fd = 0
         old_attr = termios.tcgetattr(fd)
         old_winch = signal.signal(signal.SIGWINCH, lambda *a: setattr(self, 'dirty', True))
+        old_term = signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # a kill still goes through the finally below
+        old_hup = signal.signal(signal.SIGHUP, lambda *a: sys.exit(129))
         try:
             tty.setcbreak(fd)
             write_all(self.out, b'\x1b[?1049h\x1b[?25l')
@@ -592,9 +597,19 @@ class Viewer:
                 if any(self.handle(k) for k in tokens(data) if not isinstance(k, tuple)):
                     break
         finally:
-            write_all(self.out, b'\x1b[?1002l\x1b[?1006l\x1b[?25h\x1b[?1049l')
+            write_all(self.out, MOUSE_OFF + b'\x1b[?25h\x1b[?1049l')
+            if self.mouse_used:
+                # reports the terminal sent before it saw the mode turned off are still on their way: read them here, or the shell
+                # prompt gets them as typed text (",,,,", "/0 00.52/")
+                for _ in range(40):
+                    if not select.select([fd], [], [], 0.06)[0]:
+                        break
+                    os.read(fd, 4096)
+                termios.tcflush(fd, termios.TCIFLUSH)
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attr)
             signal.signal(signal.SIGWINCH, old_winch)
+            signal.signal(signal.SIGTERM, old_term)
+            signal.signal(signal.SIGHUP, old_hup)
             if self.opened:
                 os.close(self.out)
 
