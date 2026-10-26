@@ -76,6 +76,16 @@ take the palette from the generated `~/.config/carbonian/ggplot.R` (the palette 
 are not used on purpose, they pull the OpenGL stack. `CARBONIAN_PALETTE=off` shows the libraries' own look. Running every gallery on the eight
 palettes gave no error and every figure on the palette's background (the `theme_bw()` kept as ggplot2's own is the one exception).
 
+## Turning a 3D plot (carbonian-view)
+
+In `carbonian-view` (and so in `carbonian-notebook --nav` and `carbonian-gallery`) a 3D plot of a Python notebook can be turned: `pnb` keeps every figure with 3D axes
+as a `.fig3d` (a pickle) beside its picture, the page offers `Enter: turn the 3D plot`, and the viewer unpickles it and draws it again at each view. Keys and mouse events
+that arrive together are one frame; while the view changes the frame is made smaller when it takes more than `CARBONIAN_VIEW_3D_FRAME_MS` (110) and its colours are mapped
+to the palette of the last full frame with a table (no new quantisation), and at rest the full-size frame comes back. Measured on the G15: 125-260 ms for a full 1200x900 frame,
+50-110 ms for a frame in motion, ~14 fps spinning; a 250x250 mesh costs 1.4 s a frame in matplotlib itself, so such a plot goes down to a fifth of the size while it turns.
+The mouse is the terminal's (SGR reporting); the arrows are the plot's only while it is grabbed (Esc or Enter lets go). A `.fig3d` is only opened if it is the user's own and not
+writable by others. Not covered: R (`persp`, lattice, scatterplot3d have no figure object to keep), the pictures saved inside a `.ipynb` (`--last`).
+
 ## Known limits
 
 - Sixel is 256 colours at most and no dithering here: gradients of a few thousand distinct colours are smooth

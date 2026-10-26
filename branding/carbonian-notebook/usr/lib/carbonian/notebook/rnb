@@ -19,6 +19,8 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-rnb.XXXXXX")
+trap '[ -n "${keep:-}" ] || rm -rf "$tmp"' EXIT      # the folder goes away with the run (it only stays when the run failed: its log)
+trap 'exit 130' INT TERM HUP
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
 RUNNER = r"""
@@ -72,15 +74,15 @@ if [ -t 2 ]; then
     done
     printf '\r\033[K' >&2
 fi
-wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+wait "$pid" || { keep=1; tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
 if [ -n "$nav" ]; then
     if [ -n "$figs" ]; then
         set -- "$tmp"/c*_[0-9][0-9].png    # only the pictures, in the order of the cells
         [ -e "$1" ] || { echo "no figures" >&2; exit 0; }
-        exec carbonian-view "$@"
+        carbonian-view "$@"; exit $?
     fi
     python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
-    exec carbonian-view "$tmp/report.md"
+    carbonian-view "$tmp/report.md"; exit $?
 fi
-exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code $figs --print
+python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code $figs --print; exit $?

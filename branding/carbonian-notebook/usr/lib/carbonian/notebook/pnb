@@ -19,6 +19,8 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-pnb.XXXXXX")
+trap '[ -n "${keep:-}" ] || rm -rf "$tmp"' EXIT      # the folder goes away with the run (it only stays when the run failed: its log)
+trap 'exit 130' INT TERM HUP
 python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
 RUNNER = r"""
@@ -44,7 +46,16 @@ k = [0]
 def page(*a, **kw):
     for fig in plt.get_fignums():
         k[0] += 1
-        plt.figure(fig).savefig("%s/c%02d_%02d.png" % (TMP, cur[0], k[0]), dpi=130)
+        f = plt.figure(fig)
+        path = "%s/c%02d_%02d.png" % (TMP, cur[0], k[0])
+        f.savefig(path, dpi=130)
+        if any(getattr(ax, "name", "") == "3d" for ax in f.axes):      # carbonian-view can turn a 3D plot: it keeps the figure
+            try:
+                import pickle
+                with open(path[:-4] + ".fig3d", "wb") as fh:
+                    pickle.dump(f, fh)
+            except Exception:
+                pass
     plt.close("all")
 plt.show = page
 for i in range(1, n + 1):
@@ -91,15 +102,15 @@ if [ -t 2 ]; then
     done
     printf '\r\033[K' >&2
 fi
-wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+wait "$pid" || { keep=1; tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
 echo "  $n cells in $(( $(date +%s) - start ))s" >&2
 if [ -n "$nav" ]; then
     if [ -n "$figs" ]; then
         set -- "$tmp"/c*_[0-9][0-9].png    # only the pictures, in the order of the cells
         [ -e "$1" ] || { echo "no figures" >&2; exit 0; }
-        exec carbonian-view "$@"
+        carbonian-view "$@"; exit $?
     fi
     python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
-    exec carbonian-view "$tmp/report.md"
+    carbonian-view "$tmp/report.md"; exit $?
 fi
-exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code $figs --print
+python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code $figs --print; exit $?

@@ -21,18 +21,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 helper() { if [ -f "$here/$1" ]; then echo "$here/$1"; else echo "/usr/lib/carbonian/notebook/$2"; fi; }
 if [ -n "$last" ]; then
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-nb.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT      # the folder goes away with the run
+    trap 'exit 130' INT TERM HUP
     rep=$(helper nbreport.py nbreport.py)
     if [ -n "$nav" ]; then
         if [ -n "$figs" ]; then
             python3 "$rep" "$nb" "$tmp" --stored --extract     # the pictures saved in the file, as files
             set -- "$tmp"/c*_[0-9][0-9].png
             [ -e "$1" ] || { echo "carbonian-nb: no figures saved in $nb" >&2; exit 0; }
-            exec carbonian-view "$@"
+            carbonian-view "$@"; exit $?
         fi
         python3 "$rep" "$nb" "$tmp" $code --stored --md
-        exec carbonian-view "$tmp/report.md"
+        carbonian-view "$tmp/report.md"; exit $?
     fi
-    exec python3 "$rep" "$nb" "$tmp" $code $figs --stored --print
+    python3 "$rep" "$nb" "$tmp" $code $figs --stored --print; exit $?
 fi
 lang=$(python3 -I -c 'import json,sys
 m = json.load(open(sys.argv[1])).get("metadata", {})
