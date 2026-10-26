@@ -17,6 +17,9 @@ PYTHONPATH=$LIB${PYTHONPATH:+:$PYTHONPATH}; export PYTHONPATH
 MPLBACKEND=${MPLBACKEND:-module://carbonian_mplsixel}; export MPLBACKEND
 CARBONIAN_MPLSIXEL_STYLE=${CARBONIAN_MPLSIXEL_STYLE:-auto}; export CARBONIAN_MPLSIXEL_STYLE
 for a in "$@"; do case $a in *.ipynb) exec /usr/bin/carbonian-nb "$@" ;; esac; done
+for a in "$@"; do
+	case $a in --last|--preview|--nav|--code) echo "carbonian-notebook: $a needs a notebook (a .ipynb file); got: $*" >&2; exit 2 ;; esac
+done
 case ${1:-} in
 	demo) shift; exec ipython3 --no-banner -i "$LIB/demo.py" -- --style carbonian "$@" ;;
 	console)

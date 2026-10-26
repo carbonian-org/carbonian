@@ -15,6 +15,7 @@ for a in "$@"; do
     esac
 done
 [ -n "$nb" ] || { echo "usage: carbonian-nb [--last] [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2; }
+[ -f "$nb" ] || { echo "carbonian-nb: no such notebook: $nb" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 helper() { if [ -f "$here/$1" ]; then echo "$here/$1"; else echo "/usr/lib/carbonian/notebook/$2"; fi; }
 if [ -n "$last" ]; then
