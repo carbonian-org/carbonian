@@ -26,7 +26,7 @@ RUNNER = r"""
 .nb_run <- function(i) {
   writeLines(paste0(i, "\t", .titles[i]), file.path(.TMP, "progress"))
   cat(sprintf("\n@@CELL %d\n", i))
-  png(sprintf("%s/c%02d_%%02d.png", .TMP, i), width = 1500, height = 950, res = 130)
+  png(sprintf("%s/c%02d_%%02d.png", .TMP, i), width = 1500, height = 950, res = 130, bg = if (exists("carbonian")) carbonian$bg else "white")
   tryCatch({
     for (e in parse(file.path(.TMP, sprintf("cell_%d.R", i)), keep.source = FALSE)) {
       r <- withVisible(eval(e, globalenv()))

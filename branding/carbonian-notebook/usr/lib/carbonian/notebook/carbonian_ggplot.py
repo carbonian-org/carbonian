@@ -38,7 +38,7 @@ carbonian <- list(bg = "#%(bg)s", panel = "#%(panel)s", line = "#%(line)s", grid
                   sixel = if (nzchar(Sys.getenv("CARBONIAN_MPLSIXEL")) || file.exists("%(mod)s")) c("python3", Sys.getenv("CARBONIAN_MPLSIXEL", "%(mod)s")) else "img2sixel")
 
 theme_carbonian <- function(base_size = 11, base_family = "DejaVu Sans Mono") {
-  theme_minimal(base_size = base_size, base_family = base_family) %%+replace%% theme(
+  ggplot2::theme_minimal(base_size = base_size, base_family = base_family) %%+replace%% theme(
     plot.background = element_rect(fill = carbonian$bg, colour = NA),
     panel.background = element_rect(fill = carbonian$bg, colour = NA),
     panel.grid.major = element_line(colour = carbonian$grid, linewidth = 0.4),
@@ -68,6 +68,14 @@ scale_colour_continuous <- function(...) scale_colour_carbonian_c(...)
 scale_fill_continuous <- function(...) scale_fill_carbonian_c(...)
 scale_colour_discrete <- function(...) scale_colour_carbonian(...)
 scale_fill_discrete <- function(...) scale_fill_carbonian(...)
+# an ordered factor takes a ramp of the palette (without its darkest step, which is the background), not viridis
+scale_colour_ordinal <- function(...) discrete_scale("colour", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
+scale_fill_ordinal <- function(...) discrete_scale("fill", palette = function(n) grDevices::colorRampPalette(carbonian$ramp[-1])(n), ...)
+# the complete themes a notebook may call by name give the palette's too: no plot comes out as a white page
+for (.t in c("theme_gray", "theme_grey", "theme_bw", "theme_linedraw", "theme_light", "theme_dark", "theme_minimal", "theme_classic"))
+  assign(.t, function(base_size = 11, ...) theme_carbonian(base_size), envir = globalenv())
+theme_void <- function(base_size = 11, ...) theme_carbonian(base_size) +
+  theme(axis.text = element_blank(), axis.title = element_blank(), axis.ticks = element_blank(), axis.line = element_blank(), panel.grid = element_blank())
 for (g in c("point", "line", "path", "smooth", "text", "label", "step", "area", "density", "freqpoly", "hline", "vline", "abline", "segment"))
   try(update_geom_defaults(g, list(colour = carbonian$accent)), silent = TRUE)
 for (g in c("bar", "col", "area", "density", "boxplot", "violin", "tile", "raster"))
