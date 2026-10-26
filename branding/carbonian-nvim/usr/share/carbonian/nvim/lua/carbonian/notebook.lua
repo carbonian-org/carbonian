@@ -219,13 +219,32 @@ end
 ---------------------------------------------------------------------------- the look of the cells
 
 -- Each `# %%` line is a bar with the cell's label on the right (In [n], numbered as carbonian-notebook shows them, or markdown),
--- a rule across the window lies above it, and a Markdown cell has a tint of its own. The colours follow the colour scheme (the
--- palette): change the groups below with :highlight to taste.
+-- a rule across the window lies above it, and a Markdown cell has a tint of its own. The colours come from the colour scheme
+-- (the palette's: the accent, the bright and the dim text, mixed with the background) and are made again when the scheme changes.
 local ns = vim.api.nvim_create_namespace('carbonian_notebook')
-vim.api.nvim_set_hl(0, 'CarbonianCellMarker', { link = 'Folded', default = true })
-vim.api.nvim_set_hl(0, 'CarbonianCellLabel', { link = 'Title', default = true })
-vim.api.nvim_set_hl(0, 'CarbonianCellRule', { link = 'Comment', default = true })
-vim.api.nvim_set_hl(0, 'CarbonianMarkdownCell', { link = 'ColorColumn', default = true })
+
+local function mix(a, b, t)
+  local function ch(n, s) return math.floor(n / s) % 256 end
+  local function m(s) return math.floor(ch(a, s) + (ch(b, s) - ch(a, s)) * t + 0.5) end
+  return m(65536) * 65536 + m(256) * 256 + m(1)
+end
+
+local function hl(name, key, fallback)
+  return vim.api.nvim_get_hl(0, { name = name, link = false })[key] or fallback
+end
+
+function M.set_colors()
+  local bg = hl('Normal', 'bg', hl('StatusLineNC', 'bg', 0x002b36))
+  local accent, light = hl('Statement', 'fg', 0x6c71c4), hl('Function', 'fg', 0x9a9ee6)
+  local dim, bright = hl('Comment', 'fg', 0x586e75), hl('Title', 'fg', 0xeee8d5)
+  local bar = mix(bg, accent, 0.30)
+  vim.api.nvim_set_hl(0, 'CarbonianCellMarker', { fg = light, bg = bar })
+  vim.api.nvim_set_hl(0, 'CarbonianCellLabel', { fg = bright, bg = bar, bold = true })
+  vim.api.nvim_set_hl(0, 'CarbonianCellRule', { fg = mix(bg, dim, 0.7) })
+  vim.api.nvim_set_hl(0, 'CarbonianMarkdownCell', { bg = mix(bg, accent, 0.10) })
+end
+M.set_colors()
+vim.api.nvim_create_autocmd('ColorScheme', { group = group, callback = M.set_colors })
 
 function M.decorate(buf)
   if not vim.api.nvim_buf_is_valid(buf) then return end
