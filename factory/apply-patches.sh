@@ -13,6 +13,10 @@ set -e
 p=$1; B=$BUILD_ROOT; D=$B/src/$p; P=$B/patches/$p
 [ -d "$P" ] || exit 0
 R=$(cat $P/REVISION 2>/dev/null || echo 1); tag=+carbonian$R
+# TAG (optional, one line): the suffix instead of +carbonian<N>, for a source whose archive version from before
+# the rename (+obsian<N>) sorts above +carbonian<N>: e.g. +obsian1+carbonian1, so apt upgrades to it. It must
+# contain +carbonian (the unpatched/patched split below relies on it).
+[ -s $P/TAG ] && tag=$(cat $P/TAG)
 ls $D/*$tag.dsc >/dev/null 2>&1 && { echo "$p: already patched"; exit 0; }
 dsc=$(ls $D/*.dsc $D/unpatched/*.dsc 2>/dev/null | grep -v '+carbonian' | head -1)
 [ -n "$dsc" ] || { echo "$p: no source"; exit 1; }

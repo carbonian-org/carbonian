@@ -169,6 +169,7 @@ for P in "$CARBONIAN_SRC"/packaging/patches/*/; do
 	rev=$(cat $P/REVISION); tag=+carbonian$rev
 	arches=$(cat $P/ARCHES 2>/dev/null || echo "armhf amd64")
 	has() { echo "$1" | grep -qE "\+(carbonian|obsian)$rev(\+|$)"; }   # +obsian<N>: before the rename
+	if [ -s $P/TAG ]; then tag=$(cat $P/TAG); has() { case "$1" in *"$tag"*) return 0 ;; *) return 1 ;; esac; }; fi   # apply-patches.sh: TAG
 	need=""
 	for p in "${PORTS[@]}"; do
 		compiles $p || continue
