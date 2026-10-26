@@ -1,0 +1,98 @@
+#!/bin/sh
+# carbonian-pnb [--nav] [--code] NOTEBOOK.ipynb: run a Python notebook's code cells in order, cell by cell (IPython's own shell, with the palette's matplotlib style), keeping each cell's text
+# output and figures, and show them: by default all of it in the terminal, in order (the figures as sixel); --nav opens a
+# report instead in carbonian-view, a page at a time with the arrows; --code also shows each cell's code.
+# It runs in a temporary tree that links the project's folders (data, scripts, ...) but has an empty docs/: what a notebook
+# exports there is thrown away, the project is not touched. An error in a cell is shown and the run goes on, as in Jupyter.
+set -eu
+nav=; code=; nb=
+for a in "$@"; do
+    case $a in
+        --nav) nav=1 ;;
+        --code) code=--code ;;
+        -*) echo "usage: carbonian-pnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2 ;;
+        *) nb=$a ;;
+    esac
+done
+[ -n "$nb" ] || { echo "usage: carbonian-pnb [--nav] [--code] NOTEBOOK.ipynb" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+dir=$(cd "$(dirname "$nb")" && pwd); name=$(basename "$nb")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/carbonian-pnb.XXXXXX")
+python3 -I - "$dir/$name" "$tmp" <<'PY'
+import json, sys
+RUNNER = r"""
+import os, sys
+TMP = "@TMP@"
+os.environ["MPLBACKEND"] = "Agg"
+sys.path.insert(0, "/usr/lib/carbonian/notebook")
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+try:
+    import carbonian_mplstyle as _ms
+    _ms.use()
+except Exception as _e:
+    print("carbonian style not applied:", _e, file=sys.stderr)
+from IPython.core.interactiveshell import InteractiveShell
+sh = InteractiveShell.instance()
+titles = open(TMP + "/titles").read().split("\n")
+n = int(open(TMP + "/cells").read())
+cur = [0]
+k = [0]
+def page(*a, **kw):
+    for fig in plt.get_fignums():
+        k[0] += 1
+        plt.figure(fig).savefig("%s/c%02d_%02d.png" % (TMP, cur[0], k[0]), dpi=130)
+    plt.close("all")
+plt.show = page
+for i in range(1, n + 1):
+    cur[0], k[0] = i, 0
+    open(TMP + "/progress", "w").write("%d\t%s" % (i, titles[i - 1]))
+    print("\n@@CELL %d" % i, flush=True)
+    src = "\n".join(l for l in open("%s/cell_%d.py" % (TMP, i)).read().splitlines() if not l.lstrip().startswith("%matplotlib"))
+    sh.run_cell(src)
+    page()
+    sys.stdout.flush()
+    sys.stderr.flush()
+"""
+nb, tmp = sys.argv[1:]
+cells = [''.join(c['source']) for c in json.load(open(nb))['cells'] if c['cell_type'] == 'code']
+def title(s):
+    for l in s.splitlines():
+        l = l.strip().lstrip('#').strip()
+        if l:
+            return l[:60].replace('\t', ' ')
+    return ''
+for i, c in enumerate(cells, 1):
+    open('%s/cell_%d.py' % (tmp, i), 'w').write(c)
+open(tmp + '/titles', 'w').write('\n'.join(title(c) for c in cells) + '\\n')
+open(tmp + '/cells', 'w').write(str(len(cells)))
+open(tmp + '/run.py', 'w').write(RUNNER.replace('@TMP@', tmp))
+PY
+root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
+for e in "$root"/*; do
+    b=$(basename "$e")
+    case "$b" in docs|"$(basename "$dir")") ;; *) ln -s "$e" "$work/$b" ;; esac
+done
+for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
+mkdir -p "$work/docs"
+echo "running $name ..." >&2
+(cd "$work/$(basename "$dir")" && MPLBACKEND=Agg python3 "$tmp/run.py" > "$tmp/run.log" 2>&1) &
+pid=$!
+n=$(cat "$tmp/cells" 2>/dev/null || echo 0); start=$(date +%s)
+if [ -t 2 ]; then
+    while kill -0 "$pid" 2>/dev/null; do
+        cur=0; title=
+        [ -r "$tmp/progress" ] && IFS='	' read -r cur title < "$tmp/progress" || :
+        printf '\r\033[K  cell %s/%s  %ss  %s' "$cur" "$n" $(( $(date +%s) - start )) "$title" >&2
+        sleep 0.4
+    done
+    printf '\r\033[K' >&2
+fi
+wait "$pid" || { tail -15 "$tmp/run.log"; echo "failed; log: $tmp/run.log" >&2; exit 1; }
+echo "  $n cells in $(( $(date +%s) - start ))s" >&2
+if [ -n "$nav" ]; then
+    python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --md
+    exec carbonian-view "$tmp/report.md"
+fi
+exec python3 "$here/nbreport.py" "$dir/$name" "$tmp" $code --print
