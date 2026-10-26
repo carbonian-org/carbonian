@@ -1,0 +1,482 @@
+#!/usr/bin/python3
+"""carbonian-netwatch: start, stop and read the network-egress monitor.
+
+Reads local files only (the log directory, the control socket, systemctl). It makes no
+network request. See carbonian-netwatch(1).
+"""
+import collections
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+here = os.path.dirname(os.path.realpath(__file__))
+for d in (here, "/usr/local/lib/carbonian-netwatch", "/usr/lib/carbonian/netwatch"):
+    if os.path.exists(os.path.join(d, "netwatchlib.py")):
+        sys.path.insert(0, d)
+        break
+import netwatchlib as nw  # noqa: E402
+
+UNIT = "carbonian-netwatch.service"
+USAGE = """usage: carbonian-netwatch COMMAND
+  start                       start the monitor (sudo)
+  stop                        stop it (sudo)
+  status                      is it on, since when, size of the log
+  tail [-n N] [--all] [--local] [--raw]
+                              live, human-readable (quiet names and loopback hidden unless --all/--local)
+  report [--since WHEN] [--until WHEN] [--by process|domain|ip] [--local]
+                              what went out, per process, name or address, and the blind spots
+  mark TEXT                   write a marker line ("browser closed here")
+  export [--since WHEN] [--until WHEN] [-o FILE]
+                              the period as one JSON document
+WHEN: 2h, 30m, 1d, 2026-10-25, "2026-10-25 14:00", 14:30, mark (the last marker), mark:TEXT"""
+
+CFG = nw.load_conf()
+LOGDIR = CFG["log-dir"]
+USE_COLOR = CFG["color"] == "yes" or (CFG["color"] == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR"))
+
+
+def c(code, s):
+    return "\033[%sm%s\033[0m" % (code, s) if USE_COLOR else s
+
+
+def die(msg, code=1):
+    print("carbonian-netwatch: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def sysctl(*args):
+    cmd = ["systemctl"] + list(args)
+    if args[0] in ("start", "stop") and os.geteuid() != 0:
+        cmd = ["sudo"] + cmd
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def ctl_socket(line):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(3)
+    s.connect(nw.SOCK_PATH)
+    s.sendall(line.encode() + b"\n")
+    out = s.recv(65536).decode()
+    s.close()
+    return out.strip()
+
+
+def hms(ts):
+    return time.strftime("%H:%M:%S", time.localtime(ts))
+
+
+def stamp(ts):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+
+
+def span(sec):
+    sec = int(sec)
+    if sec >= 86400:
+        return "%dd %dh" % (sec // 86400, sec % 86400 // 3600)
+    if sec >= 3600:
+        return "%dh %dm" % (sec // 3600, sec % 3600 // 60)
+    if sec >= 60:
+        return "%dm %ds" % (sec // 60, sec % 60)
+    return "%ds" % sec
+
+# ------------------------------------------------------------------ start / stop / status
+
+def cmd_start(a):
+    r = sysctl("start", UNIT)
+    if r.returncode:
+        die(r.stderr.strip() or "could not start")
+    time.sleep(0.5)
+    cmd_status([])
+
+
+def cmd_stop(a):
+    r = sysctl("stop", UNIT)
+    if r.returncode:
+        die(r.stderr.strip() or "could not stop")
+    print("stopped")
+
+
+def cmd_status(a):
+    st = sysctl("is-active", UNIT).stdout.strip()
+    en = sysctl("is-enabled", UNIT).stdout.strip() or "unknown"
+    sh = sysctl("show", "-p", "ActiveEnterTimestamp", "-p", "MainPID", UNIT).stdout
+    props = dict(x.split("=", 1) for x in sh.split("\n") if "=" in x)
+    files = nw.log_files(LOGDIR)
+    size = sum(os.path.getsize(os.path.join(LOGDIR, f)) for f in files if os.path.exists(os.path.join(LOGDIR, f)))
+    print("monitor : %s (starts at boot: %s)" % (c("1;32", "ON") if st == "active" else c("1;31", "off"), en))
+    if st == "active":
+        print("since   : %s   pid %s" % (props.get("ActiveEnterTimestamp", "?"), props.get("MainPID", "?")))
+        try:
+            d = json.loads(ctl_socket("status"))
+            k = d["count"]
+            print("counters: %d packets, %d events, %d unresolved processes, %d dropped, %d errors; QUIC names %s"
+                  % (k["packets"], k["events"], k["unresolved"], k["drops"], k["errors"], "on" if d["crypto"] else "off (python3-cryptography missing)"))
+        except Exception:
+            print("counters: (the control socket did not answer)")
+    print("log     : %s  %d day file(s), %.1f KiB" % (LOGDIR, len(files), size / 1024))
+    if files:
+        n = sum(1 for _ in open(os.path.join(LOGDIR, files[-1]), "rb"))
+        print("latest  : %s, %d events" % (files[-1], n))
+    if not files and not os.path.isdir(LOGDIR):
+        print("          (the log directory does not exist yet: the monitor was never started)")
+    elif files and not os.access(os.path.join(LOGDIR, files[-1]), os.R_OK):
+        print("          you cannot read the log: add yourself to the adm group, or use sudo")
+
+# ------------------------------------------------------------------ rendering
+
+def best_name(e, flows):
+    f = flows.get(e.get("flow"))
+    if f:
+        if f.get("ech"):
+            return f.get("sni"), "ech"
+        if f.get("sni"):
+            return f["sni"], "sni"
+        if f.get("host"):
+            return f["host"], "http"
+    if e.get("name"):
+        return e["name"], "dns"
+    return None, None
+
+
+def build_flows(events):
+    flows = {}
+    for e in events:
+        if e.get("ev") == "tls":
+            flows.setdefault(e["flow"], {}).update(sni=e.get("sni"), ech=e.get("ech"), quic=e.get("quic"))
+        elif e.get("ev") == "http":
+            flows.setdefault(e["flow"], {}).update(host=e.get("host"), url=e.get("url"))
+    return flows
+
+
+def pname(e):
+    p = e.get("proc")
+    if p:
+        return "%s(%d)" % (p["name"], p["pid"])
+    return "?" + (("(uid %s)" % e["user"]) if e.get("user") else "")
+
+
+def fmt_event(e, flows=None):
+    t = c("2", hms(e["ts"]))
+    ev = e.get("ev")
+    if ev == "dns_query":
+        return "%s %-22s DNS?  %s %s  -> %s [%s]" % (t, pname(e), e["qname"], e["qtype"], e["resolver"], e["layer"])
+    if ev == "dns_answer":
+        ans = ", ".join(a["data"] or "" for a in e["answers"] if a["type"] in ("A", "AAAA", "HTTPS", "SVCB", "PTR", "MX", "TXT"))[:90]
+        return "%s %-22s DNS=   %s %s  %s  %s" % (t, pname(e), e["qname"], e["qtype"], e["rcode"] if not ans else ans,
+                                                  "(%.0f ms)" % e["latency_ms"] if e.get("latency_ms") else "")
+    if ev == "conn":
+        nm = ("  " + e["name"]) if e.get("name") else ("  " + c("1;33", "no name") if e.get("scope") == "wan" else "")
+        pre = " (open before start)" if e.get("preexisting") else ""
+        dst = ("[%s]" % e["dst"]) if ":" in e["dst"] else e["dst"]
+        dp = ":%s" % e["dport"] if e.get("dport") else ""
+        return "%s %-22s CONN  %s %s%s%s  [%s]%s" % (t, pname(e), e["proto"], dst, dp, nm, e.get("scope", ""), pre)
+    if ev == "tls":
+        what = c("1;33", "ECH, name hidden (outer %s)" % e.get("sni")) if e.get("ech") else (e.get("sni") or "no server name")
+        return "%s %-22s %s  %s %s" % (t, pname(e), "QUIC " if e.get("quic") else "TLS  ", what, ",".join(e.get("alpn") or []))
+    if ev == "http":
+        return "%s %-22s HTTP  %s %s" % (t, pname(e), e["method"], e["url"])
+    if ev == "mark":
+        return c("1;36", "%s ==== MARK: %s (%s)" % (hms(e["ts"]), e["text"], e.get("user", "")))
+    if ev in ("start", "stop"):
+        return c("2", "%s ---- monitor %s" % (hms(e["ts"]), ev))
+    if ev == "stats":
+        return c("2", "%s ---- stats: %d packets, %d dropped" % (hms(e["ts"]), e["packets"], e["drops"]))
+    return c("2", "%s ---- %s" % (hms(e["ts"]), ev))
+
+
+def shown_in_live(e, show_all, local):
+    if show_all:
+        return True
+    ev = e.get("ev")
+    if ev in ("mark", "start", "stop", "error"):
+        return True
+    if ev == "stats":
+        return False
+    if not local and (e.get("scope") == "loopback"):
+        return False
+    nm = e.get("qname") or e.get("name") or e.get("sni") or e.get("host")
+    return not (nm and nw.name_matches(nm, CFG["quiet"]))
+
+# ------------------------------------------------------------------ tail
+
+def cmd_tail(a):
+    n, show_all, local, raw = 15, "--all" in a, "--local" in a or "--all" in a, "--raw" in a
+    if "-n" in a:
+        n = int(a[a.index("-n") + 1])
+    if not os.path.isdir(LOGDIR):
+        die("no log at %s (is the monitor installed and started?)" % LOGDIR)
+    flows = {}
+    day = time.strftime("%Y-%m-%d")
+    path = os.path.join(LOGDIR, day + ".jsonl")
+    last = []
+    try:
+        for ln in open(path, errors="replace"):
+            last.append(ln)
+    except OSError:
+        pass
+
+    def out(ln):
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            return
+        if e.get("ev") in ("tls", "http"):
+            flows.setdefault(e["flow"], {}).update(e)
+        if shown_in_live(e, show_all, local):
+            print(ln.rstrip() if raw else fmt_event(e, flows), flush=True)
+
+    keep = []
+    for ln in last:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if shown_in_live(e, show_all, local):
+            keep.append(ln)
+    for ln in keep[-n:]:
+        out(ln)
+    print(c("2", "---- following; Ctrl+C to stop"), file=sys.stderr)
+    fh = None
+    try:
+        while True:
+            cur = os.path.join(LOGDIR, time.strftime("%Y-%m-%d") + ".jsonl")
+            if fh is None or cur != path:
+                if fh:
+                    fh.close()
+                path = cur
+                try:
+                    fh = open(path, errors="replace")
+                    fh.seek(0, os.SEEK_END if cur == os.path.join(LOGDIR, day + ".jsonl") else 0)
+                except OSError:
+                    fh = None
+                    time.sleep(0.5)
+                    continue
+            ln = fh.readline()
+            if ln.endswith("\n"):
+                out(ln)
+            else:
+                if ln:
+                    fh.seek(-len(ln.encode()), os.SEEK_CUR)
+                time.sleep(0.25)
+    except KeyboardInterrupt:
+        pass
+
+# ------------------------------------------------------------------ report
+
+def get_range(a):
+    load = lambda: nw.read_events(LOGDIR)
+    since, until = 0.0, None
+    try:
+        if "--since" in a:
+            since = nw.parse_when(a[a.index("--since") + 1], load)
+        else:
+            since = time.time() - 86400
+        if "--until" in a:
+            until = nw.parse_when(a[a.index("--until") + 1], load)
+    except (ValueError, IndexError) as ex:
+        die(str(ex))
+    return since, until
+
+
+def coverage(since, until):
+    """Intervals of the period in which the monitor ran, from its start/stop events
+    (read from a week before the period, so a monitor started earlier counts)."""
+    ivs, cur, lastts = [], None, since
+    for e in nw.read_events(LOGDIR, since - 7 * 86400):
+        if e["ev"] == "start":
+            cur = e["ts"]
+        elif e["ev"] == "stop" and cur is not None:
+            ivs.append((cur, e["ts"]))
+            cur = None
+        lastts = e["ts"]
+    if cur is not None:
+        live = sysctl("is-active", UNIT).stdout.strip() == "active"
+        ivs.append((cur, time.time() if live else lastts))
+    end = until or time.time()
+    return [(max(a, since), min(b, end)) for a, b in ivs if b > since and a < end]
+
+
+def flag_for(name, scope, how, expect):
+    f = []
+    if how == "ech":
+        f.append("ECH: name hidden")
+    elif name is None:
+        if scope == "wan":
+            f.append("BARE IP")
+    elif not nw.name_matches(name, expect):
+        f.append("? not in expect")
+    return f
+
+
+def cmd_report(a):
+    since, until = get_range(a)
+    by = a[a.index("--by") + 1] if "--by" in a else "process"
+    if by not in ("process", "domain", "ip"):
+        die("--by is process, domain or ip")
+    local = "--local" in a
+    if not os.path.isdir(LOGDIR):
+        die("no log at %s" % LOGDIR)
+    evs = list(nw.read_events(LOGDIR, since, until))
+    if not evs:
+        print("No events from %s on. Is the monitor on? (carbonian-netwatch status)" % stamp(since))
+        return
+    flows = build_flows(evs)
+    expect = CFG["expect"] or ["debian.org", "carbonian.org", "pool.ntp.org"]
+    marks = [e for e in evs if e["ev"] == "mark"]
+    first, lastts = evs[0]["ts"], evs[-1]["ts"]
+    print(c("1", "Network egress report") + "  %s  to  %s   (%s)" % (stamp(max(since, first)), stamp(until or lastts), span((until or lastts) - max(since, first))))
+    cov = coverage(since, until)
+    total = (until or time.time()) - since
+    ran = sum(b - a_ for a_, b in cov)
+    gaps = total - ran > 60
+    print("Monitor ran %s of the %s asked%s." % (span(ran), span(total), "; it was OFF for the rest: nothing is known about that time (" + ", ".join("%s-%s" % (hms(a_), hms(b)) for a_, b in cov) + " covered)" if gaps else ""))
+    for m in marks:
+        print("  mark %s  %s" % (stamp(m["ts"]), m["text"]))
+    drops = sum(e.get("drops", 0) for e in evs if e["ev"] == "stats")
+    unres = [e for e in evs if e["ev"] == "conn" and e.get("proc") is None and not e.get("preexisting")]
+    print("Events: %d  (process unresolved for %d connections; %d packets dropped by the capture buffer)\n" % (len(evs), len(unres), drops))
+
+    rows = collections.defaultdict(lambda: {"dns": collections.defaultdict(lambda: [0, 0, 0, None]),
+                                            "conn": collections.defaultdict(lambda: [0, 0, 0, None]), "cmd": None, "first": 1e18, "last": 0, "http": []})
+
+    def key_of(e):
+        if by == "process":
+            p = e.get("proc")
+            return ("%s [%s]" % (p["name"], p["user"])) if p else "(process not resolved)"
+        return None
+
+    def bump(d, k, ts, extra=None):
+        v = d[k]
+        v[0] += 1
+        v[1] = v[1] or ts
+        v[2] = ts
+        if extra:
+            v[3] = extra
+
+    for e in evs:
+        ev = e["ev"]
+        if ev == "dns_query":
+            if by == "process":
+                k = key_of(e)
+            elif by == "domain":
+                k = e["qname"]
+            else:
+                continue
+            r = rows[k]
+            bump(r["dns"], (e["qname"], e["qtype"], e["layer"], pname_only(e)), e["ts"])
+        elif ev == "conn":
+            if e.get("scope") == "loopback" and not local:
+                continue
+            name, how = best_name(e, flows)
+            if by == "process":
+                k = key_of(e)
+            elif by == "domain":
+                k = name or e["dst"]
+            else:
+                k = e["dst"]
+            r = rows[k]
+            f = flows.get(e.get("flow"), {})
+            bump(r["conn"], (name, e["dst"], e.get("dport"), e["proto"], e.get("scope"), how, "preexisting" if e.get("preexisting") else ""), e["ts"], f.get("url"))
+            if e.get("proc") and not r["cmd"]:
+                r["cmd"] = e["proc"]["cmd"]
+        else:
+            continue
+        r["first"] = min(r["first"], e["ts"])
+        r["last"] = max(r["last"], e["ts"])
+        if e.get("proc") and not r["cmd"]:
+            r["cmd"] = e["proc"]["cmd"]
+
+    flagged = 0
+    for k in sorted(rows, key=lambda x: -rows[x]["first"] if False else rows[x]["first"]):
+        r = rows[k]
+        print(c("1", k) + c("2", "   %s - %s" % (hms(r["first"]), hms(r["last"]))))
+        if r["cmd"] and by == "process":
+            print("    cmd: " + r["cmd"][:160])
+        for (qn, qt, layer, who), v in sorted(r["dns"].items(), key=lambda kv: kv[1][1]):
+            extra = "" if by == "process" else "  by " + who
+            print("    DNS   %-44s %-5s x%-3d %s %s%s" % (qn, qt, v[0], hms(v[1]), c("2", "[" + layer + "]"), extra))
+        for (name, dst, dport, proto, scope, how, pre), v in sorted(r["conn"].items(), key=lambda kv: kv[1][1]):
+            fl = flag_for(name, scope, how, expect)
+            if scope in ("lan", "multicast", "loopback") and not name and "BARE IP" in fl:
+                fl = []
+            if dport in (853,) and not name:
+                fl.append("DNS over TLS: names hidden")
+            if how is None and dport == 443 and proto == "udp" and scope == "wan":
+                fl.append("QUIC, name unknown")
+            elif how is None and dport == 443 and scope == "wan" and "BARE IP" in fl:
+                fl.append("encrypted, name unknown")
+            label = "%s (%s)" % (name, dst) if name else dst
+            if name and how == "dns":
+                label += " ~"
+            line = "    CONN  %-60s %s/%s x%-3d %s%s" % (label[:60], proto, dport, v[0], hms(v[1]), "  (open before start)" if pre else "")
+            if v[3]:
+                line += "\n          url: " + v[3]
+            if fl:
+                flagged += 1
+                line += "   " + c("1;33", "<< " + "; ".join(fl))
+            print(line)
+        print()
+    print("Legend: '~' = name guessed from an earlier DNS answer (shared addresses can mislead); no mark = server name seen in TLS/HTTP.")
+    print("'? not in expect' = a name that is not in the `expect` list of netwatch.conf (now: %s)." % ", ".join(expect))
+    print("%d line(s) flagged. Loopback traffic is hidden (use --local).\n" % flagged)
+    print(c("1", "What this monitor cannot see:"))
+    for b in nw.BLIND_SPOTS:
+        print("  - " + b)
+
+
+def pname_only(e):
+    p = e.get("proc")
+    return p["name"] if p else "?"
+
+# ------------------------------------------------------------------ mark / export
+
+def cmd_mark(a):
+    if not a:
+        die("mark needs a text")
+    try:
+        r = ctl_socket("mark " + " ".join(a))
+    except OSError as ex:
+        die("the monitor is not running or the socket is not readable (%s). Start it first: carbonian-netwatch start" % ex)
+    if r != "ok":
+        die(r)
+    print("marked")
+
+
+def cmd_export(a):
+    since, until = get_range(a)
+    evs = list(nw.read_events(LOGDIR, since, until))
+    doc = {"tool": "carbonian-netwatch", "generated": stamp(time.time()), "host": socket.gethostname(),
+           "since": since, "until": until, "count": len(evs), "events": evs}
+    text = json.dumps(doc, indent=1, ensure_ascii=False)
+    if "-o" in a:
+        p = a[a.index("-o") + 1]
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text + "\n")
+        print("%d events written to %s" % (len(evs), p))
+    else:
+        print(text)
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help", "help"):
+        print(USAGE)
+        return
+    cmds = {"start": cmd_start, "stop": cmd_stop, "status": cmd_status, "tail": cmd_tail,
+            "report": cmd_report, "mark": cmd_mark, "export": cmd_export}
+    if a[0] not in cmds:
+        die("unknown command %r\n%s" % (a[0], USAGE))
+    try:
+        cmds[a[0]](a[1:])
+    except BrokenPipeError:
+        pass
+    except PermissionError as ex:
+        die("cannot read the log (%s): be in the adm group, or run with sudo" % ex)
+
+
+if __name__ == "__main__":
+    main()

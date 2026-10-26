@@ -1,0 +1,114 @@
+.TH CARBONIAN-NETWATCH 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-netwatch \- start, stop and read the network\-egress monitor
+.SH SYNOPSIS
+.B carbonian\-netwatch
+.I COMMAND
+[\fIoptions\fR]
+.SH DESCRIPTION
+The monitor (\fBcarbonian\-netwatchd\fR(8)) watches what this machine sends to the network and writes it to
+a local log: every DNS name asked, every new outgoing connection with the process that made it, the server
+name of TLS and QUIC, and the request line and Host of plain HTTP. It exists to answer one question with
+proof: what does the system try to reach when no browser is running.
+.PP
+This command only starts and stops the service and reads local files (the log, the control socket,
+systemctl). It makes no network request and never sends anything anywhere.
+.PP
+Reading the log needs the group
+.B adm
+(the first user has it). Start and stop use
+.BR sudo (8).
+.SH COMMANDS
+.TP
+.B start
+Start the service now. It does not enable it at boot (that is
+.BR "systemctl enable carbonian\-netwatch" ,
+the user's choice).
+.TP
+.B stop
+Stop it. Nothing is left behind: the monitor adds no firewall rule and no interface.
+.TP
+.B status
+Whether it is on, since when, whether it starts at boot, its counters (packets, events, processes it could
+not name, packets the capture buffer dropped) and the size of the log.
+.TP
+\fBtail\fR [\fB\-n\fR \fIN\fR] [\fB\-\-all\fR] [\fB\-\-local\fR] [\fB\-\-raw\fR]
+Show the last N events (15) and follow the log live, one line each: time, process and pid, what.
+.B DNS?
+is a query,
+.B DNS=
+its answer,
+.B CONN
+a new connection,
+.B TLS
+and
+.B QUIC
+the server name,
+.B HTTP
+a request line. Names in the
+.B quiet
+list of netwatch.conf and loopback traffic are hidden;
+.B \-\-all
+shows everything,
+.B \-\-local
+adds loopback only,
+.B \-\-raw
+prints the JSON lines.
+.TP
+\fBreport\fR [\fB\-\-since\fR \fIWHEN\fR] [\fB\-\-until\fR \fIWHEN\fR] [\fB\-\-by\fR \fBprocess\fR|\fBdomain\fR|\fBip\fR] [\fB\-\-local\fR]
+A summary of the period (the last 24 hours by default): for each process (or name, or address) the names it
+asked, the connections it made with counts and first times, and flags:
+.B BARE IP
+(a connection to a public address for which no name was ever seen),
+.B ? not in expect
+(a name outside the \fBexpect\fR list),
+.B ECH
+(the server name is encrypted),
+.B encrypted, name unknown
+(port 443 or 853 with no visible name). A name marked
+.B ~
+was guessed from an earlier DNS answer; one without it was read in TLS or HTTP. The report lists the
+marks in the period, how long the monitor ran in it, and ends with the monitor's blind spots.
+.TP
+\fBmark\fR \fITEXT\fR
+Write a marker line in the log ("browser closed here"). Needs the monitor to be running.
+.TP
+\fBexport\fR [\fB\-\-since\fR \fIWHEN\fR] [\fB\-\-until\fR \fIWHEN\fR] [\fB\-o\fR \fIFILE\fR]
+The period as one JSON document (to standard output, or to FILE with mode 600).
+.SH WHEN
+.B 2h
+.BR 30m
+.BR 1d
+(that long ago),
+.B 2026\-10\-25
+.BR "\(dq2026\-10\-25 14:30\(dq" ,
+.B 14:30
+(today),
+.B mark
+(the last marker) and
+.BI mark: TEXT
+(the last marker whose text contains TEXT, such as
+.BR "mark:baseline start" ).
+.SH FILES
+.TP
+.I /var/log/carbonian\-netwatch/YYYY\-MM\-DD.jsonl
+The log, one JSON object per line, mode 640 root:adm.
+.TP
+.I /etc/carbonian/netwatch.conf
+.TQ
+.I ~/.config/carbonian/netwatch.conf
+.TP
+.I /run/carbonian\-netwatch/control.sock
+.SH EXAMPLES
+.nf
+carbonian\-netwatch start
+carbonian\-netwatch mark "baseline start"
+carbonian\-netwatch tail
+carbonian\-netwatch report \-\-since "mark:baseline start"
+carbonian\-netwatch report \-\-since 2h \-\-by domain
+carbonian\-netwatch export \-\-since 1d \-o ~/netwatch.json
+.fi
+.SH SEE ALSO
+.BR carbonian\-netwatchd (8),
+.BR netwatch.conf (5),
+.BR carbonian (7)

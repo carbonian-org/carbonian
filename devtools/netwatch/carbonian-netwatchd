@@ -1,0 +1,515 @@
+#!/usr/bin/python3
+"""carbonian-netwatchd: watches what leaves this machine and writes a local log.
+
+It only observes: one AF_PACKET capture socket (read only) and a local control socket.
+It opens no connection, changes no firewall, resolver or interface, and never reads
+packet payloads beyond the DNS message, the TLS server name, the HTTP request line and
+Host header, and a QUIC Initial's server name. See carbonian-netwatchd(8).
+"""
+import errno
+import grp
+import ipaddress
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import netwatchlib as nw  # noqa: E402
+
+ETH_P_ALL = 3
+PACKET_HOST, PACKET_OUTGOING = 0, 4
+SOL_PACKET, PACKET_STATISTICS = 263, 6
+SYN, ACK = 0x02, 0x10
+DNS_PORTS = (53, 5353, 5355)
+FLOW_TTL, UDP_TTL = 180, 120
+RESOLVERS = ("systemd-resolve", "dnsmasq", "unbound", "named", "stubby", "dnscrypt-proxy", "pdnsd", "knot-resolver")
+
+
+def scope_of(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return "wan"
+    if a.is_loopback:
+        return "loopback"
+    if a.is_multicast or str(a) == "255.255.255.255" or str(a).endswith(".255") and a.is_private:
+        return "multicast"
+    if a.is_private or a.is_link_local:
+        return "lan"
+    return "wan"
+
+
+class Writer:
+    def __init__(self, logdir):
+        self.dir = logdir
+        self.lock = threading.Lock()
+        self.day = None
+        self.fd = None
+        try:
+            self.gid = grp.getgrnam("adm").gr_gid
+        except KeyError:
+            self.gid = 0
+        os.makedirs(logdir, exist_ok=True)
+        os.chown(logdir, 0, self.gid)
+        os.chmod(logdir, 0o750)
+
+    def write(self, ev):
+        line = (json.dumps(ev, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+        with self.lock:
+            day = time.strftime("%Y-%m-%d", time.localtime(ev["ts"]))
+            if day != self.day or self.fd is None:
+                if self.fd is not None:
+                    os.close(self.fd)
+                path = os.path.join(self.dir, day + ".jsonl")
+                self.fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+                os.fchown(self.fd, 0, self.gid)
+                os.fchmod(self.fd, 0o640)
+                self.day = day
+            os.write(self.fd, line)
+
+    def purge(self, keep):
+        cut = time.time() - keep
+        for f in nw.log_files(self.dir):
+            p = os.path.join(self.dir, f)
+            try:
+                if os.stat(p).st_mtime < cut and f[:10] != time.strftime("%Y-%m-%d"):
+                    os.unlink(p)
+            except OSError:
+                pass
+
+
+class Monitor:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.w = Writer(cfg["log-dir"])
+        self.names = {}      # ip -> (name, expires, source)
+        self.pending = {}    # dns query key -> (proc, t, qname)
+        self.flows = {}      # tcp flow key -> dict
+        self.udp = {}        # udp endpoint key -> dict
+        self.other = {}      # other protocols
+        self.sockcache = {}  # (proto, ip, port) -> (proc, uid, t)
+        self.count = {"packets": 0, "events": 0, "errors": 0, "unresolved": 0, "drops": 0}
+        self.since = time.time()
+        self.err_t = 0
+        self.stop = threading.Event()
+
+    # ---- output
+    def emit(self, ev, **kw):
+        ev.update(kw)
+        now = time.time()
+        ev["ts"] = round(now, 3)
+        ev["time"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now)) + ".%03d" % int(now % 1 * 1000) + time.strftime("%z")
+        d = {"ts": ev.pop("ts"), "time": ev.pop("time")}
+        d.update(ev)
+        self.w.write(d)
+        self.count["events"] += 1
+
+    # ---- attribution
+    def attribute(self, proto, ver, src, sport, dst, dport, cache_s=0.0):
+        key = (proto, src, sport)
+        c = self.sockcache.get(key)
+        if c and time.time() - c[2] < cache_s:
+            return c[0], c[1]
+        sk = nw.find_socket(proto, ver, src, sport, dst, dport)
+        proc, uid = None, None
+        if sk:
+            uid = sk[1]
+            pid = nw.pid_for_inode(sk[0])
+            if pid:
+                proc = nw.proc_info(pid)
+        if proc is None:
+            self.count["unresolved"] += 1
+        if cache_s:
+            self.sockcache[key] = (proc, uid, time.time())
+        return proc, uid
+
+    def proc_fields(self, proc, uid):
+        if proc:
+            return {"proc": proc}
+        d = {"proc": None, "attrib": "unresolved"}
+        if uid is not None:
+            d["uid"] = uid
+            d["user"] = nw.user_name(uid)
+        return d
+
+    # ---- name table
+    def learn(self, ip, name, ttl, src):
+        self.names[ip] = (name, time.time() + max(ttl, 60) + 600, src)
+
+    def name_of(self, ip):
+        v = self.names.get(ip)
+        if v and v[1] > time.time():
+            return v[0], v[2]
+        return None, None
+
+    # ---- packet entry
+    def handle(self, data, ifname, pkttype):
+        self.count["packets"] += 1
+        p = nw.parse_packet(data)
+        if p is None:
+            return
+        lo = ifname == "lo"
+        if pkttype == PACKET_OUTGOING:
+            self.outgoing(p, ifname, lo)
+        elif pkttype == PACKET_HOST and not lo:
+            if p.proto in ("udp", "tcp") and p.sport in DNS_PORTS and p.payload:
+                self.dns(p, ifname, incoming=True)
+
+    def outgoing(self, p, ifname, lo):
+        if p.proto == "tcp":
+            self.tcp(p, ifname, lo)
+        elif p.proto == "udp":
+            self.udp_out(p, ifname, lo)
+        elif p.proto in ("icmp", "icmp6", "igmp", "sctp", "gre", "esp") or p.proto.isdigit():
+            k = (p.proto, p.dst)
+            now = time.time()
+            if now - self.other.get(k, 0) > 60:
+                if p.proto == "icmp6" and p.icmp and p.icmp[0] in (133, 134, 135, 136, 143):
+                    return  # neighbour and router chatter, link-local
+                if p.proto == "igmp":
+                    return
+                self.other[k] = now
+                self.conn(p, ifname, lo, None)
+
+    # ---- connections
+    def conn(self, p, ifname, lo, flow, extra=None):
+        proc, uid = None, None
+        if p.proto in ("tcp", "udp"):
+            proc, uid = self.attribute(p.proto, p.ver, p.src, p.sport, p.dst, p.dport)
+        name, nsrc = self.name_of(p.dst)
+        ev = {"ev": "conn", "proto": p.proto, "iface": ifname, "src": p.src, "sport": p.sport,
+              "dst": p.dst, "dport": p.dport, "scope": "loopback" if lo else scope_of(p.dst),
+              "name": name, "name_src": nsrc, "flow": flow}
+        if p.icmp:
+            ev["icmp"] = list(p.icmp)
+        ev.update(self.proc_fields(proc, uid))
+        if extra:
+            ev.update(extra)
+        self.emit(ev)
+        return proc
+
+    def tcp(self, p, ifname, lo):
+        key = (p.src, p.sport, p.dst, p.dport)
+        now = time.time()
+        fl = self.flows.get(key)
+        if p.flags & SYN and not p.flags & ACK:
+            fid = "tcp %s:%s>%s:%s" % (p.src, p.sport, p.dst, p.dport)
+            if fl and now - fl["t"] < 2:
+                return  # SYN retransmission
+            proc = self.conn(p, ifname, lo, fid)
+            self.flows[key] = {"id": fid, "t": now, "proc": proc, "seen": 0}
+            return
+        if not p.payload:
+            return
+        if fl is None:
+            # the SYN was missed (started later, or a flow seen only from here on)
+            if not (p.payload[:1] == b"\x16" or p.payload.startswith(nw.HTTP_METHODS)):
+                return
+            fid = "tcp %s:%s>%s:%s" % (p.src, p.sport, p.dst, p.dport)
+            proc, _ = self.attribute("tcp", p.ver, p.src, p.sport, p.dst, p.dport)
+            fl = self.flows[key] = {"id": fid, "t": now, "proc": proc, "seen": 0, "late": True}
+        if fl["seen"] >= 3:
+            return
+        fl["seen"] += 1
+        fl["t"] = now
+        base = {"iface": ifname, "dst": p.dst, "dport": p.dport, "flow": fl["id"], "proc": fl["proc"]}
+        if p.dport == 53:
+            self.dns(p, ifname, incoming=False)
+            return
+        ch = nw.parse_client_hello(p.payload)
+        if ch:
+            fl["seen"] = 3
+            self.emit({"ev": "tls", **base, "sni": ch["sni"], "alpn": ch["alpn"], "ech": ch["ech"],
+                       "note": "encrypted ClientHello: the real name is hidden" if ch["ech"] else None})
+            return
+        h = nw.parse_http_request(p.payload)
+        if h:
+            fl["seen"] = 3
+            self.emit({"ev": "http", **base, **h})
+
+    def udp_out(self, p, ifname, lo):
+        if p.dport in DNS_PORTS or (p.sport in DNS_PORTS and p.payload):
+            if self.dns(p, ifname, incoming=False):
+                return
+        now = time.time()
+        key = (p.src, p.sport, p.dst, p.dport)
+        e = self.udp.get(key)
+        if e is None or now - e["t"] > UDP_TTL:
+            fid = "udp %s:%s>%s:%s" % (p.src, p.sport, p.dst, p.dport)
+            proc = self.conn(p, ifname, lo, fid)
+            e = self.udp[key] = {"id": fid, "t": now, "proc": proc, "seen": 0}
+        e["t"] = now
+        if p.payload and e["seen"] < 3 and p.dport not in DNS_PORTS and len(p.payload) >= 100:
+            q = nw.parse_quic_initial(p.payload)
+            if q is not None:
+                e["seen"] = 3
+                self.emit({"ev": "tls", "quic": True, "iface": ifname, "dst": p.dst, "dport": p.dport, "flow": e["id"],
+                           "proc": e["proc"], "sni": q["sni"], "alpn": q["alpn"], "ech": q["ech"]})
+            elif p.payload[0] & 0x80:
+                e["seen"] += 1
+
+    # ---- DNS
+    def dns(self, p, ifname, incoming):
+        data = p.payload
+        transport = {53: "udp53", 5353: "mdns", 5355: "llmnr"}.get(p.dport if not incoming else p.sport, "udp53")
+        if p.proto == "tcp":
+            if len(data) < 14:
+                return False
+            n = struct.unpack_from(">H", data, 0)[0]
+            if n > len(data) - 2:
+                return False
+            data, transport = data[2:2 + n], "tcp53"
+        m = nw.parse_dns(data)
+        if m is None or not m["questions"]:
+            return False
+        qname, qtype = m["questions"][0]
+        now = time.time()
+        if incoming and not m["qr"]:
+            return False  # somebody else's multicast question
+        if not m["qr"]:
+            lo = ifname == "lo"
+            proc, uid = self.attribute("udp" if p.proto == "udp" else "tcp", p.ver, p.src, p.sport, p.dst, p.dport, cache_s=1.0)
+            key = (p.src, p.sport, p.dst, m["id"], qname, qtype)
+            self.pending[key] = (proc, uid, now)
+            layer = "app->stub" if lo else ("forwarded" if proc and proc["name"].startswith(RESOLVERS) else "to-network")
+            self.emit({"ev": "dns_query", "iface": ifname, "transport": transport, "layer": layer,
+                       "qname": qname, "qtype": qtype, "questions": [list(x) for x in m["questions"]],
+                       "resolver": p.dst, "client": "%s:%s" % (p.src, p.sport), **self.proc_fields(proc, uid)})
+            return True
+        key = (p.dst, p.dport, p.src, m["id"], qname, qtype)
+        pend = self.pending.pop(key, None)
+        if incoming and transport in ("mdns", "llmnr") and not pend:
+            return True  # a neighbour's multicast answer to somebody else's question
+        proc, uid, t0 = pend if pend else (None, None, None)
+        for a in m["answers"]:
+            if a["type"] in ("A", "AAAA") and a["data"]:
+                self.learn(a["data"], qname, a["ttl"], "dns")
+            for h in a.get("hints", []):
+                self.learn(h, qname, a["ttl"], "dns")
+        lo = ifname == "lo"
+        ev = {"ev": "dns_answer", "iface": ifname, "transport": transport,
+              "layer": "stub->app" if lo else "from-network", "qname": qname, "qtype": qtype, "rcode": m["rcode"],
+              "answers": [{"type": a["type"], "data": a["data"], "ttl": a["ttl"]} for a in m["answers"]][:40],
+              "resolver": p.src, "latency_ms": round((now - t0) * 1000, 1) if t0 else None}
+        if pend:
+            ev.update(self.proc_fields(proc, uid))
+        else:
+            ev["proc"] = None
+        self.emit(ev)
+        return True
+
+    # ---- housekeeping
+    def tidy(self):
+        now = time.time()
+        for tbl, ttl in ((self.flows, FLOW_TTL), (self.udp, UDP_TTL), (self.sockcache, 5)):
+            for k in [k for k, v in tbl.items() if now - (v["t"] if isinstance(v, dict) else v[2]) > ttl]:
+                del tbl[k]
+        for k in [k for k, v in self.pending.items() if now - v[2] > 30]:
+            del self.pending[k]
+        for k in [k for k, v in self.names.items() if v[1] < now]:
+            del self.names[k]
+        for k in [k for k, v in self.other.items() if now - v > 120]:
+            del self.other[k]
+
+    def snapshot(self):
+        """Connections already open when the monitor starts, once, marked preexisting."""
+        inodes = {}
+        for n in ("tcp", "tcp6"):
+            try:
+                f = open("/proc/net/" + n)
+            except OSError:
+                continue
+            with f:
+                next(f, None)
+                for ln in f:
+                    p = ln.split()
+                    if len(p) > 9 and p[3] == "01":
+                        rip = nw._hex_ip(p[2].split(":")[0])
+                        if scope_of(rip) == "loopback":
+                            continue
+                        inodes[int(p[9])] = (nw._hex_ip(p[1].split(":")[0]), int(p[1].split(":")[1], 16), rip,
+                                             int(p[2].split(":")[1], 16), int(p[7]))
+        if not inodes:
+            return
+        found = {}
+        for pid in [x for x in os.listdir("/proc") if x.isdigit()]:
+            try:
+                for fd in os.listdir("/proc/%s/fd" % pid):
+                    try:
+                        t = os.readlink("/proc/%s/fd/%s" % (pid, fd))
+                    except OSError:
+                        continue
+                    if t.startswith("socket:["):
+                        i = int(t[8:-1])
+                        if i in inodes and i not in found:
+                            found[i] = int(pid)
+            except OSError:
+                pass
+        for i, (ls, lp, rs, rp, uid) in list(inodes.items())[:500]:
+            proc = nw.proc_info(found[i]) if i in found else None
+            name, nsrc = self.name_of(rs)
+            ev = {"ev": "conn", "proto": "tcp", "preexisting": True, "src": ls, "sport": lp, "dst": rs, "dport": rp,
+                  "scope": scope_of(rs), "name": name, "name_src": nsrc}
+            ev.update(self.proc_fields(proc, uid))
+            self.emit(ev)
+
+    def stats(self, socks):
+        drops = 0
+        for s in socks:
+            try:
+                tp = struct.unpack("II", s.getsockopt(SOL_PACKET, PACKET_STATISTICS, 8))
+                drops += tp[1]
+            except OSError:
+                pass
+        self.count["drops"] += drops
+        self.emit({"ev": "stats", **self.count, "uptime_s": int(time.time() - self.since)})
+
+# ---- control socket
+
+def control_server(mon, path):
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    try:
+        gid = grp.getgrnam("adm").gr_gid
+    except KeyError:
+        gid = 0
+    os.chown(path, 0, gid)
+    os.chmod(path, 0o660)
+    srv.listen(4)
+    srv.settimeout(1.0)
+    while not mon.stop.is_set():
+        try:
+            c, _ = srv.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        try:
+            c.settimeout(2.0)
+            cred = c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            uid = struct.unpack("3i", cred)[1]
+            line = c.recv(4096).decode("utf-8", "replace").strip()
+            if line.startswith("mark "):
+                text = re.sub(r"[\x00-\x1f]", " ", line[5:])[:500]
+                mon.emit({"ev": "mark", "text": text, "uid": uid, "user": nw.user_name(uid)})
+                c.sendall(b"ok\n")
+            elif line == "status":
+                c.sendall((json.dumps({"pid": os.getpid(), "since": mon.since, "count": mon.count,
+                                       "ifaces": mon.ifaces, "crypto": nw.HAVE_CRYPTO}) + "\n").encode())
+            else:
+                c.sendall(b"error unknown command\n")
+        except Exception:
+            pass
+        finally:
+            c.close()
+    srv.close()
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+# ---- capture
+
+def open_sockets(cfg):
+    socks = {}
+    ifs = os.listdir("/sys/class/net")
+    want = cfg["interfaces"]
+    if want == ["all"]:
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+        return {"*": s}
+    names = [i for i in want if i in ifs]
+    if cfg["loopback"] and "lo" not in names:
+        names.append("lo")
+    for n in names:
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        s.bind((n, 0))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+        socks[n] = s
+    return socks
+
+
+def main():
+    cfg = nw.load_conf(user=False)
+    mon = Monitor(cfg)
+    mon.ifaces = cfg["interfaces"]
+    socks = open_sockets(cfg)
+    signal.signal(signal.SIGTERM, lambda *a: mon.stop.set())
+    signal.signal(signal.SIGINT, lambda *a: mon.stop.set())
+    mon.emit({"ev": "start", "pid": os.getpid(), "interfaces": cfg["interfaces"], "loopback": cfg["loopback"],
+              "quic_sni": nw.HAVE_CRYPTO, "version": 1})
+    mon.w.purge(cfg["keep"])
+    t = threading.Thread(target=control_server, args=(mon, nw.SOCK_PATH), daemon=True)
+    t.start()
+    try:
+        mon.snapshot()
+    except Exception:
+        pass
+    last_tidy = last_stats = last_purge = last_scan = time.time()
+    while not mon.stop.is_set():
+        try:
+            r, _, _ = select.select(list(socks.values()), [], [], 1.0)
+        except InterruptedError:
+            continue
+        for s in r:
+            for _ in range(512):
+                try:
+                    data, addr = s.recvfrom(65535, socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    break
+                except OSError as e:
+                    if e.errno == errno.ENETDOWN:
+                        break
+                    raise
+                if not cfg["loopback"] and addr[0] == "lo":
+                    continue
+                try:
+                    mon.handle(data, addr[0], addr[2])
+                except Exception as e:  # a bad packet must never stop the monitor
+                    mon.count["errors"] += 1
+                    if time.time() - mon.err_t > 60:
+                        mon.err_t = time.time()
+                        mon.emit({"ev": "error", "kind": type(e).__name__, "where": "packet"})
+        now = time.time()
+        if now - last_tidy > 30:
+            last_tidy = now
+            mon.tidy()
+        if now - last_stats > 300:
+            last_stats = now
+            mon.stats(socks.values())
+        if now - last_purge > 86400:
+            last_purge = now
+            mon.w.purge(cfg["keep"])
+        if now - last_scan > 15 and cfg["interfaces"] != ["all"]:
+            last_scan = now
+            have = {k for k in socks}
+            for n in cfg["interfaces"]:
+                if n not in have and n in os.listdir("/sys/class/net"):
+                    try:
+                        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+                        s.bind((n, 0))
+                        socks[n] = s
+                    except OSError:
+                        pass
+    mon.stats(socks.values())
+    mon.emit({"ev": "stop", "pid": os.getpid()})
+    t.join(2)
+    for s in socks.values():
+        s.close()
+
+
+if __name__ == "__main__":
+    main()
