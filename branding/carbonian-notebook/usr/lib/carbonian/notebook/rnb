@@ -26,6 +26,10 @@ python3 -I - "$dir/$name" "$tmp" <<'PY'
 import json, sys
 RUNNER = r"""
 .TMP <- "@TMP@"
+# the palette of now, made for this run (carbonian_ggplot.py): the notebook follows a palette change at its next run,
+# as the Python ones do; a notebook or ~/.Rprofile that loaded the palette already keeps its own
+if (!exists("carbonian") && file.exists(file.path(.TMP, "palette.R")))
+  tryCatch(source(file.path(.TMP, "palette.R")), error = function(e) NULL)
 .titles <- readLines(file.path(.TMP, "titles"), warn = FALSE)
 .nb_run <- function(i) {
   writeLines(paste0(i, "\t", .titles[i]), file.path(.TMP, "progress"))
@@ -55,6 +59,7 @@ open(tmp + '/titles', 'w').write('\n'.join(title(c) for c in cells) + '\\n')
 open(tmp + '/cells', 'w').write(str(len(cells)))
 open(tmp + '/run.R', 'w').write(RUNNER.replace('@TMP@', tmp))
 PY
+python3 "$here/carbonian_ggplot.py" > "$tmp/palette.R" 2>/dev/null || rm -f "$tmp/palette.R"    # the palette of now
 root=$(dirname "$dir"); work="$tmp/work"; mkdir -p "$work/$(basename "$dir")"
 for e in "$root"/*; do
     b=$(basename "$e")
