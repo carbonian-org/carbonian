@@ -1,0 +1,51 @@
+.TH TABS.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+tabs.conf \- how the tabs of the status line are named
+.SH DESCRIPTION
+The tabs of the status line are the windows of tmux.
+One \fBkey value\fR per line.
+/etc/carbonian/tabs.conf is read first, then ~/.config/carbonian/tabs.conf, which wins.
+It is read when tmux starts and at every new window, so a change takes effect at the next window;
+.B carbonian\-ctl tabs reload
+applies it at once.
+A tab renamed by hand (see below) keeps its name in every mode.
+.SH KEYS
+.TP
+.B name auto
+.TQ
+.B name process
+.TQ
+.B name directory
+.TQ
+.B name manual
+What names a tab.
+.B auto
+(the default) is the name of the directory for a shell and the name of the program for anything else.
+.B process
+is always the program, so several tabs running the same program have the same name.
+.B directory
+is always the name of the directory of the tab's pane (the project).
+.B manual
+leaves new tabs to the user: tmux does not rename them.
+Anything else is ignored.
+.SH RENAMING BY HAND
+A double click on a tab, Super+comma, Prefix+comma or
+.B carbonian\-ctl rename
+opens a prompt in the status line with the current name; Enter confirms and Esc cancels.
+A tab named like this stops following the program or the directory (tmux turns its automatic renaming off) and shows a small dot after its name (except with
+.BR "name manual" ,
+where every tab is like that).
+To give the tab back to
+.IR name ,
+run
+.B tmux set\-window\-option automatic\-rename on
+in it.
+.SH FILES
+.I /etc/carbonian/tabs.conf
+.br
+.I ~/.config/carbonian/tabs.conf
+.br
+.I /usr/lib/carbonian/tmux\-tabs
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR tmux (1)
