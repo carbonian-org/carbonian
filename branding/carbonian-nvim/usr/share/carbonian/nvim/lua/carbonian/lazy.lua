@@ -28,7 +28,14 @@ require('lazy').setup({
   checker = { enabled = false },       -- nothing phones home on its own
   change_detection = { notify = false },
   ui = ui,
-  performance = { rtp = { disabled_plugins = { 'gzip', 'tarPlugin', 'tohtml', 'tutor', 'zipPlugin' } } },
+  -- lazy resets the runtimepath; the system site directory is where carbonian-theme puts the `carbonian` colour scheme
+  -- (colors/) and the palette-change hook (plugin/), so it stays in
+  performance = {
+    rtp = {
+      paths = { '/usr/local/share/nvim/site', '/usr/share/nvim/site' },
+      disabled_plugins = { 'gzip', 'tarPlugin', 'tohtml', 'tutor', 'zipPlugin' },
+    },
+  },
 })
 
 local ok = pcall(vim.cmd.colorscheme, 'carbonian')   -- from carbonian-theme

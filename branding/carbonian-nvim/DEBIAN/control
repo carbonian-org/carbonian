@@ -1,14 +1,15 @@
 Package: carbonian-nvim
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: neovim (>= 0.11), git, curl, ripgrep, fd-find
 Recommends: carbonian-theme
-Suggests: build-essential, nodejs, unzip, lazygit
+Suggests: build-essential, nodejs, unzip, lazygit, python3-jupytext, tmux, carbonian-notebook
 Section: editors
 Priority: optional
 Description: a modern Neovim setup for Carbonian, in its own NVIM_APPNAME
  lazy.nvim, built-in LSP (nvim-lspconfig, Mason on demand), treesitter, blink.cmp,
  snacks.nvim (picker, explorer, terminal, dashboard), which-key, conform, gitsigns, mini,
- GitHub Copilot and Claude Code when node and claude exist. Started with carbonian-nvim; it
+ GitHub Copilot and Claude Code when node and claude exist. Notebooks: a .ipynb opens as `# %%` cells
+ (jupytext), saves back keeping its outputs, and cells run in a tmux REPL pane (carbonian-notebook's IPython or R, figures as sixel). Started with carbonian-nvim; it
  never touches ~/.config/nvim. Derived from a KISS Lua configuration (GPL-3.0).
