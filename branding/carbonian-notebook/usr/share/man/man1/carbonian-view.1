@@ -42,8 +42,7 @@ leave
 .SH 3D PLOTS
 A 3D plot made by \fBcarbonian\-notebook\fR (a matplotlib figure: its picture has a \fI.fig3d\fR file beside it) can be turned in the viewer. The page says
 \fBEnter: turn the 3D plot\fR; Enter grabs it, and until it is let go the keys are the plot's, not the pages'. The picture is drawn again at each new view; keys and
-mouse events that arrive together are added up and drawn as one frame. While the view changes the frame is made smaller if it takes longer than
-\fBCARBONIAN_VIEW_3D_FRAME_MS\fR (110 ms by default), the way an old 3D program draws a preview, and it is full again when you stop.
+mouse events that arrive together are added up and drawn as one frame. Every frame has the full size and replaces the last one only when it is done.
 .TP
 Arrows, h j k l
 turn: left and right change the azimuth, up and down the elevation (5 degrees a key)
@@ -69,9 +68,6 @@ leave the viewer
 Only a \fI.fig3d\fR of your own, not writable by others nor by a group that is not yours, is opened, because it is a pickle and a pickle runs code.
 R figures and the pictures saved in a notebook file have no \fI.fig3d\fR and stay pictures.
 .SH ENVIRONMENT
-.TP
-.B CARBONIAN_VIEW_3D_FRAME_MS
-The time a frame may take while a 3D plot is turned (default 110).
 .TP
 .B CARBONIAN_MPLSIXEL_COLORS
 colours of the sixel picture (256).

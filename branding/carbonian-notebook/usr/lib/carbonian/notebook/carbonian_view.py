@@ -15,8 +15,7 @@ another site are refused, and a file is at most `size-limit` (10 MB by default).
 
 A 3D plot made by carbonian-notebook (a matplotlib figure with a `.fig3d` file beside its picture) can be turned: Enter grabs it, and the arrows
 (or h/j/k/l) turn it, the wheel and +/- zoom, dragging with the mouse turns it, r resets, a spins it, Esc or Enter lets go (the arrows then change pages again).
-The picture is drawn again at each new view; the quality follows the speed of the machine (CARBONIAN_VIEW_3D_FRAME_MS, 110 by default) and is full again
-when you stop. Only a `.fig3d` of your own, not writable by others (nor by a group that is not yours), is opened (it is a pickle).
+The picture is drawn again at each new view; each frame has the full size and replaces the last one only when it is done. Only a `.fig3d` of your own, not writable by others (nor by a group that is not yours), is opened (it is a pickle).
 
 Keys: Right, n: next page; Left, p: previous; Down, j / Up, k: a line of text; Space, PgDn / b, PgUp: a screen of
 text (Space goes on to the next page at the end); g, G: first, last; q, Esc: leave.
@@ -249,9 +248,7 @@ class Grab3D:
         self.aspects = [tuple(a.get_box_aspect()) for a in self.axes]
         self.elev, self.azim, self.zoom = self.elev0, self.azim0, 1.0
         self.win, self.hin = self.fig.get_size_inches()
-        self.scale = 1.0                 # the share of the box's resolution used while the view changes
         self.pal, self.lut = None, None  # the palette of the last full frame, and its table (5 bits a channel)
-        self.budget = float(os.environ.get('CARBONIAN_VIEW_3D_FRAME_MS', '110')) / 1000.0
 
     def turn(self, daz=0.0, delev=0.0, dzoom=1.0):
         self.azim = (self.azim + daz + 180.0) % 360.0 - 180.0
@@ -271,10 +268,10 @@ class Grab3D:
         return lut
 
     def render(self, box, interactive):
-        """(sixel, (w, h), info) for a box of pixels. interactive: a frame while the view changes (smaller when slow, the palette's table)."""
+        """(sixel, (w, h), info) for a box of pixels. interactive: a frame while the view changes (always full size, with the palette's table, so a frame replaces the last one only when it is done)."""
         t0 = time.perf_counter()
         k = min(box[0] / self.win, box[1] / self.hin)                  # pixels an inch has at the size that fits the box
-        self.fig.set_dpi(max(15.0, k * (self.scale if interactive else 1.0)))
+        self.fig.set_dpi(max(15.0, k))
         for a, asp in zip(self.axes, self.aspects):
             a.view_init(elev=self.elev, azim=self.azim)
             a.set_box_aspect(asp, zoom=self.zoom)
@@ -291,13 +288,7 @@ class Grab3D:
             self.pal, self.lut = pal, None
         data = encode_sixel(buf, w, h, pal)
         dt = time.perf_counter() - t0
-        if interactive:
-            if dt > self.budget * 1.3:
-                self.scale = max(0.2, self.scale * max(0.5, (self.budget / dt) ** 0.5))
-            elif dt < self.budget * 0.6:
-                self.scale = min(1.0, self.scale * 1.1)
-        info = 'elev %.0f  azim %.0f  zoom %.1f  |  %.0f ms%s' % (self.elev, self.azim, self.zoom, dt * 1000,
-                                                                 ('  at %d%%' % round(self.scale * 100)) if interactive else '')
+        info = 'elev %.0f  azim %.0f  zoom %.1f  |  %.0f ms' % (self.elev, self.azim, self.zoom, dt * 1000)
         return data, (w, h), info
 
 
@@ -319,7 +310,6 @@ class Viewer:
         self.grab = None                   # the 3D plot being turned (Grab3D), or None
         self.drag = None                   # the mouse's last cell while a button is down
         self.spin = False                  # the plot turns by itself
-        self.hq_at = None                  # when to draw the full-size frame (the view stopped changing)
         self.last_size = None              # the size of the last 3D frame: the screen is cleared when it changes
 
     def size(self):
@@ -463,12 +453,12 @@ class Viewer:
             self.msg, self.dirty = '3D: %s' % e, True
             return
         write_all(self.out, b'\x1b[?1002h\x1b[?1006h')      # the mouse: buttons and drags, in the SGR form
-        self.spin, self.drag, self.last_size, self.hq_at = False, None, None, None
+        self.spin, self.drag, self.last_size = False, None, None
         self.frame3d(False)
 
     def grab_off(self):
         write_all(self.out, b'\x1b[?1002l\x1b[?1006l')
-        self.grab, self.spin, self.drag, self.hq_at = None, False, None, None
+        self.grab, self.spin, self.drag = None, False, None
         self.dirty = True
 
     def handle_grab(self, toks):
@@ -514,12 +504,9 @@ class Viewer:
                 changed = True
             elif k == b'a':
                 self.spin = not self.spin
-                if not self.spin:
-                    self.hq_at = time.monotonic() + 0.3
         if changed:
             self.grab.turn(daz, delev, dzoom)
             self.frame3d(True)
-            self.hq_at = time.monotonic() + 0.35
         return None
 
     # ---- the keys of a page ---------------------------------------------------------------------------------------
@@ -588,16 +575,12 @@ class Viewer:
                     self.draw()
                 wait = 0.2
                 if self.grab is not None:
-                    wait = 0.005 if self.spin else (0.05 if self.hq_at else 0.2)
+                    wait = 0.005 if self.spin else 0.2
                 if not select.select([fd], [], [], wait)[0]:
                     if self.grab is not None:
                         if self.spin:
                             self.grab.turn(daz=-2.5)
                             self.frame3d(True)
-                            self.hq_at = None
-                        elif self.hq_at and time.monotonic() >= self.hq_at:
-                            self.hq_at = None
-                            self.frame3d(False)             # the view stopped: the full-size frame
                     continue
                 data = os.read(fd, 4096)
                 if data == b'\x1b' and select.select([fd], [], [], 0.05)[0]:
