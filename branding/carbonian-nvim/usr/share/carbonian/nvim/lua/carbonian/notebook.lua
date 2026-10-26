@@ -35,10 +35,17 @@ end
 
 local function read_ipynb(ev)
   local path = vim.fn.fnamemodify(ev.match, ':p')
+  if vim.fn.filereadable(path) == 0 then   -- a notebook that does not exist yet: an empty Python one, made when it is written
+    vim.b[ev.buf].carbonian_notebook = { path = path, ext = 'py', new = true }
+    vim.bo[ev.buf].filetype = 'python'
+    vim.bo[ev.buf].modified = false
+    M.attach(ev.buf)
+    return
+  end
   local lang = LANGS[language_of(path) or '']
   if not lang or not need('jupytext', 'sudo apt install python3-jupytext') then
-    vim.cmd('silent keepalt read ++edit ' .. vim.fn.fnameescape(path))  -- as it is: JSON
-    vim.cmd('1delete _')
+    local ok, lines = pcall(vim.fn.readfile, path)    -- as it is: JSON
+    vim.api.nvim_buf_set_lines(ev.buf, 0, -1, false, ok and lines or {})
     vim.bo[ev.buf].filetype = 'json'
     vim.bo[ev.buf].modified = false
     return
@@ -62,12 +69,15 @@ local function write_ipynb(ev)
   if not nb then return end   -- a notebook that was opened as JSON is not written as text
   local tmp = vim.fn.tempname() .. '.' .. nb.ext
   vim.fn.writefile(vim.api.nvim_buf_get_lines(ev.buf, 0, -1, false), tmp)
-  local res = vim.system({ 'jupytext', '--update', '--to', 'ipynb', tmp, '--output', nb.path }, { text = true }):wait()
+  local cmd = { 'jupytext', '--update', '--to', 'ipynb', tmp, '--output', nb.path }
+  if nb.new then vim.list_extend(cmd, { '--set-kernel', '-' }) end   -- a new notebook gets the kernel of its language
+  local res = vim.system(cmd, { text = true }):wait()
   vim.fn.delete(tmp)
   if res.code ~= 0 then
     warn('jupytext failed, nothing written: ' .. vim.trim(res.stderr or ''))
     return
   end
+  nb.new = nil
   vim.bo[ev.buf].modified = false
   vim.notify('written ' .. vim.fn.fnamemodify(nb.path, ':t') .. ' (the saved outputs kept)')
 end
