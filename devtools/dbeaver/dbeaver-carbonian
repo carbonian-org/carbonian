@@ -26,7 +26,8 @@ if [ "$(cat "$D/dbeaver-theme/.palette" 2>/dev/null)" != "$pal" ] || [ ! -f "$D/
 fi
 if [ ! -f "$D/dbeaver-theme/plugin.xml" ]; then set_theme "$STOCK_THEME"; exec "$REAL" "$@"; fi
 mkdir -p "$D/dbeaver"
-{ cat "$SYS"; echo "carbonian.dbeaver.theme,1.0.0,file:$D/dbeaver-theme/,4,false"; } > "$D/dbeaver/bundles.info"
+VER=$(sed -n 's/^Bundle-Version: *//p' "$D/dbeaver-theme/META-INF/MANIFEST.MF" | head -1)   # the bundle list must give the version the MANIFEST has
+{ cat "$SYS"; echo "carbonian.dbeaver.theme,${VER:-1.0.0},file:$D/dbeaver-theme/,4,false"; } > "$D/dbeaver/bundles.info"
 [ -n "${CARBONIAN_DBEAVER_DRY:-}" ] && { echo "carbonian theme ($pal), bundles $D/dbeaver/bundles.info"; exit 0; }
-set_theme carbonian.theme
+set_theme carbonian_dark
 JAVA_TOOL_OPTIONS="-Dorg.eclipse.equinox.simpleconfigurator.configUrl=file:$D/dbeaver/bundles.info${JAVA_TOOL_OPTIONS:+ $JAVA_TOOL_OPTIONS}" exec "$REAL" "$@"
