@@ -167,7 +167,11 @@ Suites: carbonian-x86
 Components: main
 Signed-By: /usr/share/keyrings/carbonian-archive-keyring.gpg
 ' | sudo tee /etc/apt/sources.list.d/carbonian.sources
-    sudo apt update && sudo apt install carbonian-desktop && sudo reboot
+    sudo apt update && sudo apt install --no-install-recommends carbonian-desktop && sudo reboot
+
+`--no-install-recommends` matters on this first install only: Carbonian's apt settings (99carbonian, in
+carbonian-desktop) are not there yet, and stock apt would add everything the packages merely recommend
+(R's compilers, Java, TeX: 1.8 GB instead of about 600 MB). After it, apt is lean by itself.
 
 The Pi build rebuilds the whole archive because the reason exists there (Cortex-A7, NEON).
 On x86 there is no such reason, so Carbonian there is a layer, not a distribution rebuilt from
@@ -178,7 +182,7 @@ scratch:
   our own packages (carbonian-shell, the greeter, splash, theme, release, zsh, gears/glinfo,
   devtools) and Debian packages patched for the palette or for function (foot ligatures,
   the lean wlroots, later htop and others).
-- **Install:** minimal Debian, add the Carbonian source, `apt install carbonian-desktop`
+- **Install:** minimal Debian, add the Carbonian source, `apt install --no-install-recommends carbonian-desktop`
   (a metapackage that pulls the experience in).
 - **Factory:** the same recipe (factory/patches, native packages) with a second, small
   target: amd64 over Debian, a few dozen packages instead of thousands.

@@ -1,6 +1,6 @@
 # Acceptance test of the Carbonian layer on x86, in VirtualBox (VM carbonian-boot, D:\VirtualBox VMs):
 # back to the "debian-clean" snapshot (Debian 13 amd64, standard kernel, test user obtest),
-# add the carbonian-x86 source, apt install carbonian-desktop, reboot; then check the login screen,
+# add the carbonian-x86 source, apt install --no-install-recommends carbonian-desktop, reboot; then check the login screen,
 # log in as obtest and run glgears. Screenshots and a summary go to -Out.
 #   powershell -File boot-test.ps1 [-Out <dir>] [-Headless]   (a window by default: it is good to watch)
 param(
@@ -43,7 +43,7 @@ set -e
 curl -fsSL $repo/carbonian.gpg | sudo tee /usr/share/keyrings/carbonian-archive-keyring.gpg >/dev/null
 printf 'Types: deb\nURIs: $repo\nSuites: carbonian-x86\nComponents: main\nSigned-By: /usr/share/keyrings/carbonian-archive-keyring.gpg\n' | sudo tee /etc/apt/sources.list.d/carbonian.sources >/dev/null
 sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq carbonian-desktop wtype grim > /tmp/install.log 2>&1
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends carbonian-desktop wtype grim > /tmp/install.log 2>&1
 echo "installed: `$(grep -c '^Setting up' /tmp/install.log) packages; carbonian-shell `$(dpkg-query -W -f='`${Version}' carbonian-shell)"
 "@
 Step 'carbonian-desktop installed'

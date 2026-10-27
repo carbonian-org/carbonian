@@ -8,7 +8,7 @@ Status (2026-10-18): **private**. The repo, the apt suites and the ISOs stay on 
 A **Debian derivative**, built as a Debian *blend*: Debian trixie as it is, plus the `carbonian-x86` /
 `carbonian-pi2` apt suites with our own packages (shell, theme, desktop meta-package, greeter, backports
 of tmux and neovim) pinned at 700. It is not a fork: we rebuild nothing of Debian's except a few
-packages, and a Debian system becomes Carbonian by adding the suite and installing `carbonian-desktop`
+packages, and a Debian system becomes Carbonian by adding the suite and installing `carbonian-desktop` (`apt install --no-install-recommends carbonian-desktop`: the first install comes before 99carbonian makes apt lean)
 (the "On a PC" path on the site). The live ISO is the same thing, made with live-build.
 
 Wording to use: "Carbonian, based on Debian". Debian's trademark policy allows that; it does not allow

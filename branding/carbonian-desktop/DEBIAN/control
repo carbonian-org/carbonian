@@ -1,5 +1,5 @@
 Package: carbonian-desktop
-Version: 13.0+carbonian19
+Version: 13.0+carbonian20
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-release, carbonian-theme (>= 13.0+carbonian28), carbonian-zsh, carbonian-greet (>= 13.0+carbonian17),
@@ -12,9 +12,12 @@ Description: the Carbonian experience
  Installs the Carbonian login screen and session drawn by carbonian-shell (greetd on
  tty1), the terminal (foot with ligatures) and its palette, the zsh setup, the
  branding and the GL tools. On the Pi 2 it comes over the Carbonian rebuild; over stock
- Debian, add the carbonian-x86 source, install this package, reboot.
+ Debian, add the carbonian-x86 source, install this package with
+ "apt install --no-install-recommends carbonian-desktop", reboot.
  .
  The hardware's side (networking, sound, brightness, power on a PC; nothing more
  on the Pi 2) is listed per platform in the source, branding/carbonian-desktop/platform-*.
  .
- It also makes apt lean: no recommends or suggests (apt.conf.d/99carbonian).
+ It also makes apt lean: no recommends or suggests (apt.conf.d/99carbonian). That
+ setting arrives with this package, so its own first install needs
+ --no-install-recommends, or apt adds what R and others merely recommend.
