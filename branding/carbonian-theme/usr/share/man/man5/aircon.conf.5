@@ -1,0 +1,84 @@
+.TH AIRCON.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+aircon.conf \- the air conditioner widget (LG ThinQ)
+.SH DESCRIPTION
+.B /usr/lib/carbonian/widget\-aircon
+shows and controls an LG ThinQ air conditioner through LG's ThinQ Connect API.
+The units have no local API, so every reading and every command goes through LG's cloud.
+It speaks the REST contract of LG's thinqconnect SDK with Python's standard library, so nothing has to be installed.
+It is not in the widgets by default: add a line to
+.BR widgets.conf (5),
+such as
+.PP
+.nf
+aircon   30%    /usr/lib/carbonian/widget\-aircon
+.fi
+.PP
+One \fBkey value\fR per line.
+/etc/carbonian/aircon.conf is read first, then ~/.config/carbonian/aircon.conf, which wins key by key.
+The widget reads them when it starts; a bad value is ignored.
+.SH THE TOKEN
+Sign in at
+.I https://connect\-pat.lgthinq.com
+with the ThinQ account, make a Personal Access Token and put it alone in
+.IR ~/.config/carbonian/thinq\-token ,
+mode 600:
+.PP
+.nf
+install \-m600 /dev/null ~/.config/carbonian/thinq\-token
+$EDITOR ~/.config/carbonian/thinq\-token
+.fi
+.PP
+A token file that others can read is refused. Until the file exists nothing is asked of the network.
+The widget keeps a client id of its own in
+.IR ~/.local/state/carbonian/thinq\-client\-id .
+.SH KEYS
+.TP
+.B refresh 60s
+How often the state is read while the widgets are on screen; never below 15s, since LG limits the calls.
+While the widgets are hidden nothing is read.
+.TP
+.B device
+The unit, by its name in the ThinQ app or its id (\fBwidget\-aircon devices\fR lists them).
+Empty: the account's first air conditioner.
+.TP
+.B country BR
+The account's country, two letters. It picks LG's region: the Americas, Asia or Europe.
+.SH THE WIDGET
+The target temperature in large digits, the room's, the mode and the fan.
+With the pane in focus: space turns it on or off, + and \- (k and j, the arrows) change the target (sent once
+the keys stop), m steps through the modes the unit accepts, f through the fan speeds, r reads it again.
+.SH THE COMMAND LINE
+.TP
+.B widget\-aircon status
+One line: on or off, the mode, the target, the fan, the room.
+.TP
+.B widget\-aircon devices
+The air conditioners of the account: id, name, model.
+.TP
+.BR "widget\-aircon on" " | " off
+.TP
+.BI "widget\-aircon temp " N
+The target, in \(deC.
+.TP
+.BI "widget\-aircon mode " NAME
+cool, air_dry, fan, heat, auto: what the unit accepts (a wrong one lists them).
+.TP
+.BI "widget\-aircon fan " NAME
+low, mid, high, auto: what the unit accepts.
+.TP
+.B widget\-aircon \-\-once
+Draw the widget once and exit.
+.SH FILES
+.I /etc/carbonian/aircon.conf
+.br
+.I ~/.config/carbonian/aircon.conf
+.br
+.I ~/.config/carbonian/thinq\-token
+.SH EXAMPLES
+.nf
+refresh 2m
+device Bedroom
+.fi
+.SH SEE ALSO
+.BR widgets.conf (5)
