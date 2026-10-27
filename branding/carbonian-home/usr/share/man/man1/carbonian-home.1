@@ -73,8 +73,10 @@ The browser then opens SmartThings's page to allow it, and goes back to
 here (a browser on another machine cannot: paste the address it ends at in the terminal instead), or to the
 https address of
 .BR home.conf (5)'s
-.BR samsung\-callback ,
-whose address is pasted (SmartThings refuses localhost for some accounts).
+.BR samsung\-callback
+(SmartThings refuses localhost): its page shows a line, \fICODE\fB:\fISTATE\fR, to copy and paste in the
+terminal that asked (the address the browser ends at, or the code alone, do as well; the code alone cannot be
+checked as this sign-in's, and the command says so).
 The session is kept in
 .IR ~/.local/state/carbonian/smartthings\-session ;
 the token is not needed after that.

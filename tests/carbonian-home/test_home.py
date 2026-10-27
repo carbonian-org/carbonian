@@ -948,23 +948,54 @@ class SamsungTest(HomeTest):
         self.write_conf(f'samsung-callback {cb}\n')
         said, seen = [], {}
 
-        def browser(url):
-            seen.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()})
-        def stdin_line():
-            return f"{cb}?code=the-code&state={seen['state']}\n"
-        with mock.patch.object(self.h.sys, 'stdin') as stdin:
-            stdin.readline.side_effect = stdin_line
-            self.h.st_login(out=said.append, wait=5, browser=browser)
+        def paste_in(stdin, form):
+            """What the person pastes in the terminal (a real pipe): the address, the page's line, the code alone."""
+            def browser(url):
+                seen.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()})
+                line = {'address': f"{cb}?code=the-code&state={seen['state']}", 'page': f"the-code:{seen['state']}",
+                        'code': 'the-code'}[form]
+                os.write(stdin, f"  {line}  \n".encode())
+            return browser
+
+        def login_pasting(form='address'):
+            r, w = os.pipe()
+            with os.fdopen(r) as stdin, mock.patch.object(self.h.sys, 'stdin', stdin):
+                self.h.st_login(out=said.append, wait=5, browser=paste_in(w, form))
+            os.close(w)
+        login_pasting()
         self.assertEqual(seen['redirect_uri'], cb)
         self.assertEqual(FakeST.oauth['redirectUris'], [self.h.ST_REDIRECT, cb])   # added, the old one kept
         self.assertIn('now has the callback ' + cb, said[0])
         self.assertEqual(FakeST.grants[-1]['redirect_uri'], cb)
         self.assertEqual(self.h.read_json_secret(self.h.ST_SESSION_FILE)['access_token'], 'access-2')
         puts = len([c for c in FakeST.calls if c[0] == 'PUT'])
-        with mock.patch.object(self.h.sys, 'stdin') as stdin:   # signed in again: the callback is there already
-            stdin.readline.side_effect = stdin_line
-            self.h.st_login(out=said.append, wait=5, browser=browser)
+        login_pasting()                                   # signed in again: the callback is there already
         self.assertEqual(len([c for c in FakeST.calls if c[0] == 'PUT']), puts)
+        self.assertIn('copy the code the page shows', ' '.join(said))
+        login_pasting('page')                             # CODE:STATE, as the callback page shows it
+        self.assertEqual(self.h.read_json_secret(self.h.ST_SESSION_FILE)['access_token'], 'access-4')
+        login_pasting('code')                             # the code alone: taken, the unchecked state said
+        self.assertTrue(any('could not be checked' in x for x in said[-3:]))
+        self.assertEqual(self.h.read_json_secret(self.h.ST_SESSION_FILE)['access_token'], 'access-5')
+        r, w = os.pipe()                                  # a CODE:STATE of another sign-in: refused
+        with os.fdopen(r) as stdin, mock.patch.object(self.h.sys, 'stdin', stdin), \
+                self.assertRaisesRegex(self.h.HomeError, 'not this sign-in'):
+            self.h.st_login(out=said.append, wait=5, browser=lambda url: os.write(w, b'the-code:someone-else\n'))
+        os.close(w)
+
+    def test_callback_page(self):
+        """website's home/callback/index.html: it shows CODE:STATE to copy, and goes nowhere with it."""
+        site = REPO.parent.parent.parent.parent / 'website'
+        pages = [p for p in (site / 'home' / 'callback' / 'index.html',
+                             site / '.claude' / 'worktrees' / 'home-callback' / 'home' / 'callback' / 'index.html') if p.exists()]
+        if not pages:
+            self.skipTest('the website repository (or its home-callback branch) is not beside this one')
+        text = re.sub(r'<!--.*?-->', '', pages[0].read_text(), flags=re.S)   # what runs, not what explains it
+        self.assertIn('code + ":" + state', text)                       # the line carbonian-home reads
+        self.assertIn('no-referrer', text)
+        for gone in ('localhost', 'location.replace', 'location.href =', 'innerHTML', 'fetch(', '<script src', '<link'):
+            self.assertNotIn(gone, text)                                  # no redirect, nothing loaded or sent
+        self.assertNotRegex(text, r'https?://')                           # no host at all
 
     def test_login_refuses_a_plain_http_callback(self):
         self.write_st_token()
@@ -1007,11 +1038,14 @@ class CancelTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def login(self, callback, sig=None, stdin_text=None):
+    def login(self, callback, sig=None, ctrl_d=False):
         with open(self.conf, 'w') as f:
             f.write(f'samsung-callback {callback}\n')
+        master, slave = os.openpty()                   # its input is a terminal, as when a person runs it
         proc = subprocess.Popen([sys.executable, '-u', str(PROGRAM), 'login', 'samsung'], env=self.env,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        os.close(slave)
+        self.addCleanup(os.close, master)
         out = ''
         while 'cancels' not in out:            # it waits for the browser now
             line = proc.stdout.readline()
@@ -1020,9 +1054,9 @@ class CancelTest(unittest.TestCase):
             out += line
         if sig:
             proc.send_signal(sig)
-            _, err = proc.communicate(timeout=10)
-        else:                                  # what is typed, then the end of the input (Ctrl+D)
-            _, err = proc.communicate(input=stdin_text, timeout=10)
+        if ctrl_d:
+            os.write(master, b'\x04')         # Ctrl+D at the start of a line: the end of the input
+        _, err = proc.communicate(timeout=10)
         return proc.returncode, err
 
     def assert_cancelled(self, code, err, expect):
@@ -1041,7 +1075,7 @@ class CancelTest(unittest.TestCase):
     def test_cancel_while_waiting_for_the_paste(self):
         code, err = self.login('https://carbonian.org/home/callback', sig=signal.SIGTERM)
         self.assert_cancelled(code, err, 128 + signal.SIGTERM)
-        code, err = self.login('https://carbonian.org/home/callback', stdin_text='')   # Ctrl+D: nothing pasted
+        code, err = self.login('https://carbonian.org/home/callback', ctrl_d=True)   # Ctrl+D on a terminal
         self.assert_cancelled(code, err, 128 + signal.SIGINT)
 
     def test_a_secret_written_whole_or_not_at_all(self):
