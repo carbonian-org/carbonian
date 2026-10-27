@@ -382,8 +382,7 @@ class Viewer:
             src = got
         out = [b'\x1b[2J\x1b[H']
         if src is not None:
-            cw, ch = (xp // cols, yp // rows) if xp and yp and rows and cols else (10, 20)
-            box = (xp or cols * cw, (yp or rows * ch) - 2 * ch)
+            _, _, cw, ch, box = self.layout()      # the one place that works out the picture's box (and honours CARBONIAN_MPLSIXEL_PANE)
             try:
                 if self.grab is not None and p.kind == 'image':
                     data, size, info = self.grab.render(box, False)
@@ -425,7 +424,13 @@ class Viewer:
     def layout(self):
         rows, cols, xp, yp = self.size()
         cw, ch = (xp // cols, yp // rows) if xp and yp and rows and cols else (10, 20)
-        return rows, cols, cw, ch, (xp or cols * cw, (yp or rows * ch) - 2 * ch)
+        box = (xp or cols * cw, (yp or rows * ch) - 2 * ch)
+        try:                                    # CARBONIAN_MPLSIXEL_PANE=WxH (pixels) sets the picture's box, as it does for the backend
+            w, h = os.environ['CARBONIAN_MPLSIXEL_PANE'].lower().split('x')
+            box = (int(w), int(h))
+        except (KeyError, ValueError):
+            pass
+        return rows, cols, cw, ch, box
 
     def frame3d(self, interactive):
         """A new frame of the 3D plot over the old one; the screen is cleared only when the frame's size changes."""
