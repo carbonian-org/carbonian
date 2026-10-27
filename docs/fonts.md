@@ -46,3 +46,10 @@ Inconsolata and Terminus were looked at in the picture only.
 a nested shell per font, with `docs/fonts/specimen.sh` typed in. The font only enters the system through the
 `font=` line of `branding/palette/gen.py`; the size of the session terminal alone is `font-size` in
 `terminal.conf` (docs/configuration.md).
+
+## The media-control shapes (27/10)
+
+Claude Code's "auto mode" mark is two U+23F5 (BLACK MEDIUM RIGHT-POINTING TRIANGLE), and the terminal showed two empty boxes: none of the installed fonts has it (`fc-list ':charset=23f5'`
+was empty; DejaVu and Symbols Nerd Font Mono do not have the block U+23F4-23FA either). `Carbonian Logo`, the last face of foot's font list, now has U+23F4 to U+23FA (left, right, up and
+down triangles, pause, stop, record), one JetBrains Mono cell wide (600 of 1000 units), drawn by `branding/palette/mk-logo-font.py` as plain polygons (no third-party glyphs, nothing to license).
+A running foot reads its fonts at its start: open a new terminal. carbonian-theme 13.0+carbonian114.
