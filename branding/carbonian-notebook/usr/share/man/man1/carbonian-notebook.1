@@ -108,6 +108,11 @@ which loads CairoMakie when a cell mentions Makie, saves each displayed Makie fi
 adds CairoMakie to the shared environment @carbonian. The notebook's own Project.toml wins when there is one. Make the theme file once with
 .BR "/usr/lib/carbonian/notebook/carbonian_makie.py \-\-install" .
 The 3D plots of Makie are pictures (no live turning).
+.SH R WITHOUT A HAND STEP
+The package sets \fBR_PROFILE\fR (\fI/etc/environment.d/60\-carbonian\-r.conf\fR, read at the next login) to \fI/usr/lib/carbonian/R/Rprofile.site\fR, which runs Debian's own
+Rprofile.site and then loads the palette for an interactive R (or when \fBCARBONIAN_R_PALETTE\fR is set: an Rscript that writes a PDF keeps its white page by default):
+base graphics and lattice at once, ggplot2's theme and scales when ggplot2 is attached. \fI~/.config/carbonian/ggplot.R\fR wins when it exists. The generated files are kept in
+\fI~/.cache/carbonian/R\fR, one pair per palette name, and made again when a new palette name shows up. \fBCARBONIAN_PALETTE=off\fR turns it off.
 .SH FILES
 .I /usr/lib/carbonian/notebook
 .br

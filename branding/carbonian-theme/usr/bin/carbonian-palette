@@ -97,9 +97,12 @@ def refresh(pal):
         except (OSError, KeyError):
             continue
         run = ['runuser', '-u', user, '--', 'tmux', '-S', sock] if os.geteuid() == 0 else ['tmux', '-S', sock]
-        subprocess.run(run + ['source-file', f'{OUT}/tmux.conf'], stderr=subprocess.DEVNULL)
         out = subprocess.run(run + ['list-clients', '-F', '#{client_tty} #{client_termname} #{client_control_mode}'],
                              capture_output=True, text=True).stdout
+        # The terminals are recoloured BEFORE tmux is told to redraw: source-file makes tmux send its screen again, sixel pictures
+        # included, and an OSC written into the terminal's tty while tmux is in the middle of a picture ends the picture's DCS at
+        # that point (an ESC inside it), so the rest of its data is printed as text. Measured with an idle tmux: the old order
+        # (source-file, then OSC) broke the picture every time, this one never.
         for line in out.splitlines():
             tty, term, control = (line.split() + ['', '', ''])[:3]
             if control == '1' or term == 'linux' or not tty.startswith('/dev/'):
@@ -109,6 +112,7 @@ def refresh(pal):
                     t.write(osc)
             except OSError:
                 pass
+        subprocess.run(run + ['source-file', f'{OUT}/tmux.conf'], stderr=subprocess.DEVNULL)
     # btop reads its theme again on SIGUSR2
     signal_comm('btop', signal.SIGUSR2)
     # neovim takes its scheme again on SIGUSR1 (carbonian-theme's site plugin)

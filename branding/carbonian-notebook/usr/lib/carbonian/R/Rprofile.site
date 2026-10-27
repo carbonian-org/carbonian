@@ -1,0 +1,48 @@
+## Carbonian's R site profile. R reads it through R_PROFILE (/etc/environment.d/60-carbonian-r.conf): Debian's own Rprofile.site first, then the palette,
+## so that an R with no ~/.config/carbonian/ggplot.R still draws in the palette (base graphics and lattice at the start, ggplot2's theme when it is attached).
+## Only for an interactive R, or when CARBONIAN_R_PALETTE is set (an Rscript that writes a PDF should keep its white page); CARBONIAN_PALETTE=off turns it off.
+## The user's ~/.config/carbonian/ggplot.R wins when it exists. The generated files are kept in ~/.cache/carbonian/R, one pair per palette name.
+local({
+    site <- "/etc/R/Rprofile.site"
+    if (file.exists(site)) source(site, local = TRUE)
+})
+local({
+    if (identical(Sys.getenv("CARBONIAN_PALETTE"), "off")) return(invisible())
+    if (!interactive() && !nzchar(Sys.getenv("CARBONIAN_R_PALETTE"))) return(invisible())
+    gen <- "/usr/lib/carbonian/notebook/carbonian_ggplot.py"
+    if (!file.exists(gen) || !nzchar(Sys.which("python3"))) return(invisible())
+    cfg <- Sys.getenv("XDG_CONFIG_HOME", path.expand("~/.config"))
+    ok <- function(f) tryCatch({ sys.source(f, envir = globalenv()); TRUE }, error = function(e) FALSE)
+    user <- file.path(cfg, "carbonian", "ggplot.R")
+    if (file.exists(user)) {
+        if (!ok(user)) {   # an R without ggplot2: the file stops at its first line
+            base <- file.path(Sys.getenv("XDG_CACHE_HOME", path.expand("~/.cache")), "carbonian", "R", "user-base.R")
+            dir.create(dirname(base), recursive = TRUE, showWarnings = FALSE)
+            if (system2("python3", c(gen, "--base"), stdout = base, stderr = FALSE) == 0) ok(base)
+        }
+        return(invisible())
+    }
+    pf <- c(file.path(cfg, "carbonian", "palette"), "/etc/carbonian/palette")
+    pf <- pf[file.exists(pf)]
+    name <- if (length(pf)) trimws(readLines(pf[1], n = 1, warn = FALSE)) else "oliva"
+    if (!nzchar(name) || grepl("[^A-Za-z0-9_.-]", name)) return(invisible())
+    dir <- file.path(Sys.getenv("XDG_CACHE_HOME", path.expand("~/.cache")), "carbonian", "R")
+    full <- file.path(dir, paste0("palette-", name, ".R"))
+    base <- file.path(dir, paste0("palette-", name, "-base.R"))
+    if (!file.exists(full) || !file.exists(base)) {
+        dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+        if (system2("python3", c(gen, name), stdout = full, stderr = FALSE) != 0) unlink(full)
+        if (system2("python3", c(gen, "--base", name), stdout = base, stderr = FALSE) != 0) unlink(base)
+    }
+    if (file.exists(base)) {
+        ok(base)
+        # hooks set while the profile runs are gone once R has started: set the base file's again when graphics is attached
+        setHook(packageEvent("graphics", "attach"), function(...) ok(base))
+    }
+    if (file.exists(full)) {
+        # ggplot2's theme, scales and geoms once it is attached. The file defines scale_* of its own, which library() would report as masked objects when
+        # it does that inside the call: it is done when the top-level call that attached ggplot2 is over.
+        setHook(packageEvent("ggplot2", "attach"), function(...)
+            addTaskCallback(function(...) { ok(full); FALSE }, name = "carbonian-ggplot"))
+    }
+})

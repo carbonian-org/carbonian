@@ -174,3 +174,14 @@ and a grid (contact sheet) view in carbonian-view; both wait for the user.
 ggplot2, `palette-base.R` (`carbonian_ggplot.py --base`: base graphics and lattice only). So a fresh user with no file sees R's `persp`, `plot`, `image` and lattice figures
 in the palette (the background of the PNG included). `CARBONIAN_PALETTE=off` leaves R alone. Checked with a clean HOME on the G15 (ggplot2 installed); the fallback without
 ggplot2 was checked only by sourcing the base file on its own.
+
+## R outside the notebooks (26/10)
+
+The first-setup test on a clean VM showed that a plain `R` or `Rscript` drew on white: only the notebooks (rnb) loaded the palette. carbonian-notebook now sets `R_PROFILE`
+(`/etc/environment.d/60-carbonian-r.conf`, effective at the next login) to `/usr/lib/carbonian/R/Rprofile.site`, which runs Debian's `/etc/R/Rprofile.site` (a conffile of r-base-core,
+not edited) and then loads the palette. For an interactive R, or with `CARBONIAN_R_PALETTE=1`: the base file (base graphics, lattice) at start, set again when graphics is attached because
+hooks set while the profile runs are lost; ggplot2's theme, scales and geoms once ggplot2 is attached, applied after the top-level call that attached it (so library() does not report the
+scale_* it overrides as masked objects). A non-interactive `Rscript` keeps R's white page, since it may be writing a PDF for a paper. The user's own `~/.config/carbonian/ggplot.R` wins, and
+`CARBONIAN_PALETTE=off` turns it all off. Generated files: `~/.cache/carbonian/R/palette-NAME.R` and `-base.R`. Checked on the G15 (clean HOME): `plot` and a ggplot2 figure in a png both get
+the palette's background. Limits: the environment file is read by the user manager, so a session started before the install needs a new login; a `library(ggplot2)` inside a function gets the theme
+only after the call that contains it is over.
