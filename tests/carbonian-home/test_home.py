@@ -986,16 +986,20 @@ class SamsungTest(HomeTest):
     def test_callback_page(self):
         """website's home/callback/index.html: it shows CODE:STATE to copy, and goes nowhere with it."""
         site = REPO.parent.parent.parent.parent / 'website'
-        pages = [p for p in (site / 'home' / 'callback' / 'index.html',
-                             site / '.claude' / 'worktrees' / 'home-callback' / 'home' / 'callback' / 'index.html') if p.exists()]
-        if not pages:
+        roots = [r for r in (site / 'home' / 'callback', site / '.claude' / 'worktrees' / 'home-callback' / 'home' / 'callback')
+                 if (r / 'index.html').exists()]
+        if not roots:
             self.skipTest('the website repository (or its home-callback branch) is not beside this one')
-        text = re.sub(r'<!--.*?-->', '', pages[0].read_text(), flags=re.S)   # what runs, not what explains it
+        page = roots[-1] / 'index.html'
+        text = re.sub(r'<!--.*?-->', '', page.read_text(), flags=re.S)   # what runs, not what explains it
         self.assertIn('code + ":" + state', text)                       # the line carbonian-home reads
         self.assertIn('no-referrer', text)
         for gone in ('localhost', 'location.replace', 'location.href =', 'innerHTML', 'fetch(', '<script src', '<link'):
             self.assertNotIn(gone, text)                                  # no redirect, nothing loaded or sent
         self.assertNotRegex(text, r'https?://')                           # no host at all
+        self.assertEqual(re.findall(r'src="([^"]+)"', text), ['/carbonian-crystal.svg'])   # the site's own crystal only
+        self.assertIn('samsung: { name: "Samsung SmartThings"', text)    # the maker the sign-in names
+        self.assertEqual((roots[-1] / 'samsung' / 'index.html').read_text(), page.read_text())   # its copy, the same
 
     def test_login_refuses_a_plain_http_callback(self):
         self.write_st_token()
