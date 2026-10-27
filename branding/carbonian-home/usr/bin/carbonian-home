@@ -1,9 +1,11 @@
 #!/usr/bin/python3
-# carbonian-home: the house's devices from the terminal and the widgets. Today one kind, an LG ThinQ air
-# conditioner, through LG's ThinQ Connect API (the cloud: the units have no local API). It speaks the same REST
-# contract as LG's thinqconnect SDK, with the standard library only, so it needs no pip and runs where Carbonian
-# runs. The token is a Personal Access Token from connect-pat.lgthinq.com, in ~/.config/carbonian/thinq-token
-# (mode 600); nothing is asked of the network until it is there. home.conf picks the first unit and the refresh. The
+# carbonian-home: the house's devices from the terminal and the widgets, each maker through its own API:
+#   LG       air conditioners, ThinQ Connect (the REST contract of LG's thinqconnect SDK); a Personal Access Token
+#            from connect-pat.lgthinq.com in ~/.config/carbonian/thinq-token
+#   Samsung  the TV, SmartThings (api.smartthings.com, Samsung's API); a token from account.smartthings.com/tokens
+#            (devices and locations) in ~/.config/carbonian/smartthings-token
+# The standard library only, so it needs no pip and runs where Carbonian runs. Each token alone in its file, mode
+# 600; a maker whose token is not there is not asked anything. home.conf picks the first unit and the refresh. The
 # colours are the terminal's ANSI 0-15, so the palette decides them.
 #   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
 #   carbonian-home status               every device, a group per kind, each with its state
@@ -13,14 +15,17 @@
 #   carbonian-home aircon               a line of state for each air conditioner
 #   carbonian-home aircon NAME|all on | off | temp 23 | mode cool | fan auto     (NAME as in the ThinQ app; the
 #                                       accents and case do not matter, "sala de jantar" is one name)
+#   carbonian-home tv [NAME] on | off | volume 12|up|down | mute | unmute | input hdmi1 | sound filme | key HOME
 # The widget's keys, with the pane in focus:
-#   j k (arrows, tab)  the unit     space  on/off     + - (left, right)  its temperature     m  mode     f  fan
-#   r  refresh     1-9  the scenes of home.conf
+#   j k (arrows, tab)  the device   space  on/off     r  refresh     1-9  the scenes of home.conf
+#   an air conditioner:  + - (left, right)  its temperature     m  mode     f  fan
+#   a TV:                + - (left, right)  volume     m  mute     i  input     s  sound mode
 import base64, json, os, select, signal, sys, termios, threading, time, tty, unicodedata, urllib.error, urllib.request, uuid
 
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 TOKEN_FILE = os.path.join(CONFIG, "carbonian", "thinq-token")
+ST_TOKEN_FILE = os.path.join(CONFIG, "carbonian", "smartthings-token")
 CLIENT_FILE = os.path.join(STATE, "carbonian", "thinq-client-id")
 CONF_FILES = ["/etc/carbonian/home.conf", os.path.join(CONFIG, "carbonian", "home.conf")]
 API_KEY = "v6GFvkweNo7DK7yD3ylIZ9w52aKBU0eJ7wLXkSR3"   # the ThinQ Connect key every client sends (thinqconnect's const.py)
@@ -36,8 +41,11 @@ A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, 
 WARN, BAD = "\033[33m", "\033[31m"
 
 
-class ThinQError(Exception):
+class HomeError(Exception):
     pass
+
+
+ThinQError = HomeError   # the name of the first version, when LG was the only maker
 
 
 # ---- the configuration: /etc/carbonian/home.conf, the user's file winning key by key ----
@@ -58,7 +66,7 @@ def duration(text, default):
 # For aircon: WHICH is "all" or names as in the ThinQ app, comma separated (sala de jantar, quarto); SETTINGS are
 # words: on, off, a mode (heat cool auto dry fan), a target (23°C, 21.5), "fan SPEED" (low mid high auto). A
 # mode, a target or a fan speed turns the unit on.
-KINDS = ("aircon",)
+KINDS = ("aircon", "tv")
 MODES = {"heat": "HEAT", "cool": "COOL", "auto": "AUTO", "dry": "AIR_DRY", "air_dry": "AIR_DRY", "fan": "FAN"}
 SPEEDS = {"low": "LOW", "mid": "MID", "medium": "MID", "high": "HIGH", "auto": "AUTO"}
 
@@ -97,11 +105,32 @@ def settings(words):
     return want
 
 
-def scene_line(words):
-    """("all" or [names], settings) from the words after the scene's name, or None. The names end where the
+def tv_settings(words):
+    """The settings of a tv line ({"power", "volume", "mute", "input", "sound"}): on, off, volume N, mute, unmute,
+    input NAME, sound NAME; or None if a word is not one of them. Nothing here turns the TV on."""
+    want, i = {}, 0
+    while i < len(words):
+        w, nxt = words[i].lower(), (words[i + 1] if i + 1 < len(words) else None)
+        if w in ("on", "off"):
+            want["power"] = w == "on"
+        elif w in ("mute", "unmute"):
+            want["mute"] = w == "mute"
+        elif w == "volume" and nxt and nxt.isdigit():
+            want["volume"], i = int(nxt), i + 1
+        elif w in ("input", "sound") and nxt:
+            want[w], i = nxt, i + 1
+        else:
+            return None
+        i += 1
+    return want or None
+
+
+def scene_line(words, parse=None):
+    """("all" or [names], settings) from the words after the scene's kind, or None. The names end where the
     settings begin: at the first word that is a setting."""
+    parse = parse or settings
     for cut in range(1, len(words)):
-        want = settings(words[cut:])
+        want = parse(words[cut:])
         if want is not None:
             which = " ".join(words[:cut])
             names = [n.strip() for n in which.split(",") if n.strip()]
@@ -124,7 +153,8 @@ def config():
                     if key == "scene":
                         words = value.split()
                         kind = words[1].lower() if len(words) > 1 else ""
-                        parsed = scene_line(words[2:]) if len(words) > 3 and kind in KINDS else None
+                        parse = {"aircon": settings, "tv": tv_settings}.get(kind)
+                        parsed = scene_line(words[2:], parse) if len(words) > 3 and parse else None
                         if parsed is None:
                             bad.append(f"{path}:{n}: {line}")
                             continue
@@ -143,16 +173,22 @@ def config():
     return conf
 
 
-def token():
-    """The PAT, or None when there is none yet. A file others can read is refused: it controls the house."""
+def secret(path):
+    """A token alone in its file, or None when there is none yet. A file others can read is refused: it controls
+    the house."""
     try:
-        st = os.stat(TOKEN_FILE)
+        st = os.stat(path)
         if st.st_mode & 0o077:
-            raise ThinQError(f"chmod 600 {TOKEN_FILE}")
-        with open(TOKEN_FILE) as f:
+            raise HomeError(f"chmod 600 {path}")
+        with open(path) as f:
             return f.readline().strip() or None
     except FileNotFoundError:
         return None
+
+
+def token():
+    """LG's PAT."""
+    return secret(TOKEN_FILE)
 
 
 def client_id():
@@ -195,9 +231,9 @@ class ThinQ:
             except ValueError:
                 err = {}
             code = str(err.get("code", e.code))
-            raise ThinQError(ERRORS.get(code) or f"{err.get('message') or e.reason} ({code})") from None
+            raise HomeError(ERRORS.get(code) or f"{err.get('message') or e.reason} ({code})") from None
         except (urllib.error.URLError, OSError, ValueError):
-            raise ThinQError("offline") from None
+            raise HomeError("offline") from None
 
     def devices(self):
         return [d for d in self.call("GET", "devices") or []
@@ -211,6 +247,231 @@ class ThinQ:
 
     def control(self, device, payload):
         return self.call("POST", f"devices/{device}/control", payload, {"x-conditional-control": "true"})
+
+
+# ---- SmartThings: Samsung's API (developer.smartthings.com) ----
+
+class SmartThings:
+    BASE = "https://api.smartthings.com/v1/"
+
+    def __init__(self, token):
+        self.token = token
+
+    def call(self, method, path, body=None):
+        if path.startswith(("https://", "http://")) and not path.startswith(self.BASE):
+            raise HomeError("SmartThings sent a link to another host: not followed")   # the token goes only there
+        url = path if path.startswith(self.BASE) else self.BASE + path
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": "Bearer " + self.token, "Accept": "application/json",
+            "Content-Type": "application/json", "User-Agent": "carbonian-home"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r) if r.status != 204 else {}
+        except urllib.error.HTTPError as e:
+            try:
+                err = json.load(e).get("error") or {}
+            except ValueError:
+                err = {}
+            if e.code == 401:
+                raise HomeError("the SmartThings token is not valid or has expired (one lasts 24 h): "
+                                "account.smartthings.com/tokens") from None
+            if e.code == 403:
+                raise HomeError("the SmartThings token may not do this (it needs devices and locations)") from None
+            if e.code == 429:
+                raise HomeError("too many calls to SmartThings: wait a while") from None
+            details = "; ".join(d.get("message", "") for d in err.get("details") or [] if d.get("message"))
+            raise HomeError(f"SmartThings: {details or err.get('message') or e.reason} ({e.code})") from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise HomeError("offline") from None
+
+    def devices(self):
+        """Every device of the account, page after page."""
+        items, page = [], self.call("GET", "devices")
+        for _ in range(20):
+            items += page.get("items") or []
+            nxt = ((page.get("_links") or {}).get("next") or {}).get("href")
+            if not nxt:
+                break
+            page = self.call("GET", nxt)
+        return items
+
+
+def st_category(d):
+    comps = d.get("components") or [{}]
+    return ((comps[0].get("categories") or [{}])[0].get("name") or "").lower()
+
+
+class STDevice:
+    """A device of the SmartThings account that carbonian-home only names (a tag, a phone...)."""
+    brand = "Samsung"
+
+    def __init__(self, d):
+        self.id = d.get("deviceId", "")
+        self.kind = st_category(d) or (d.get("type") or "device").lower()
+        self.model = (d.get("ocf") or {}).get("modelNumber") or ""
+        self.name = (d.get("label") or d.get("name") or self.kind).strip()
+        self.error = ""
+
+
+class TV:
+    """A Samsung TV through SmartThings: its status at each refresh, the commands its capabilities define."""
+    kind, brand = "tv", "Samsung"
+
+    def __init__(self, api, d):
+        self.api, self.id = api, d["deviceId"]
+        self.model = (d.get("ocf") or {}).get("modelNumber") or d.get("name") or ""
+        label = (d.get("label") or d.get("name") or "TV").strip()
+        self.name = label.removeprefix("[TV]").strip() or label   # the app writes "[TV] Living Room"
+        self.s, self.error = {}, ""
+
+    def refresh(self):
+        try:
+            self.s = (self.api.call("GET", f"devices/{self.id}/status").get("components") or {}).get("main") or {}
+            health = self.api.call("GET", f"devices/{self.id}/health") or {}
+            self.error = "offline" if health.get("state") == "OFFLINE" else ""
+        except HomeError as e:
+            self.error = str(e)
+
+    def _v(self, capability, attribute):
+        return ((self.s.get(capability) or {}).get(attribute) or {}).get("value")
+
+    @property
+    def on(self):
+        return self._v("switch", "switch") == "on" and not self.error
+
+    @property
+    def volume(self):
+        return self._v("audioVolume", "volume")
+
+    @property
+    def muted(self):
+        return self._v("audioMute", "mute") == "muted"
+
+    @property
+    def inputs(self):
+        """[(id, what to call it)]: Samsung's map ("Desconhecido (HDMI 1/DVI)" is called HDMI1), else the plain list."""
+        out = []
+        for x in self._v("samsungvd.mediaInputSource", "supportedInputSourcesMap") or []:
+            name = (x.get("name") or "").strip()
+            out.append((x.get("id"), x.get("id") if not name or fold(name).startswith("desconhecido") else name))
+        return out or [(x, x) for x in self._v("mediaInputSource", "supportedInputSources") or []]
+
+    @property
+    def input(self):
+        return self._v("samsungvd.mediaInputSource", "inputSource") or self._v("mediaInputSource", "inputSource") or ""
+
+    @property
+    def input_name(self):
+        return dict(self.inputs).get(self.input, self.input)
+
+    @property
+    def sounds(self):
+        return self._v("custom.soundmode", "supportedSoundModes") or []
+
+    @property
+    def sound(self):
+        return self._v("custom.soundmode", "soundMode") or ""
+
+    @property
+    def wakes(self):
+        """Whether SmartThings can turn it on: older sets only turn off over the network."""
+        return self._v("samsungvd.supportsPowerOnByOcf", "supportsPowerOnByOcf") != "false"
+
+    # The commands, each checked against what the TV reports before anything is sent.
+
+    @staticmethod
+    def cmd(capability, command, *args):
+        return {"component": "main", "capability": capability, "command": command, "arguments": list(args)}
+
+    def power_cmd(self, on):
+        if on and not self.wakes:
+            raise HomeError("this TV is not turned on over the network: its remote turns it on")
+        return self.cmd("switch", "on" if on else "off")
+
+    def volume_cmd(self, v):
+        if v in ("up", "down"):
+            return self.cmd("audioVolume", "volumeUp" if v == "up" else "volumeDown")
+        return self.cmd("audioVolume", "setVolume", max(0, min(100, int(v))))
+
+    def mute_cmd(self, muted):
+        return self.cmd("audioMute", "mute" if muted else "unmute")
+
+    def input_cmd(self, name):
+        want = fold(name).replace(" ", "")
+        for iid, label in self.inputs:
+            if want in (fold(iid).replace(" ", ""), fold(label).replace(" ", "")):
+                return self.cmd("samsungvd.mediaInputSource", "setInputSource", iid)
+        raise HomeError("inputs: " + ", ".join(label for _, label in self.inputs))
+
+    def sound_cmd(self, name):
+        found = [m for m in self.sounds if fold(m) == fold(name)]
+        if not found:
+            raise HomeError("sound modes: " + ", ".join(self.sounds))
+        return self.cmd("custom.soundmode", "setSoundMode", found[0])
+
+    def key_cmd(self, key):
+        return self.cmd("samsungvd.remoteControl", "send", key.upper())
+
+    def send(self, cmds):
+        if cmds:
+            self.api.call("POST", f"devices/{self.id}/commands", {"commands": cmds})
+
+    def set_power(self, on):
+        self.send([self.power_cmd(on)])
+
+    def set_volume(self, v):
+        self.send([self.volume_cmd(v)])
+
+    def set_mute(self, muted):
+        self.send([self.mute_cmd(muted)])
+
+    def set_input(self, name):
+        self.send([self.input_cmd(name)])
+
+    def set_sound(self, name):
+        self.send([self.sound_cmd(name)])
+
+    def send_key(self, key):
+        self.send([self.key_cmd(key)])
+
+    def plan(self, want):
+        """The commands that take the TV from its state to what a scene wants; what is already so is left out."""
+        if want.get("power") is False:
+            return [self.power_cmd(False)] if self.on else []
+        steps = [self.power_cmd(True)] if want.get("power") and not self.on else []
+        rest = {k: v for k, v in want.items() if k != "power"}
+        if rest and not self.on and not steps:
+            raise HomeError("the TV is off")
+        if "volume" in rest and rest["volume"] != self.volume:
+            steps.append(self.volume_cmd(rest["volume"]))
+        if "mute" in rest and rest["mute"] != self.muted:
+            steps.append(self.mute_cmd(rest["mute"]))
+        if "input" in rest:
+            c = self.input_cmd(rest["input"])
+            if c["arguments"][0] != self.input:
+                steps.append(c)
+        if "sound" in rest:
+            c = self.sound_cmd(rest["sound"])
+            if c["arguments"][0] != self.sound:
+                steps.append(c)
+        return steps
+
+    def apply(self, want, dry=False):
+        steps = self.plan(want)
+        if not dry:
+            self.send(steps)   # one request: SmartThings runs them in order
+        return steps
+
+    def line(self):
+        if self.error:
+            return f"{self.name}: {self.error}"
+        if not self.s:
+            return f"{self.name}: no state yet"
+        if not self.on:
+            return f"{self.name}: off"
+        return (f"{self.name}: on, {self.input_name}, volume {self.volume}" + (" (muted)" if self.muted else "")
+                + (f", sound {self.sound}" if self.sound else ""))
 
 
 # ---- the house: every device of the account; the air conditioners are read and controlled ----
@@ -242,6 +503,8 @@ MODE_TARGET = {"COOL": "coolTargetTemperature", "AIR_DRY": "coolTargetTemperatur
 
 
 class Device:
+    brand = "LG"
+
     def __init__(self, d):
         info = d.get("deviceInfo") or {}
         self.id = d.get("deviceId", "")
@@ -277,7 +540,7 @@ class Unit(Device):
             self.profile
             self.s = self.api.state(self.id)
             self.error = ""
-        except ThinQError as e:
+        except HomeError as e:
             self.error = str(e)
 
     @property
@@ -334,23 +597,23 @@ class Unit(Device):
         mode = mode or self.mode
         s = self.setting(mode)
         if s is None:
-            raise ThinQError(f"no temperature in {word(mode) or 'this mode'}")
+            raise HomeError(f"no temperature in {word(mode) or 'this mode'}")
         resource, key, lo, hi, _ = s
         degrees = self.clamp(degrees, mode)[0]
         if not lo <= degrees <= hi:
-            raise ThinQError(f"{fmt(lo)} to {fmt(hi)}°C in {word(mode)}")
+            raise HomeError(f"{fmt(lo)} to {fmt(hi)}°C in {word(mode)}")
         return {resource: {key: degrees, "unit": "C"}}
 
     def mode_payload(self, mode):
         mode = mode.upper()
         if self.modes and mode not in self.modes:
-            raise ThinQError("modes: " + " ".join(m.lower() for m in self.modes))
+            raise HomeError("modes: " + " ".join(m.lower() for m in self.modes))
         return {"airConJobMode": {"currentJobMode": mode}}
 
     def fan_payload(self, fan):
         fan = fan.upper()
         if self.fans and fan not in self.fans:
-            raise ThinQError("fan: " + " ".join(f.lower() for f in self.fans))
+            raise HomeError("fan: " + " ".join(f.lower() for f in self.fans))
         return {"airFlow": {"windStrength": fan}}
 
     def set_power(self, on):
@@ -403,53 +666,82 @@ class Unit(Device):
 
 
 class Home:
-    """The account's devices, in the order LG lists them; the air conditioners are Units."""
+    """The house: the devices of every maker whose token is there, each maker asked at once (LG's first, then
+    Samsung's). A maker that fails is said in errors and the others still come; only when every one fails is it
+    an error. The air conditioners are Units, the TVs TVs."""
 
-    def __init__(self, api):
-        found = api.call("GET", "devices") or []
+    def __init__(self, api=None, st=None):
+        makers = [(name, fetch) for name, client, fetch in (
+            ("LG", api, lambda: api.call("GET", "devices") or []),
+            ("Samsung", st, lambda: st.devices())) if client]
+        found, self.errors = {}, []
+
+        def get(name, fetch):
+            try:
+                found[name] = fetch()
+            except HomeError as e:
+                self.errors.append((name, str(e)))
+        threads = [threading.Thread(target=get, args=m) for m in makers]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        if makers and not found:
+            raise HomeError("; ".join(e for _, e in self.errors) if len(self.errors) == 1
+                            else "; ".join(f"{n}: {e}" for n, e in self.errors))
         self.devices = [Unit(api, d) if (d.get("deviceInfo") or {}).get("deviceType") == "DEVICE_AIR_CONDITIONER"
-                        else Device(d) for d in found]
+                        else Device(d) for d in found.get("LG", [])]
+        self.devices += [TV(st, d) if st_category(d) == "television" or (d.get("ocf") or {}).get("ocfDeviceType") == "oic.d.tv"
+                         else STDevice(d) for d in found.get("Samsung", [])]
         self.units = [d for d in self.devices if isinstance(d, Unit)]
+        self.tvs = [d for d in self.devices if isinstance(d, TV)]
+        self.controls = self.units + self.tvs   # what the widget selects, in this order
 
     def refresh(self, units=None, done=None):
-        """Each unit is its own call to LG: all at once, so five units take the time of one. done(unit) is called
+        """Each device is its own call: all at once, so five units take the time of one. done(device) is called
         as each one answers (the progress on the command line)."""
         def one(u):
             u.refresh()
             if done:
                 done(u)
-        threads = [threading.Thread(target=one, args=(u,)) for u in (self.units if units is None else units)]
+        threads = [threading.Thread(target=one, args=(u,)) for u in (self.controls if units is None else units)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
 
-    def scene(self, scene, dry=False, done=None):
-        """Run a scene's aircon lines: merged unit by unit (a later line wins), every unit at once. Returns
-        [(unit or name, payloads, error)] in the order of the units, then the names that match no unit. Lines of
-        other kinds are for the devices that will have them."""
+    def members(self, scene):
+        """What a scene wants of each device ({id: settings}), its lines merged device by device (a later line wins;
+        off drops what earlier lines asked), and the names that match no device of their kind."""
         wants, missing = {}, []
         for kind, which, want, _ in scene["lines"]:
-            if kind != "aircon":
+            pool = {"aircon": self.units, "tv": self.tvs}.get(kind)
+            if pool is None:
                 continue
-            units = list(self.units) if which == "all" else []
+            devices = list(pool) if which == "all" else []
             for name in ([] if which == "all" else which):
-                found = self.find(name)
+                found = self.find(name, pool)
                 if not found:
-                    missing.append(name)
-                units += found
-            for u in units:
+                    missing.append((name, kind))
+                devices += found
+            for u in devices:
                 wants.setdefault(u.id, {}).update(want)
-                if want.get("power") is False:   # off: nothing else of earlier lines for it
+                if want.get("power") is False:
                     wants[u.id] = {"power": False}
-        targets = [u for u in self.units if u.id in wants]
+        return wants, missing
+
+    def scene(self, scene, dry=False, done=None):
+        """Run a scene: every device it names at once. Returns [(device or name, payloads, error)] in the order of
+        the devices, then the names that match none."""
+        wants, missing = self.members(scene)
+        targets = [u for u in self.controls if u.id in wants]
         self.refresh(targets)
         results = {}
 
         def run(u):
             try:
                 results[u.id] = (u, u.apply(wants[u.id], dry), u.error or None)
-            except ThinQError as e:
+            except HomeError as e:
                 results[u.id] = (u, [], str(e))
             if done:
                 done(u)
@@ -461,15 +753,27 @@ class Home:
             t.start()
         for t in threads:
             t.join()
-        return [results[u.id] for u in targets] + [(name, [], "no such air conditioner") for name in missing]
+        what = {"aircon": "air conditioner", "tv": "TV"}
+        return [results[u.id] for u in targets] + [(name, [], f"no such {what[kind]}") for name, kind in missing]
 
-    def find(self, name):
-        """The units a name means: an id, a name (case and accents aside), "all"; a unique start of a name."""
+    def find(self, name, among=None):
+        """The devices a name means among some (the air conditioners unless said): an id, a name (case and
+        accents aside), "all"; else a unique start of a name, else a unique start of one of its words ("living"
+        finds "Bichones Living Room")."""
+        pool = self.units if among is None else among
         want = fold(name)
+        if not want:
+            return []
         if want == "all":
-            return list(self.units)
-        exact = [u for u in self.units if want in (fold(u.id), fold(u.name))]
-        return exact or [u for u in self.units if fold(u.name).startswith(want)][:1] if want else []
+            return list(pool)
+        exact = [u for u in pool if want in (fold(u.id), fold(u.name))]
+        if exact:
+            return exact
+        start = [u for u in pool if fold(u.name).startswith(want)]
+        if start:
+            return start[:1]
+        inner = [u for u in pool if f" {want}" in f" {fold(u.name)}"]
+        return inner if len(inner) == 1 else []
 
 
 def fmt(t):
@@ -508,33 +812,51 @@ def word(text):
 
 
 def screen(home, sel, note, pending, width, scenes=()):
-    """The selected unit in large digits, then every device of the account, the selected one marked, then the keys."""
-    if not home.units:
-        out = ["", f"  {D}no air conditioner in this account{R}", ""]
+    """The selected device in large digits (an air conditioner's target, a TV's volume), then every device of the
+    house, the selected one marked, then the keys."""
+    if not home.controls:
+        out = ["", f"  {D}nothing to control in this house{R}", ""]
         return out + [f"  {D}{d.name}  {d.kind.replace('_', ' ')}{R}" for d in home.devices]
-    u = home.units[sel]
+    u = home.controls[sel]
     lit = A if u.on else D
-    target = pending if pending is not None else (u.target if u.setting() else None)
-    digits = big(fmt(target) if target is not None else "--")
-    mode = u.mode
-    info = [f"{D}room{R} {B}{fmt(u.room)}°{R}",
-            f"{lit}{GLYPH.get(mode, '')} {word(mode)}{R}" if mode else "",
-            f"{D}fan{R} {word(u.fan)}" if u.fan else ""]
     power = f"{A}{B}● on{R}" if u.on else f"{D}○ off{R}"
+    if isinstance(u, TV):
+        digits = big(str(u.volume) if u.on and u.volume is not None else "--")
+        info = [f"{lit}\U000f0502 {u.input_name}{R}" if u.on else "",
+                f"{D}sound{R} {u.sound}" if u.on and u.sound else "",
+                f"{WARN}muted{R}" if u.on and u.muted else ""]
+        mark_text = "vol"
+    else:
+        target = pending if pending is not None else (u.target if u.setting() else None)
+        digits = big(fmt(target) if target is not None else "--")
+        mode = u.mode
+        info = [f"{D}room{R} {B}{fmt(u.room)}°{R}",
+                f"{lit}{GLYPH.get(mode, '')} {word(mode)}{R}" if mode else "",
+                f"{D}fan{R} {word(u.fan)}" if u.fan else ""]
+        mark_text = "°C" if target is not None else "  "
     out = ["", f"  {B}{u.name}{R}   {power}" + (f"   {BAD}{u.error}{R}" if u.error else ""), ""]
     for i in range(3):
-        mark = f"{lit}°C{R}" if i == 1 and target is not None else "  "
+        mark = f"{lit}{mark_text}{R}" if i == 1 else " " * len(mark_text)
         out.append(f"  {B}{lit}{digits[i]}{R}{mark}   {info[i]}")
     out.append("")
     namew = min(max(len(d.name) for d in home.devices), max(8, width - 34))
     for d in home.devices:
         name = d.name[:namew].ljust(namew)
-        if not isinstance(d, Unit):
+        if not isinstance(d, (Unit, TV)):
             out.append(f"    {D}{name}  {d.kind.replace('_', ' ')}{R}")
             continue
         here = d is u
         lead = f"{A}{B}▸{R} " if here else "  "
         style = B if here else ""
+        if isinstance(d, TV):
+            if d.error:
+                state = f"{BAD}{d.error}{R}"
+            elif not d.on:
+                state = f"{D}○ off{R}"
+            else:
+                state = f"{A}●{R} {d.input_name:<8} {D}vol{R} {B}{d.volume}{R}" + (f" {WARN}muted{R}" if d.muted else "")
+            out.append(f"  {lead}{style}{name}{R}  {state}")
+            continue
         if d.error:
             state = f"{BAD}{d.error}{R}"
         elif not d.on:
@@ -543,7 +865,8 @@ def screen(home, sel, note, pending, width, scenes=()):
             t = f"{fmt(d.target)}°" if d.setting() and d.target is not None else ""
             state = f"{A}●{R} {word(d.mode):<8} {B}{t:<5}{R} {D}room{R} {fmt(d.room)}°"
         out.append(f"  {lead}{style}{name}{R}  {state}")
-    out += ["", f"  {D}j k unit  space power  +- temp  m mode  f fan  r refresh{R}"]
+    keys = "+- volume  m mute  i input  s sound" if isinstance(u, TV) else "+- temp  m mode  f fan"
+    out += ["", f"  {D}j k device  space power  {keys}  r refresh{R}"]
     if scenes:
         out.append(f"  {D}scenes{R}  " + "  ".join(f"{A}{i}{R} {sc['name']}" for i, sc in enumerate(scenes[:9], 1)))
     if note:
@@ -615,7 +938,7 @@ class Widget:
             self.wake()
             try:
                 job()
-            except ThinQError as e:
+            except HomeError as e:
                 self.note = str(e)
             except Exception as e:   # a widget that dies is restarted by the session: better to say what broke
                 self.note = f"error: {e}"
@@ -624,24 +947,30 @@ class Widget:
             self.wake()
 
     def connect(self):
-        pat = token()
-        if not pat:
-            self.home, self.note = None, f"No token. From connect-pat.lgthinq.com:\n\n  install -m600 /dev/null {TOKEN_FILE}\n  $EDITOR {TOKEN_FILE}"
+        pat, stt = token(), secret(ST_TOKEN_FILE)
+        if not pat and not stt:
+            self.home, self.note = None, (f"No token. LG's from connect-pat.lgthinq.com, Samsung's from "
+                                          f"account.smartthings.com/tokens:\n\n  install -m600 /dev/null {TOKEN_FILE}\n"
+                                          f"  install -m600 /dev/null {ST_TOKEN_FILE}")
             return
-        home = Home(ThinQ(pat, self.conf["country"]))
+        home = Home(ThinQ(pat, self.conf["country"]) if pat else None, SmartThings(stt) if stt else None)
         first = home.find(self.conf["aircon"]) if self.conf["aircon"] else []
         home.refresh()   # shown only once it has a state: never a house of units "off" for a moment
-        self.sel = home.units.index(first[0]) if first else 0
-        self.home, self.note = home, ""
+        self.sel = home.controls.index(first[0]) if first else 0
+        self.home, self.note = home, self.maker_errors(home)
+
+    @staticmethod
+    def maker_errors(home):
+        return "; ".join(f"{maker}: {err}" for maker, err in home.errors)
 
     def load(self):
         if self.home is None:
             return self.connect()
         self.home.refresh()
-        self.note = ""
+        self.note = self.maker_errors(self.home)
 
     def unit(self):
-        return self.home.units[self.sel] if self.home and self.home.units else None
+        return self.home.controls[self.sel] if self.home and self.home.controls else None
 
     def act(self, u, what, *args):
         def job():
@@ -667,7 +996,9 @@ class Widget:
         elif k in ("j", DOWN, "\t", "k", UP):
             self.flush()
             step = -1 if k in ("k", UP) else 1
-            self.sel = (self.sel + step) % len(self.home.units)
+            self.sel = (self.sel + step) % len(self.home.controls)
+        elif isinstance(u, TV):
+            self.tv_key(u, k)
         elif k == " ":
             self.act(u, "set_power", not u.on)
         elif k in ("+", "=", RIGHT, "-", "_", LEFT):
@@ -686,6 +1017,20 @@ class Widget:
             self.act(u, "set_fan", nextof(u.fans, u.fan))
         elif k in "123456789" and len(k) == 1 and int(k) <= len(self.conf["scenes"]):
             self.flush()
+            self.run_scene(self.conf["scenes"][int(k) - 1])
+
+    def tv_key(self, t, k):
+        if k == " ":
+            self.act(t, "set_power", not t.on)
+        elif k in ("+", "=", RIGHT, "-", "_", LEFT):
+            self.act(t, "set_volume", "up" if k in ("+", "=", RIGHT) else "down")
+        elif k == "m":
+            self.act(t, "set_mute", not t.muted)
+        elif k == "i" and t.inputs:
+            self.act(t, "set_input", nextof([i for i, _ in t.inputs], t.input))
+        elif k == "s" and t.sounds:
+            self.act(t, "set_sound", nextof(t.sounds, t.sound))
+        elif k in "123456789" and len(k) == 1 and int(k) <= len(self.conf["scenes"]):
             self.run_scene(self.conf["scenes"][int(k) - 1])
 
     def run_scene(self, scene):
@@ -808,7 +1153,10 @@ def counter(spin, label, total):
     return done
 
 USAGE = ("usage: carbonian-home [-q] status | devices | list | widget [--once] | scene [NAME [--dry-run]]\n"
-         "       carbonian-home [-q] aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]")
+         "       carbonian-home [-q] aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]\n"
+         "       carbonian-home [-q] tv [NAME | all] [status | on | off | volume N|up|down | mute | unmute |"
+         " input NAME | sound NAME | key KEY]")
+TV_VERBS = ("status", "on", "off", "volume", "mute", "unmute", "input", "sound", "key")
 
 
 def scene_report(results, dry, out=None):
@@ -826,7 +1174,7 @@ def scene_report(results, dry, out=None):
             out.print(f"{name}: " + ("ok" if steps else "already so"))
     return failed
 VERBS = ("status", "on", "off", "temp", "mode", "fan")
-KIND_TITLE = {"air_conditioner": "aircon"}   # the word a scene line and the command line use for a kind
+KIND_TITLE = {"air_conditioner": "aircon", "tv": "tv", "bluetoothtracker": "tag", "mobilepresence": "phone"}   # the word a scene line and the command line use for a kind
 
 
 def status_lines(home, colour):
@@ -842,7 +1190,15 @@ def status_lines(home, colour):
         out.append(f"{b}{KIND_TITLE.get(kind, kind.replace('_', ' '))}{r}")
         for x in (x for x in home.devices if x.kind == kind):
             name = x.name.ljust(namew)
-            if not isinstance(x, Unit):
+            if isinstance(x, TV):
+                if x.error:
+                    out.append(f"  {name}  {bad}{x.error}{r}")
+                elif not x.on:
+                    out.append(f"  {name}  {d}off{r}")
+                else:
+                    out.append(f"  {name}  {a}on{r}   {x.input_name:<8} {d}volume{r} {b}{x.volume}{r}"
+                               + (f" {d}muted{r}" if x.muted else "") + (f"  {d}sound{r} {x.sound}" if x.sound else ""))
+            elif not isinstance(x, Unit):
                 out.append(f"  {name}  {d}{x.model}{r}")
             elif x.error:
                 out.append(f"  {name}  {bad}{x.error}{r}")
@@ -873,47 +1229,59 @@ def command(args, quiet=False):
             return
         scene = next((sc for sc in conf["scenes"] if fold(sc["name"]) == fold(name)), None)
         if scene is None:
-            raise ThinQError(f"no scene {name}: " + (", ".join(sc["name"] for sc in conf["scenes"]) or "none in home.conf"))
-    pat = token()
-    if not pat:
-        sys.exit(f"carbonian-home: no token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
-    api = ThinQ(pat, conf["country"])
+            raise HomeError(f"no scene {name}: " + (", ".join(sc["name"] for sc in conf["scenes"]) or "none in home.conf"))
+    pat, stt = token(), secret(ST_TOKEN_FILE)
+    if not pat and not stt:
+        sys.exit(f"carbonian-home: no token: LG's in {TOKEN_FILE} (connect-pat.lgthinq.com), Samsung's in "
+                 f"{ST_TOKEN_FILE} (account.smartthings.com/tokens); each alone in its file, mode 600")
+    api = ThinQ(pat, conf["country"]) if pat else None
+    st = SmartThings(stt) if stt else None
+
+    def house(lg=True, samsung=True):
+        """The house of the makers asked; a maker that failed is said, the others go on."""
+        home = Home(api if lg else None, st if samsung else None)
+        for maker, err in home.errors:
+            spin.print(f"carbonian-home: {maker}: {err}", err=True)
+        return home
     if args[0] == "status":
-        with spin("LG ThinQ: the devices of the account"):
-            home = Home(api)
-            home.refresh(done=counter(spin, "reading", len(home.units)))
-        print("\n".join(status_lines(home, sys.stdout.isatty())) or "no device in this account")
-        if any(u.error for u in home.units):
+        with spin("the devices of the house"):
+            home = house()
+            home.refresh(done=counter(spin, "reading", len(home.controls)))
+        print("\n".join(status_lines(home, sys.stdout.isatty())) or "no device in this house")
+        if home.errors or any(u.error for u in home.controls):
             sys.exit(1)
         return
     if args[0] in ("devices", "list"):
-        with spin("LG ThinQ: the devices of the account"):
-            found = api.call("GET", "devices") or []
-        for d in (Device(x) for x in found):
+        with spin("the devices of the house"):
+            home = house()
+        for d in home.devices:
             print(f"{d.id}  {d.kind}  {d.name}  {d.model}")
         return
     if args[0] == "scene":
-        with spin(f"{scene['name']}: the devices of the account"):
-            home = Home(api)
-            n = len({u.id for kind, which, _, _ in scene["lines"] if kind == "aircon"
-                     for u in (home.units if which == "all" else [x for w in which for x in home.find(w)])})
+        with spin(f"{scene['name']}: the devices of the house"):
+            home = house()
+            n = len(home.members(scene)[0])
             results = home.scene(scene, dry, done=counter(spin, scene["name"] + (" (dry run)" if dry else ""), n))
         if scene_report(results, dry):
             sys.exit(1)
         return
+    if args[0] == "tv":
+        return tv_command(args[1:], st, spin, house)
     if args[0] != "aircon":
         sys.exit(USAGE)
+    if api is None:
+        raise HomeError(f"no LG token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
     rest = args[1:]
     cut = next((i for i, a in enumerate(rest) if a in VERBS), len(rest))
     name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
     with spin("LG ThinQ: the devices of the account"):
-        home = Home(api)
+        home = house(samsung=False)
     if not home.units:
-        raise ThinQError("no air conditioner in this account")
+        raise HomeError("no air conditioner in this account")
     if name:
         units = home.find(name)
         if not units:
-            raise ThinQError(f"no air conditioner named {name}: " + ", ".join(u.name for u in home.units))
+            raise HomeError(f"no air conditioner named {name}: " + ", ".join(u.name for u in home.units))
     elif verb == "status":
         units = home.units
     elif conf["aircon"] and home.find(conf["aircon"]):
@@ -921,7 +1289,7 @@ def command(args, quiet=False):
     elif len(home.units) == 1:
         units = home.units
     else:
-        raise ThinQError("which one? " + ", ".join(u.name for u in home.units) + ", or all")
+        raise HomeError("which one? " + ", ".join(u.name for u in home.units) + ", or all")
     if verb != "status" and not (verb in ("on", "off") or (verb in ("temp", "mode", "fan") and arg)):
         sys.exit(USAGE)
     failed = False
@@ -940,8 +1308,58 @@ def command(args, quiet=False):
                 else:
                     (u.set_mode if verb == "mode" else u.set_fan)(arg)
                 spin.print(f"{u.name}: ok")
-            except ThinQError as e:
+            except HomeError as e:
                 spin.print(f"{u.name}: {e}", err=True)
+                failed = True
+    if failed:
+        sys.exit(1)
+
+
+def tv_command(rest, st, spin, house):
+    """carbonian-home tv [NAME | all] [VERB [ARG]]: a TV by its name in SmartThings, or the only one."""
+    if st is None:
+        raise HomeError(f"no SmartThings token in {ST_TOKEN_FILE} (account.smartthings.com/tokens, mode 600)")
+    cut = next((i for i, a in enumerate(rest) if a in TV_VERBS), len(rest))
+    name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
+    needs = {"volume": lambda a: a in ("up", "down") or (a or "").isdigit(), "input": bool, "sound": bool, "key": bool}
+    if verb in needs and not needs[verb](arg):
+        sys.exit(USAGE)
+    with spin("SmartThings: the devices of the account"):
+        home = house(lg=False)
+    if not home.tvs:
+        raise HomeError("no TV in this account")
+    if name:
+        tvs = home.find(name, home.tvs)
+        if not tvs:
+            raise HomeError(f"no TV named {name}: " + ", ".join(t.name for t in home.tvs))
+    elif verb == "status" or len(home.tvs) == 1:
+        tvs = home.tvs
+    else:
+        raise HomeError("which one? " + ", ".join(t.name for t in home.tvs) + ", or all")
+    failed = False
+    with spin:
+        home.refresh(tvs, done=counter(spin, "reading", len(tvs)))
+        for t in tvs:
+            if verb == "status":
+                spin.print(t.line())
+                continue
+            spin(f"{t.name}: {verb} {arg or ''}".rstrip())
+            try:
+                if verb in ("on", "off"):
+                    t.set_power(verb == "on")
+                elif verb in ("mute", "unmute"):
+                    t.set_mute(verb == "mute")
+                elif verb == "volume":
+                    t.set_volume(arg)
+                elif verb == "input":
+                    t.set_input(arg)
+                elif verb == "sound":
+                    t.set_sound(arg)
+                else:
+                    t.send_key(arg)
+                spin.print(f"{t.name}: ok")
+            except HomeError as e:
+                spin.print(f"{t.name}: {e}", err=True)
                 failed = True
     if failed:
         sys.exit(1)
@@ -959,12 +1377,12 @@ def main():
         if "--once" in args:   # draw once and exit
             try:
                 w.load()
-            except ThinQError as e:
+            except HomeError as e:
                 w.note = str(e)
             print("\n".join(w.lines()))
             return
         w.run()
-    except ThinQError as e:
+    except HomeError as e:
         sys.exit(f"carbonian-home: {e}")
 
 

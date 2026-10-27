@@ -23,13 +23,26 @@ carbonian\-home \- the house's devices from the terminal and the widgets
 .IR MODE " | "
 .B fan
 .IR SPEED ]
+.br
+.B carbonian\-home tv
+.RI [ NAME " | " \fBall\fR ]
+.RB [ status " | " on " | " off " | " volume
+.IR N | \fBup\fR | \fBdown\fR " | "
+.BR mute " | " unmute " | " input
+.IR NAME " | "
+.B sound
+.IR NAME " | "
+.B key
+.IR KEY ]
 .SH DESCRIPTION
 .B carbonian\-home
-shows and controls the house's devices.
-Today one kind: an LG ThinQ air conditioner, through LG's ThinQ Connect API.
-The units have no local API, so every reading and every command goes through LG's cloud.
-It speaks the REST contract of LG's thinqconnect SDK with Python's standard library, so nothing else has to be installed.
-.PP
+shows and controls the house's devices, each maker through its own API:
+LG's air conditioners through ThinQ Connect (the REST contract of LG's thinqconnect SDK), Samsung's TVs through
+SmartThings (Samsung's API). Both are cloud APIs: every reading and every command goes through the maker's cloud.
+Python's standard library only, so nothing else has to be installed.
+Each maker has its token alone in a file, mode 600; a maker whose token is not there is not asked anything,
+and one that fails (an expired token) is said while the others go on.
+.SS LG
 Sign in at
 .I https://connect\-pat.lgthinq.com
 with the ThinQ account, make a Personal Access Token and put it alone in
@@ -44,6 +57,13 @@ $EDITOR ~/.config/carbonian/thinq\-token
 A token file that others can read is refused. Until the file exists nothing is asked of the network.
 A client id of its own is kept in
 .IR ~/.local/state/carbonian/thinq\-client\-id .
+.SS Samsung
+Sign in at
+.I https://account.smartthings.com/tokens
+with the Samsung account, make a token with the devices and locations scopes, and put it alone in
+.IR ~/.config/carbonian/smartthings\-token ,
+mode 600.
+A token made there lasts 24 hours; when it expires the commands say so.
 .SH OPTIONS
 .TP
 .BR \-q ", " \-\-quiet
@@ -54,9 +74,9 @@ The widget shows the same mark on its status line while a call is out.
 .SH COMMANDS
 .TP
 .B widget
-Every device of the account as a widget. The air conditioner selected is on top, its target temperature in
-large digits with the room's, the mode and the fan; below it the list of the devices, each air conditioner with
-its state (on or off, mode, target, room), the selected one marked. Other kinds are listed by name.
+Every device of the house as a widget. The device selected is on top in large digits (an air conditioner's
+target with the room, the mode and the fan; a TV's volume with its input and sound mode); below it the list of
+the devices, each air conditioner and TV with its state, the selected one marked. Other kinds are listed by name.
 It is not in the widgets by default; add a line to
 .BR widgets.conf (5):
 .RS
@@ -66,10 +86,11 @@ aircon   62%    carbonian\-home widget
 .fi
 .RE
 .IP
-With the pane in focus: j and k (the up and down arrows, tab) choose the air conditioner; what follows acts on
-that one only: space turns it on or off, + and \- (the left and right arrows) change its target by the unit's
-step, in the mode it is in (sent once the keys stop, or when another unit is chosen), m steps through the modes it
-accepts, f through the fan speeds; r reads them all again. The scenes of
+With the pane in focus: j and k (the up and down arrows, tab) choose the device; what follows acts on that one
+only, and space turns it on or off. An air conditioner: + and \- (the left and right arrows) change its target by
+the unit's step, in the mode it is in (sent once the keys stop, or when another unit is chosen), m steps through
+the modes it accepts, f through the fan speeds. A TV: + and \- change the volume, m mutes or not, i steps through
+the inputs, s through the sound modes. r reads them all again. The scenes of
 .BR home.conf (5)
 are listed under the keys: 1 runs the first, 2 the next, up to 9.
 While the widgets are hidden it reads nothing.
@@ -119,8 +140,30 @@ cool, air_dry, fan, heat, auto: what the unit accepts (a wrong one lists them).
 .TP
 .BR "aircon " [\fINAME\fR] " fan \fISPEED\fR"
 low, mid, high, auto: what the unit accepts.
+.TP
+.BR tv " [\fINAME\fR] [" status ]
+A line for each TV (or the one named, or the only one): on or off, the input, the volume, the sound mode.
+A name is found as for the air conditioners, or by the start of one of its words (\fBliving\fR).
+.TP
+.BR "tv " [\fINAME\fR] " on" " | " off
+An older set (the TV says so) is not turned on over the network: its remote does it.
+.TP
+.BR "tv " [\fINAME\fR] " volume \fIN\fR" | up | down
+.TP
+.BR "tv " [\fINAME\fR] " mute" " | " unmute
+.TP
+.BR "tv " [\fINAME\fR] " input \fINAME\fR"
+The inputs the TV reports: \fBtv\fR, \fBhdmi1\fR (a wrong one lists them).
+.TP
+.BR "tv " [\fINAME\fR] " sound \fINAME\fR"
+The sound modes the TV reports (a wrong one lists them).
+.TP
+.BR "tv " [\fINAME\fR] " key \fIKEY\fR"
+A key of the remote: HOME, BACK, UP, DOWN, LEFT, RIGHT, OK, MENU, SOURCE, 0 to 9, CHUP, CHDOWN...
 .SH FILES
 .I ~/.config/carbonian/thinq\-token
+.br
+.I ~/.config/carbonian/smartthings\-token
 .br
 .I /etc/carbonian/home.conf
 .br
@@ -131,6 +174,8 @@ carbonian\-home status
 carbonian\-home aircon suite temp 23
 carbonian\-home aircon sala de jantar mode cool
 carbonian\-home aircon all off
+carbonian\-home tv living volume 12
+carbonian\-home tv input hdmi1
 carbonian\-home scene inverno \-\-dry\-run
 .fi
 .SH EXIT STATUS

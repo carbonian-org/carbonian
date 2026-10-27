@@ -7,6 +7,7 @@ Recommends: python3-carbonian
 Section: utils
 Priority: optional
 Description: the house's devices from the terminal and the widgets
- carbonian-home shows and controls the house's devices from a terminal, a script or a pane of the widgets.
- Today one kind: an LG ThinQ air conditioner, through LG's ThinQ Connect API (LG's cloud, a Personal Access
- Token), with Python's standard library only. Nothing is asked of the network until a token is set.
+ carbonian-home shows and controls the house's devices from a terminal, a script or a pane of the widgets,
+ each maker through its own API: LG ThinQ air conditioners (ThinQ Connect) and Samsung TVs (SmartThings), with
+ Python's standard library only. Scenes set devices of several makers at once. Nothing is asked of the network
+ until a maker's token is set.

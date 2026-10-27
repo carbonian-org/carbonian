@@ -250,6 +250,8 @@ class HomeTest(unittest.TestCase):
         self.assertEqual([u.id for u in home.find('sala d')], ['ac-3'])       # a unique start
         self.assertEqual(len(home.find('all')), 3)
         self.assertEqual(home.find('quarto'), [])
+        self.assertEqual([u.id for u in home.find('jantar')], ['ac-3'])   # the start of a word, if only one has it
+        self.assertEqual(home.find('te'), [])                             # neither 'Suíte' nor anything starts so
 
     def test_the_target_follows_the_mode(self):
         self.write_token()
@@ -380,7 +382,7 @@ class HomeTest(unittest.TestCase):
             w = self.h.Widget(self.h.config())
             w.load()
             text = plain(w.lines())
-            self.assertIn('no air conditioner in this account', text)
+            self.assertIn('nothing to control in this house', text)
             self.assertIn('Cozinha  refrigerator', text)
             w.key(' ')   # nothing to act on: no error
         finally:
@@ -573,6 +575,247 @@ class HomeTest(unittest.TestCase):
         self.assertIn('⠙ Sala...', plain(w.lines()))   # it turns
         w.note = ''
         self.assertIn('reading...', plain(w.lines()))
+
+
+
+# ---- Samsung: a fake SmartThings with the user's TV (a UN50KU6000 of 2016, 27/10/2026) ----
+
+def st_tv_status(on=True, volume=3, inp='HDMI1', sound='Música', muted=False):
+    v = lambda x: {'value': x}
+    return {'components': {'main': {
+        'switch': {'switch': v('on' if on else 'off')},
+        'audioVolume': {'volume': v(volume)},
+        'audioMute': {'mute': v('muted' if muted else 'unmuted')},
+        'mediaInputSource': {'supportedInputSources': v([]), 'inputSource': v('digitalTv')},
+        'samsungvd.mediaInputSource': {'supportedInputSourcesMap': v([{'id': 'dtv', 'name': 'TV'},
+                                                                      {'id': 'HDMI1', 'name': 'Desconhecido (HDMI 1/DVI)'}]),
+                                       'inputSource': v(inp)},
+        'custom.soundmode': {'supportedSoundModes': v(['Padrão', 'Música', 'Filme', 'Voz Destacada', 'Amplificar']),
+                             'soundMode': v(sound)},
+        'samsungvd.supportsPowerOnByOcf': {'supportsPowerOnByOcf': v('false')}}}}
+
+
+ST_DEVICES = [
+    {'deviceId': 'tag-1', 'label': 'SmartTag', 'type': 'BLE_D2D', 'components': [{'id': 'main', 'categories': [{'name': 'Tag'}]}]},
+    {'deviceId': 'tv-1', 'label': '[TV] Bichones Living Room', 'type': 'OCF',
+     'ocf': {'modelNumber': 'UN50KU6000', 'ocfDeviceType': 'oic.d.tv'},
+     'components': [{'id': 'main', 'categories': [{'name': 'Television'}]}]},
+]
+
+
+class FakeST(http.server.BaseHTTPRequestHandler):
+    """Answers as api.smartthings.com/v1 does; the device list in two pages, to follow _links.next."""
+    calls, status, health, fail = [], None, 'ONLINE', None
+
+    def reply(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_one(self, method):
+        n = int(self.headers.get('Content-Length') or 0)
+        body = json.loads(self.rfile.read(n)) if n else None
+        FakeST.calls.append((method, self.path, self.headers, body))
+        if FakeST.fail:
+            return self.reply(FakeST.fail, {'error': {'code': 'X', 'message': 'nope'}})
+        base = f'http://127.0.0.1:{self.server.server_address[1]}/v1/'
+        if self.path == '/v1/devices':
+            return self.reply(200, {'items': ST_DEVICES[:1], '_links': {'next': {'href': base + 'devices?page=2'}}})
+        if self.path == '/v1/devices?page=2':
+            return self.reply(200, {'items': ST_DEVICES[1:], '_links': {}})
+        if self.path == '/v1/devices/tv-1/status':
+            return self.reply(200, FakeST.status)
+        if self.path == '/v1/devices/tv-1/health':
+            return self.reply(200, {'state': FakeST.health})
+        if self.path == '/v1/devices/tv-1/commands':
+            return self.reply(200, {'results': [{'status': 'ACCEPTED'}]})
+        self.reply(404, {'error': {'code': 'NotFound', 'message': 'no such path'}})
+
+    def do_GET(self):
+        self.handle_one('GET')
+
+    def do_POST(self):
+        self.handle_one('POST')
+
+    def log_message(self, *a):
+        pass
+
+
+class SamsungTest(HomeTest):
+    """The same house (LG's fake too), with Samsung's TV."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.st_srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeST)
+        threading.Thread(target=cls.st_srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.st_srv.shutdown()
+        cls.st_srv.server_close()
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        FakeST.calls, FakeST.status, FakeST.health, FakeST.fail = [], st_tv_status(), 'ONLINE', None
+        self.h.SmartThings.BASE = f'http://127.0.0.1:{self.st_srv.server_address[1]}/v1/'
+
+    def write_st_token(self, mode=0o600):
+        with open(self.h.ST_TOKEN_FILE, 'w') as f:
+            f.write('st-secret\n')
+        os.chmod(self.h.ST_TOKEN_FILE, mode)
+
+    def st_home(self, lg=False):
+        home = self.h.Home(self.h.ThinQ(self.h.token(), 'BR') if lg else None, self.h.SmartThings(self.h.secret(self.h.ST_TOKEN_FILE)))
+        home.refresh()
+        return home
+
+    def commands(self):
+        return [c[3]['commands'] for c in FakeST.calls if c[0] == 'POST']
+
+    # The tests of HomeTest run here too: the LG side does not change with Samsung's token there.
+
+    def test_tv_reads(self):
+        self.write_st_token()
+        home = self.st_home()
+        self.assertEqual(FakeST.calls[0][2]['Authorization'], 'Bearer st-secret')
+        self.assertEqual([d.name for d in home.devices], ['SmartTag', 'Bichones Living Room'])   # both pages; "[TV]" off
+        tv = home.tvs[0]
+        self.assertEqual((tv.on, tv.volume, tv.muted, tv.input, tv.input_name, tv.sound, tv.wakes),
+                         (True, 3, False, 'HDMI1', 'HDMI1', 'Música', False))
+        self.assertEqual(tv.inputs, [('dtv', 'TV'), ('HDMI1', 'HDMI1')])   # "Desconhecido (HDMI 1/DVI)" is HDMI1
+        self.assertEqual(tv.line(), 'Bichones Living Room: on, HDMI1, volume 3, sound Música')
+        self.assertEqual(home.devices[0].kind, 'tag')
+
+    def test_tv_commands(self):
+        self.write_st_token()
+        tv = self.st_home().tvs[0]
+        tv.set_volume(12)
+        tv.set_volume('up')
+        tv.set_mute(True)
+        tv.set_input('tv')
+        tv.set_sound('filme')
+        tv.send_key('home')
+        tv.set_power(False)
+        c = lambda cap, cmd, *a: [{'component': 'main', 'capability': cap, 'command': cmd, 'arguments': list(a)}]
+        self.assertEqual(self.commands(), [
+            c('audioVolume', 'setVolume', 12), c('audioVolume', 'volumeUp'), c('audioMute', 'mute'),
+            c('samsungvd.mediaInputSource', 'setInputSource', 'dtv'), c('custom.soundmode', 'setSoundMode', 'Filme'),
+            c('samsungvd.remoteControl', 'send', 'HOME'), c('switch', 'off')])
+        with self.assertRaisesRegex(self.h.HomeError, 'not turned on over the network'):
+            tv.set_power(True)   # supportsPowerOnByOcf is false: nothing sent
+        with self.assertRaisesRegex(self.h.HomeError, 'inputs: TV, HDMI1'):
+            tv.set_input('hdmi 3')
+        with self.assertRaisesRegex(self.h.HomeError, 'sound modes: Padrão, Música'):
+            tv.set_sound('rock')
+        self.assertEqual(len(self.commands()), 7)
+
+    def test_tv_errors(self):
+        self.write_st_token()
+        FakeST.fail = 401
+        with self.assertRaisesRegex(self.h.HomeError, 'SmartThings token is not valid or has expired'):
+            self.st_home()
+        FakeST.fail, FakeST.health = None, 'OFFLINE'
+        tv = self.st_home().tvs[0]
+        self.assertEqual((tv.error, tv.on), ('offline', False))
+
+    def test_tv_token_refused_if_readable(self):
+        self.write_st_token(0o644)
+        with self.assertRaisesRegex(self.h.HomeError, 'chmod 600'):
+            self.h.secret(self.h.ST_TOKEN_FILE)
+
+    def test_one_maker_failing_leaves_the_other(self):
+        self.write_token()
+        self.write_st_token()
+        FakeST.fail = 401
+        home = self.st_home(lg=True)
+        self.assertEqual(len(home.units), 3)
+        self.assertEqual(home.tvs, [])
+        self.assertEqual(home.errors[0][0], 'Samsung')
+
+    def test_tv_scenes(self):
+        self.write_token()
+        self.write_st_token()
+        self.write_conf('scene filme tv living volume 12 sound filme input hdmi1\nscene filme aircon sala cool 22\n'
+                        'scene sair tv all off\nscene sair aircon all off\nscene liga tv all on\nscene tvx tv all loud\n')
+        c = self.h.config()
+        self.assertEqual([sc['name'] for sc in c['scenes']], ['filme', 'sair', 'liga'])
+        self.assertTrue(c['bad'][0].endswith(':6: scene tvx tv all loud'))
+        filme, sair, liga = c['scenes']
+        home = self.st_home(lg=True)
+        with mock.patch.object(self.h.time, 'sleep'):
+            results = {(u.name if hasattr(u, 'name') else u): (steps, err) for u, steps, err in home.scene(filme)}
+        self.assertEqual(results['Bichones Living Room'][0], [   # HDMI1 is already the input: not sent again
+            {'component': 'main', 'capability': 'audioVolume', 'command': 'setVolume', 'arguments': [12]},
+            {'component': 'main', 'capability': 'custom.soundmode', 'command': 'setSoundMode', 'arguments': ['Filme']}])
+        self.assertIn('Sala', results)                           # one scene, two makers
+        self.assertEqual([c['command'] for c in self.commands()[-1]], ['setVolume', 'setSoundMode'])   # one request
+        res = {u.name: (steps, err) for u, steps, err in home.scene(sair, dry=True) if hasattr(u, 'name')}
+        self.assertEqual(res['Bichones Living Room'][0][0]['command'], 'off')
+        FakeST.status = st_tv_status(on=False)   # off: on is what it cannot do over the network
+        res = {u.name: err for u, _, err in home.scene(liga, dry=True)}
+        self.assertIn('not turned on over the network', res['Bichones Living Room'])
+        self.assertEqual(len(home.members(filme)[0]), 2)
+
+    def test_tv_command_line(self):
+        self.write_st_token()
+        code, out, _ = self.run_cli('tv')
+        self.assertEqual((code, out), (0, 'Bichones Living Room: on, HDMI1, volume 3, sound Música\n'))
+        self.assertEqual(self.run_cli('tv', 'volume', '15')[:2], (0, 'Bichones Living Room: ok\n'))   # the only TV: no name
+        self.assertEqual(self.commands()[-1][0]['arguments'], [15])
+        self.assertEqual(self.run_cli('tv', 'living', 'input', 'tv')[0], 0)
+        code, _, err = self.run_cli('tv', 'on')
+        self.assertEqual(code, 1)
+        self.assertIn('its remote turns it on', err)
+        self.assertEqual(self.run_cli('tv', 'volume', 'loud')[0], self.h.USAGE)
+        with self.assertRaisesRegex(self.h.HomeError, 'no TV named quarto'):
+            self.run_cli('tv', 'quarto', 'off')
+        self.assertFalse([c for c in FakeThinQ.calls])   # tv asks nothing of LG
+
+    def test_status_and_list_of_the_house(self):
+        self.write_token()
+        self.write_st_token()
+        code, out, _ = self.run_cli('status')
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r'tv\n  Bichones Living Room +on   HDMI1 +volume 3  sound Música')
+        self.assertIn('aircon', out)
+        code, out, _ = self.run_cli('list')
+        self.assertIn('tv-1  tv  Bichones Living Room  UN50KU6000', out)
+        self.assertIn('ac-1  air_conditioner  Suíte  RAC_056905_WW', out)
+        os.remove(self.h.TOKEN_FILE)
+        code, out, _ = self.run_cli('status')   # Samsung alone
+        self.assertEqual(code, 0)
+        self.assertNotIn('aircon', out)
+        with self.assertRaisesRegex(self.h.HomeError, 'no LG token'):
+            self.run_cli('aircon')
+
+    def test_widget_controls_the_tv(self):
+        self.write_token()
+        self.write_st_token()
+        w = self.h.Widget(self.h.config())
+        w.load()
+        self.assertEqual([x.name for x in w.home.controls][-1], 'Bichones Living Room')
+        text = plain(w.lines())
+        self.assertRegex(text, r'Bichones Living Room +● HDMI1 +vol 3')
+        w.sel = len(w.home.controls) - 1
+        text = plain(w.lines())
+        self.assertIn('Bichones Living Room   ● on', text)
+        self.assertIn(self.h.big('3')[1], text)                  # the volume in the large digits
+        self.assertIn('+- volume  m mute  i input  s sound', text)
+        with mock.patch.object(w, 'act') as act:
+            for k in ('+', '-', 'm', 'i', 's', ' '):
+                w.key(k)
+        self.assertEqual([c.args[1:] for c in act.call_args_list], [
+            ('set_volume', 'up'), ('set_volume', 'down'), ('set_mute', True), ('set_input', 'dtv'),
+            ('set_sound', 'Filme'), ('set_power', False)])
+
+    def test_no_token_at_all(self):
+        code = self.run_cli('status')[0]
+        self.assertIn('no token', code)
 
 
 if __name__ == '__main__':

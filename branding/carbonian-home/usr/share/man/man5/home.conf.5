@@ -33,7 +33,9 @@ Each line is for one kind of device, and a scene can have lines of several kinds
 .I KIND
 The kind of device the line is for:
 .B aircon
-(the only one today).
+(LG's air conditioners) or
+.B tv
+(Samsung's TVs).
 A line of another kind, or without one, is ignored.
 .TP
 .I WHICH
@@ -41,6 +43,16 @@ A line of another kind, or without one, is ignored.
 or names as in the ThinQ app, comma separated (\fBsala de jantar, quarto\fR); case and accents do not matter.
 .TP
 .I SETTINGS
+For
+.BR tv :
+.BR on ", " off
+(an older set is not turned on over the network: its remote does it),
+.BI "volume " N\fR,\fP
+.BR mute ", " unmute ,
+.BI "input " NAME
+(\fBtv\fR, \fBhdmi1\fR),
+.BI "sound " NAME
+(the TV's sound modes).
 For
 .BR aircon :
 .BR on ", " off ;
