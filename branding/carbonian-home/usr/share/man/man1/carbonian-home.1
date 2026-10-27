@@ -2,7 +2,9 @@
 .SH NAME
 carbonian\-home \- the house's devices from the terminal and the widgets
 .SH SYNOPSIS
-.B carbonian\-home widget
+.B carbonian\-home
+.RB [ \-q ]
+.B widget
 .RB [ \-\-once ]
 .br
 .B carbonian\-home devices
@@ -40,6 +42,13 @@ $EDITOR ~/.config/carbonian/thinq\-token
 A token file that others can read is refused. Until the file exists nothing is asked of the network.
 A client id of its own is kept in
 .IR ~/.local/state/carbonian/thinq\-client\-id .
+.SH OPTIONS
+.TP
+.BR \-q ", " \-\-quiet
+No progress line. Without it, while LG answers, a turning mark and what it waits for (the devices, the units
+read one by one: \fBreading: 3/5 \(md Sala\fR) are drawn on standard error and wiped when done; only when
+standard error is a terminal, so a script, a pipe or ssh without a terminal get the results alone.
+The widget shows the same mark on its status line while a call is out.
 .SH COMMANDS
 .TP
 .B widget

@@ -7,6 +7,7 @@
 # colours are the terminal's ANSI 0-15, so the palette decides them.
 #   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
 #   carbonian-home devices              the ThinQ devices of the account
+#   -q, --quiet                         no progress line while LG answers (there is one only on a terminal)
 #   carbonian-home scene [NAME [--dry-run]]   the scenes of home.conf, or run one (several units at once)
 #   carbonian-home aircon               a line of state for each air conditioner
 #   carbonian-home aircon NAME|all on | off | temp 23 | mode cool | fan auto     (NAME as in the ThinQ app; the
@@ -409,15 +410,20 @@ class Home:
                         else Device(d) for d in found]
         self.units = [d for d in self.devices if isinstance(d, Unit)]
 
-    def refresh(self, units=None):
-        """Each unit is its own call to LG: all at once, so five units take the time of one."""
-        threads = [threading.Thread(target=u.refresh) for u in (self.units if units is None else units)]
+    def refresh(self, units=None, done=None):
+        """Each unit is its own call to LG: all at once, so five units take the time of one. done(unit) is called
+        as each one answers (the progress on the command line)."""
+        def one(u):
+            u.refresh()
+            if done:
+                done(u)
+        threads = [threading.Thread(target=one, args=(u,)) for u in (self.units if units is None else units)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
 
-    def scene(self, scene, dry=False):
+    def scene(self, scene, dry=False, done=None):
         """Run a scene's aircon lines: merged unit by unit (a later line wins), every unit at once. Returns
         [(unit or name, payloads, error)] in the order of the units, then the names that match no unit. Lines of
         other kinds are for the devices that will have them."""
@@ -444,6 +450,8 @@ class Home:
                 results[u.id] = (u, u.apply(wants[u.id], dry), u.error or None)
             except ThinQError as e:
                 results[u.id] = (u, [], str(e))
+            if done:
+                done(u)
         threads = [threading.Thread(target=run, args=(u,)) for u in targets if not u.error]
         for u in targets:
             if u.error:
@@ -583,6 +591,8 @@ class Widget:
         self.lock = threading.Lock()
         self.cv = threading.Condition(self.lock)
         self.jobs = []
+        self.busy = False                # a call to LG is out: the note turns
+        self.frame = 0
         self.wake_r, self.wake_w = os.pipe()
         threading.Thread(target=self.worker, daemon=True).start()
 
@@ -600,12 +610,16 @@ class Widget:
                 while not self.jobs:
                     self.cv.wait()
                 job = self.jobs.pop(0)
+            self.busy = True
+            self.wake()
             try:
                 job()
             except ThinQError as e:
                 self.note = str(e)
             except Exception as e:   # a widget that dies is restarted by the session: better to say what broke
                 self.note = f"error: {e}"
+            with self.lock:
+                self.busy = bool(self.jobs)
             self.wake()
 
     def connect(self):
@@ -683,12 +697,19 @@ class Widget:
         self.note = f"{scene['name']}..."
         self.submit(job)
 
+    def spinning(self, note):
+        """The note with a turning mark in front while a call is out ("reading..." when it has nothing to say)."""
+        if not self.busy:
+            return note
+        mark = Spinner.FRAMES[self.frame % len(Spinner.FRAMES)]
+        return f"{mark} {note or 'reading...'}"
+
     def lines(self):
         if self.home is None:
-            return [""] + [f"  {x}" for x in self.note.split("\n")]
+            return [""] + [f"  {x}" for x in self.spinning(self.note).split("\n")]
         pending = self.pending[1] if self.pending and self.pending[0] is self.unit() else None
         width = os.get_terminal_size().columns if sys.stdout.isatty() else 80
-        return screen(self.home, self.sel, self.note, pending, width, self.conf["scenes"])
+        return screen(self.home, self.sel, self.spinning(self.note), pending, width, self.conf["scenes"])
 
     def run(self):
         fd = sys.stdin.fileno()
@@ -711,7 +732,8 @@ class Widget:
                 paint(self.lines(), full=resized[0])
                 resized[0] = False
                 ready, _, _ = select.select([sys.stdin, self.wake_r] if saved else [self.wake_r], [], [],
-                                             0.2 if self.pending is not None else 1.0)
+                                             0.1 if self.busy else 0.2 if self.pending is not None else 1.0)
+                self.frame += 1
                 if self.wake_r in ready:
                     os.read(self.wake_r, 64)
                 if sys.stdin in ready:
@@ -726,28 +748,88 @@ class Widget:
 
 # ---- the command line ----
 
-USAGE = ("usage: carbonian-home widget [--once] | devices | scene [NAME [--dry-run]]\n"
-         "       carbonian-home aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]")
+class Spinner:
+    """What it is waiting for, on standard error while LG answers: a turning mark and a line of text, redrawn ten
+    times a second, wiped when done. Only on a terminal: a script, a pipe or ssh without one get the results alone."""
+    FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+    def __init__(self, quiet=False):
+        self.on = not quiet and sys.stderr.isatty()
+        self.text, self.lock, self.stop, self.thread = "", threading.Lock(), threading.Event(), None
+
+    def __call__(self, text):
+        with self.lock:
+            self.text = text
+        return self
+
+    def __enter__(self):
+        if self.on and self.thread is None:
+            self.stop.clear()
+            self.thread = threading.Thread(target=self.spin, daemon=True)
+            self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        if self.thread:
+            self.stop.set()
+            self.thread.join()
+            self.thread = None
+            with self.lock:
+                sys.stderr.write("\r\033[K\033[?25h")
+                sys.stderr.flush()
+
+    def spin(self):
+        i = 0
+        while not self.stop.is_set():
+            with self.lock:
+                sys.stderr.write(f"\033[?25l\r\033[K{A}{self.FRAMES[i % len(self.FRAMES)]}{R} {D}{self.text}{R}")
+                sys.stderr.flush()
+            i += 1
+            self.stop.wait(0.1)
+
+    def print(self, line, err=False):
+        """A result while it spins: the line goes above the spinner."""
+        with self.lock:
+            if self.thread:
+                sys.stderr.write("\r\033[K")
+                sys.stderr.flush()
+            print(line, file=sys.stderr if err else sys.stdout, flush=True)
 
 
-def scene_report(results, dry):
+def counter(spin, label, total):
+    """A done(unit) for Home.refresh and Home.scene: "label: 3/5 · Sala"."""
+    n, lock = [0], threading.Lock()
+    def done(u):
+        with lock:
+            n[0] += 1
+            spin(f"{label}: {n[0]}/{total} · {u.name}")
+    spin(f"{label}: 0/{total}")
+    return done
+
+USAGE = ("usage: carbonian-home [-q] widget [--once] | devices | scene [NAME [--dry-run]]\n"
+         "       carbonian-home [-q] aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]")
+
+
+def scene_report(results, dry, out=None):
     """A line per unit of a scene that ran; True if one failed."""
+    out = out or Spinner(quiet=True)
     failed = False
     for u, steps, err in results:
         name = u.name if isinstance(u, Device) else u
         if err:
-            print(f"{name}: {err}", file=sys.stderr)
+            out.print(f"{name}: {err}", err=True)
             failed = True
         elif dry:
-            print(f"{name}: " + ("; ".join(json.dumps(p, ensure_ascii=False) for p in steps) or "nothing to change"))
+            out.print(f"{name}: " + ("; ".join(json.dumps(p, ensure_ascii=False) for p in steps) or "nothing to change"))
         else:
-            print(f"{name}: " + ("ok" if steps else "already so"))
+            out.print(f"{name}: " + ("ok" if steps else "already so"))
     return failed
 VERBS = ("status", "on", "off", "temp", "mode", "fan")
 
 
-def command(args):
+def command(args, quiet=False):
     conf = config()
+    spin = Spinner(quiet)
     for line in conf["bad"]:
         print(f"carbonian-home: not a scene, ignored: {line}", file=sys.stderr)
     if args[0] == "scene":
@@ -769,11 +851,18 @@ def command(args):
         sys.exit(f"carbonian-home: no token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
     api = ThinQ(pat, conf["country"])
     if args[0] == "devices":
-        for d in (Device(x) for x in api.call("GET", "devices") or []):
+        with spin("LG ThinQ: the devices of the account"):
+            found = api.call("GET", "devices") or []
+        for d in (Device(x) for x in found):
             print(f"{d.id}  {d.kind}  {d.name}  {d.model}")
         return
     if args[0] == "scene":
-        if scene_report(Home(api).scene(scene, dry), dry):
+        with spin(f"{scene['name']}: the devices of the account"):
+            home = Home(api)
+            n = len({u.id for kind, which, _, _ in scene["lines"] if kind == "aircon"
+                     for u in (home.units if which == "all" else [x for w in which for x in home.find(w)])})
+            results = home.scene(scene, dry, done=counter(spin, scene["name"] + (" (dry run)" if dry else ""), n))
+        if scene_report(results, dry):
             sys.exit(1)
         return
     if args[0] != "aircon":
@@ -781,7 +870,8 @@ def command(args):
     rest = args[1:]
     cut = next((i for i, a in enumerate(rest) if a in VERBS), len(rest))
     name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
-    home = Home(api)
+    with spin("LG ThinQ: the devices of the account"):
+        home = Home(api)
     if not home.units:
         raise ThinQError("no air conditioner in this account")
     if name:
@@ -796,36 +886,39 @@ def command(args):
         units = home.units
     else:
         raise ThinQError("which one? " + ", ".join(u.name for u in home.units) + ", or all")
+    if verb != "status" and not (verb in ("on", "off") or (verb in ("temp", "mode", "fan") and arg)):
+        sys.exit(USAGE)
     failed = False
-    home.refresh(units)
-    for u in units:
-        if verb == "status":
-            print(u.line())
-            continue
-        try:
-            if verb in ("on", "off"):
-                u.set_power(verb == "on")
-            elif verb == "temp" and arg:
-                u.set_target(float(arg.replace(",", ".")))
-            elif verb in ("mode", "fan") and arg:
-                (u.set_mode if verb == "mode" else u.set_fan)(arg)
-            else:
-                sys.exit(USAGE)
-            print(f"{u.name}: ok")
-        except ThinQError as e:
-            print(f"{u.name}: {e}", file=sys.stderr)
-            failed = True
+    with spin:
+        home.refresh(units, done=counter(spin, "reading", len(units)))
+        for u in units:
+            if verb == "status":
+                spin.print(u.line())
+                continue
+            spin(f"{u.name}: {verb} {arg or ''}".rstrip())
+            try:
+                if verb in ("on", "off"):
+                    u.set_power(verb == "on")
+                elif verb == "temp":
+                    u.set_target(float(arg.replace(",", ".")))
+                else:
+                    (u.set_mode if verb == "mode" else u.set_fan)(arg)
+                spin.print(f"{u.name}: ok")
+            except ThinQError as e:
+                spin.print(f"{u.name}: {e}", err=True)
+                failed = True
     if failed:
         sys.exit(1)
 
 
 def main():
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a not in ("-q", "--quiet")]
+    quiet = len(args) != len(sys.argv) - 1
     try:
         if not args or args[0] in ("-h", "--help"):
             sys.exit(USAGE)
         if args[0] != "widget":
-            return command(args)
+            return command(args, quiet)
         w = Widget(config())
         if "--once" in args:   # draw once and exit
             try:

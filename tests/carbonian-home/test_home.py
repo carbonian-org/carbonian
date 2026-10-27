@@ -159,10 +159,11 @@ class HomeTest(unittest.TestCase):
     def posts(self):
         return [c[3] for c in FakeThinQ.calls if c[0] == 'POST']
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, tty=False, quiet=False):
         with mock.patch('sys.stdout') as o, mock.patch('sys.stderr') as e:
+            o.isatty.return_value = e.isatty.return_value = tty   # a pipe, as a script sees it, unless tty
             try:
-                self.h.command(list(args))
+                self.h.command(list(args), quiet)
                 code = 0
             except SystemExit as x:
                 code = x.code
@@ -492,6 +493,53 @@ class HomeTest(unittest.TestCase):
             w.key('3')   # no third scene: nothing
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0]['name'], 'verao')
+
+
+    # ---- what it is waiting for ----
+
+    def test_spinner_on_a_terminal(self):
+        self.write_token()
+        slow = self.h.ThinQ.call
+
+        def call(api, *a, **k):   # slow enough for the spinner to draw
+            self.h.time.sleep(0.25)
+            return slow(api, *a, **k)
+        with mock.patch.object(self.h.ThinQ, 'call', call):
+            code, out, err = self.run_cli('aircon', tty=True)
+        self.assertEqual(code, 0)
+        self.assertIn('Suíte: on, heat', out)               # the results on standard output, untouched
+        self.assertIn('LG ThinQ: the devices of the account', err)
+        self.assertRegex(err, r'reading: \d/3')             # the progress, unit by unit
+        self.assertIn('⠋', err)
+        self.assertTrue(err.endswith('\r\033[K\033[?25h'))  # wiped at the end, the cursor back
+
+    def test_no_spinner_in_a_pipe_or_quiet(self):
+        self.write_token()
+        self.assertEqual(self.run_cli('aircon')[2], '')
+        self.assertEqual(self.run_cli('aircon', tty=True, quiet=True)[2], '')
+
+    def test_spinner_of_a_scene(self):
+        self.write_token()
+        self.write_conf('scene inverno aircon all heat 23°C fan low\n')
+        with mock.patch.object(self.h.time, 'sleep'):
+            done = []
+            spin = self.h.Spinner(quiet=True)
+            count = self.h.counter(spin, 'inverno', 3)
+            self.home().scene(self.h.config()['scenes'][0], done=lambda u: (done.append(u.name), count(u)))
+        self.assertEqual(sorted(done), ['Sala', 'Sala de Jantar', 'Suíte'])
+        self.assertRegex(spin.text, r'^inverno: 3/3 · ')
+
+    def test_widget_turns_while_busy(self):
+        self.write_token()
+        w = self.h.Widget(self.h.config())
+        w.load()
+        self.assertNotIn('⠋', plain(w.lines()))
+        w.busy, w.note = True, 'Sala...'
+        self.assertIn('⠋ Sala...', plain(w.lines()))
+        w.frame += 1
+        self.assertIn('⠙ Sala...', plain(w.lines()))   # it turns
+        w.note = ''
+        self.assertIn('reading...', plain(w.lines()))
 
 
 if __name__ == '__main__':
