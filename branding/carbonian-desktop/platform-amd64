@@ -29,6 +29,10 @@ psmisc               # killall, pstree, fuser
 rsync
 uuid-runtime         # uuidgen
 xdg-user-dirs        # ~/Documents, ~/Downloads...
+wireless-regdb       # Wi-Fi: the regulatory database (the kernel only recommends it)
+mesa-va-drivers      # video decoding on the GPU (Mesa only recommends it)
+mesa-vulkan-drivers  # Vulkan
+intel-media-va-driver  # video decoding on Intel graphics (Broadwell and newer)
 # the kernel that keeps the firmware picture at boot (follows Debian: factory/x86/kernel): only recommended,
 # so a live image or another PC runs Debian's own kernel
 recommends: linux-image-carbonian

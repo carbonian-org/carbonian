@@ -27,6 +27,9 @@ psmisc
 rsync
 uuid-runtime
 xdg-user-dirs
+wireless-regdb       # Wi-Fi: the regulatory database (the kernel only recommends it)
+mesa-va-drivers      # video decoding on the GPU (Mesa only recommends it)
+mesa-vulkan-drivers  # Vulkan
 # The rice, whole: what Carbonian sets out to make work comes with the desktop, nothing to add by hand
 # (Carbonian installs no recommends, so what our packages would only recommend is listed here)
 carbonian-notebook   # Python, R and Julia notebooks with the plots in the terminal

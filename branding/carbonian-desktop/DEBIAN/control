@@ -1,10 +1,11 @@
 Package: carbonian-desktop
-Version: 13.0+carbonian20
+Version: 13.0+carbonian21
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-release, carbonian-theme (>= 13.0+carbonian28), carbonian-zsh, carbonian-greet (>= 13.0+carbonian17),
  carbonian-shell (>= 0.20.1), carbonian-gears, foot (>= 1.21.0-2+carbonian1), fonts-jetbrains-mono,
- greetd, fastfetch, carbonian-rice, carbonian-sync, polkitd, libwlroots-0.20 (>= 0.20.2-1~carbonian13+1)
+ greetd, fastfetch, carbonian-rice, carbonian-sync, polkitd, swaylock, swayidle, grim, wl-clipboard, libglib2.0-bin,
+ taskwarrior, libwlroots-0.20 (>= 0.20.2-1~carbonian13+1)
 Recommends: carbonian-survey, bash-completion
 Section: metapackages
 Priority: optional
@@ -20,4 +21,6 @@ Description: the Carbonian experience
  .
  It also makes apt lean: no recommends or suggests (apt.conf.d/99carbonian). That
  setting arrives with this package, so its own first install needs
- --no-install-recommends, or apt adds what R and others merely recommend.
+ --no-install-recommends, or apt adds what R and others merely recommend. What
+ Carbonian's own packages only recommend and the session uses (the lock, idle,
+ screenshots, the clipboard, the to-do widget) is a dependency here instead.
