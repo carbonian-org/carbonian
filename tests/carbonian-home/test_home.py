@@ -612,6 +612,7 @@ class FakeST(http.server.BaseHTTPRequestHandler):
     developer.smartthings.com says: Basic client auth, a refresh token good once, a new pair each time."""
     calls, status, health, fail = [], None, 'ONLINE', None
     access, refresh, grants = {'st-secret'}, {}, []   # valid bearers; refresh token -> its client; token calls
+    oauth = None                                      # the app's OAuth settings once it is made
 
     def reply(self, code, body):
         data = json.dumps(body).encode()
@@ -633,8 +634,13 @@ class FakeST(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Authorization', '').removeprefix('Bearer ') not in FakeST.access:
             return self.reply(401, {'error': {'code': 'Unauthorized', 'message': 'expired'}})
         if self.path == '/v1/apps' and method == 'POST':
+            FakeST.oauth = dict(body['oauth'])
             return self.reply(200, {'app': {'appId': 'app-1', 'appType': body['appType']},
                                     'oauthClientId': 'cid', 'oauthClientSecret': 'csecret'})
+        if self.path == '/v1/apps/app-1/oauth':
+            if method == 'PUT':
+                FakeST.oauth = dict(body)
+            return self.reply(200, FakeST.oauth)
         base = f'http://127.0.0.1:{self.server.server_address[1]}/v1/'
         if self.path == '/v1/devices':
             return self.reply(200, {'items': ST_DEVICES[:1], '_links': {'next': {'href': base + 'devices?page=2'}}})
@@ -654,7 +660,7 @@ class FakeST(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Authorization') != 'Basic ' + base64.b64encode(b'cid:csecret').decode():
             return self.reply(401, {'error': 'invalid_client'})
         if f.get('grant_type') == 'authorization_code' and f.get('code') == 'the-code' \
-                and f.get('redirect_uri') == FakeST.redirect:
+                and f.get('redirect_uri') in (FakeST.oauth or {}).get('redirectUris', []):
             pass
         elif f.get('grant_type') == 'refresh_token' and FakeST.refresh.pop(f.get('refresh_token'), None):
             pass                                                  # good once: popped
@@ -672,6 +678,9 @@ class FakeST(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.handle_one('POST')
+
+    def do_PUT(self):
+        self.handle_one('PUT')
 
     def log_message(self, *a):
         pass
@@ -695,7 +704,7 @@ class SamsungTest(HomeTest):
     def setUp(self):
         super().setUp()
         FakeST.calls, FakeST.status, FakeST.health, FakeST.fail = [], st_tv_status(), 'ONLINE', None
-        FakeST.access, FakeST.refresh, FakeST.grants = {'st-secret'}, {}, []
+        FakeST.access, FakeST.refresh, FakeST.grants, FakeST.oauth = {'st-secret'}, {}, [], None
         self.h.SmartThings.BASE = f'http://127.0.0.1:{self.st_srv.server_address[1]}/v1/'
         with socket.socket() as probe:   # a free port for the sign-in's callback
             probe.bind(('127.0.0.1', 0))
@@ -928,6 +937,37 @@ class SamsungTest(HomeTest):
         FakeST.access.clear()
         with self.assertRaisesRegex(self.h.HomeError, 'login samsung'):
             self.st_home_signed_in()
+
+    def test_login_with_an_https_callback(self):
+        """SmartThings refuses localhost for some apps (403): an https callback, its address pasted back."""
+        self.write_st_token()
+        self.sign_in()                                    # the app made with localhost, as on the user's account
+        cb = 'https://carbonian.org/home/callback'
+        self.write_conf(f'samsung-callback {cb}\n')
+        said, seen = [], {}
+
+        def browser(url):
+            seen.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()})
+        def stdin_line():
+            return f"{cb}?code=the-code&state={seen['state']}\n"
+        with mock.patch.object(self.h.sys, 'stdin') as stdin:
+            stdin.readline.side_effect = stdin_line
+            self.h.st_login(out=said.append, wait=5, browser=browser)
+        self.assertEqual(seen['redirect_uri'], cb)
+        self.assertEqual(FakeST.oauth['redirectUris'], [self.h.ST_REDIRECT, cb])   # added, the old one kept
+        self.assertIn('now has the callback ' + cb, said[0])
+        self.assertEqual(FakeST.grants[-1]['redirect_uri'], cb)
+        self.assertEqual(self.h.read_json_secret(self.h.ST_SESSION_FILE)['access_token'], 'access-2')
+        puts = len([c for c in FakeST.calls if c[0] == 'PUT'])
+        with mock.patch.object(self.h.sys, 'stdin') as stdin:   # signed in again: the callback is there already
+            stdin.readline.side_effect = stdin_line
+            self.h.st_login(out=said.append, wait=5, browser=browser)
+        self.assertEqual(len([c for c in FakeST.calls if c[0] == 'PUT']), puts)
+
+    def test_login_refuses_a_plain_http_callback(self):
+        self.write_st_token()
+        with self.assertRaisesRegex(self.h.HomeError, 'must be https'):
+            self.h.st_login(out=lambda *a: None, wait=1, browser=lambda u: None, redirect='http://example.com/cb')
 
     def test_two_processes_renewing_at_once(self):
         self.write_st_token()

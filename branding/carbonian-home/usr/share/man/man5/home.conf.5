@@ -19,6 +19,14 @@ commands) act on when no name is given: its name in the ThinQ app or its id (\fB
 lists them). Empty: the widget starts on the account's first one, and a command without a name needs one when
 there are several.
 .TP
+.B samsung\-callback
+Where SmartThings sends the browser back after
+.BR "carbonian\-home login samsung" .
+Empty: \fIhttp://localhost:8645/callback\fR, answered by the command itself.
+SmartThings refuses localhost for some accounts (403 Forbidden); then an \fBhttps\fR address of one's own:
+it needs no page, since the code is in the address the browser ends at, which is pasted in the terminal.
+The sign-in adds it to carbonian\-home's app in the account (with the token from account.smartthings.com).
+.TP
 .B country BR
 The account's country, two letters. It picks LG's region: the Americas, Asia or Europe.
 .TP

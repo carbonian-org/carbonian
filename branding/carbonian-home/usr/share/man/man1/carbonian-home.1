@@ -70,7 +70,11 @@ mode 600; the app's client is kept in
 .IR ~/.config/carbonian/smartthings\-app .
 The browser then opens SmartThings's page to allow it, and goes back to
 .I http://localhost:8645/callback
-here (a browser on another machine cannot: paste the address it ends at in the terminal instead).
+here (a browser on another machine cannot: paste the address it ends at in the terminal instead), or to the
+https address of
+.BR home.conf (5)'s
+.BR samsung\-callback ,
+whose address is pasted (SmartThings refuses localhost for some accounts).
 The session is kept in
 .IR ~/.local/state/carbonian/smartthings\-session ;
 the token is not needed after that.

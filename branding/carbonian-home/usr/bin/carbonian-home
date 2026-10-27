@@ -146,7 +146,7 @@ def scene_line(words, parse=None):
 
 
 def config():
-    conf = {"refresh": "60s", "country": "BR", "aircon": ""}
+    conf = {"refresh": "60s", "country": "BR", "aircon": "", "samsung-callback": ""}
     scenes, bad = {}, []       # scenes: fold(name) -> {"name", "lines": [(kind, which, settings, text)]}
     for path in CONF_FILES:
         seen = set()           # a scene the user's file names replaces the system's of that name
@@ -403,13 +403,19 @@ def smartthings():
     return SmartThings(token=pat) if pat else None
 
 
-def st_login(out=print, wait=300.0, browser=webbrowser.open):
+def st_login(out=print, wait=300.0, browser=webbrowser.open, redirect=None):
     """Sign in to SmartThings once. The first time carbonian-home is registered in the account as an OAuth-In app
     (what "smartthings apps:create" makes: API_ONLY, CONNECTED_SERVICE), with the PAT, and its client id and secret
-    kept in ST_APP_FILE; the browser then opens SmartThings's page to allow it, which sends the browser back to a
-    server here for one request. Pasting the address the browser ends at does as well (a browser on another
-    machine cannot reach localhost here)."""
+    kept in ST_APP_FILE; the browser then opens SmartThings's page to allow it, which sends the browser back to the
+    callback: a server here for one request when it is localhost (pasting the address the browser ends at does as
+    well), or, for an https callback elsewhere (home.conf's samsung-callback: SmartThings refuses localhost for
+    some), the address pasted. A callback the app does not have yet is added to it first (with the PAT)."""
+    redirect = redirect or config()["samsung-callback"] or ST_REDIRECT
+    if not (redirect.startswith("https://") or urllib.parse.urlsplit(redirect).hostname in ("localhost", "127.0.0.1")):
+        raise HomeError(f"samsung-callback must be https (or localhost): {redirect}")
     client = read_json_secret(ST_APP_FILE)
+    if client is not None:
+        st_ensure_callback(client, redirect, out)
     if client is None:
         pat = secret(ST_TOKEN_FILE)
         if not pat:
@@ -419,7 +425,7 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open):
                 "description": "Carbonian's home app: the TVs and appliances of this account from its terminal",
                 "appType": "API_ONLY", "classifications": ["CONNECTED_SERVICE"], "singleInstance": True,
                 "principalType": "LOCATION",
-                "oauth": {"clientName": "carbonian-home", "scope": ST_SCOPES, "redirectUris": [ST_REDIRECT]}}
+                "oauth": {"clientName": "carbonian-home", "scope": ST_SCOPES, "redirectUris": [redirect]}}
         try:
             made = SmartThings(token=pat).call("POST", "apps", body)
         except HomeError as e:
@@ -430,14 +436,23 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open):
         out(f"carbonian-home registered in the Samsung account ({ST_APP_FILE})")
     state = secrets.token_urlsafe(24)
     url = SmartThings.BASE + "oauth/authorize?" + urllib.parse.urlencode(
-        {"client_id": client["client_id"], "response_type": "code", "redirect_uri": ST_REDIRECT,
+        {"client_id": client["client_id"], "response_type": "code", "redirect_uri": redirect,
          "scope": " ".join(ST_SCOPES), "state": state})
     got = {}
+
+    def pasted(line):
+        got.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(line.strip()).query).items()})
+    if urllib.parse.urlsplit(redirect).hostname not in ("localhost", "127.0.0.1"):
+        out("Allow carbonian-home in the browser (it opens now), or open this address:\n\n  " + url +
+            "\n\nThen paste here the address the browser ends at (it has code= in it):")
+        browser(url)
+        pasted(sys.stdin.readline())
+        return st_finish(got, state, client, redirect, out)
 
     class Callback(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            if urllib.parse.urlsplit(self.path).path == urllib.parse.urlsplit(ST_REDIRECT).path:
+            if urllib.parse.urlsplit(self.path).path == urllib.parse.urlsplit(redirect).path:
                 got.update({k: v[0] for k, v in q.items()})
             page = b"<!doctype html><title>carbonian-home</title><p>carbonian-home: done, this tab can be closed."
             self.send_response(200)
@@ -448,7 +463,7 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open):
 
         def log_message(self, *a):
             pass
-    port = urllib.parse.urlsplit(ST_REDIRECT).port
+    port = urllib.parse.urlsplit(redirect).port or 80
     try:
         server = http.server.HTTPServer(("127.0.0.1", port), Callback)
     except OSError:
@@ -462,10 +477,28 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open):
         while not got and time.monotonic() < end:
             server.handle_request()
             if not got and sys.stdin.isatty() and select.select([sys.stdin], [], [], 0)[0]:
-                line = sys.stdin.readline().strip()
-                got.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(line).query).items()})
+                pasted(sys.stdin.readline())
     finally:
         server.server_close()
+    return st_finish(got, state, client, redirect, out)
+
+
+def st_ensure_callback(client, redirect, out):
+    """The app must list the callback the sign-in uses: added if it is not there (the PAT may do it)."""
+    pat = secret(ST_TOKEN_FILE)
+    if not pat or not client.get("app_id"):
+        return   # nothing to check with: the sign-in says if SmartThings refuses it
+    api = SmartThings(token=pat)
+    oauth = api.call("GET", f"apps/{client['app_id']}/oauth")
+    uris = oauth.get("redirectUris") or []
+    if redirect not in uris:
+        api.call("PUT", f"apps/{client['app_id']}/oauth", {"clientName": oauth.get("clientName") or "carbonian-home",
+                                                            "scope": oauth.get("scope") or ST_SCOPES,
+                                                            "redirectUris": uris + [redirect]})
+        out(f"carbonian-home's app in the Samsung account now has the callback {redirect}")
+
+
+def st_finish(got, state, client, redirect, out):
     if not got:
         raise HomeError("no answer from the browser: carbonian-home login samsung again")
     if got.get("state") != state:
@@ -473,7 +506,7 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open):
     if got.get("error") or not got.get("code"):
         raise HomeError(f"SmartThings: {got.get('error') or 'no code'}: nothing kept")
     tokens = st_oauth({"grant_type": "authorization_code", "code": got["code"], "client_id": client["client_id"],
-                       "redirect_uri": ST_REDIRECT}, client)
+                       "redirect_uri": redirect}, client)
     write_json_secret(ST_SESSION_FILE, session_from(tokens, client))
     out(f"Samsung: signed in ({ST_SESSION_FILE}); renewed by itself while it is used at least once a month.")
     if os.path.exists(ST_TOKEN_FILE):
