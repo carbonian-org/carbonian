@@ -1,0 +1,40 @@
+.TH LAUNCHER.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+launcher.conf \- the commands the launcher leaves out
+.SH DESCRIPTION
+The launcher
+.RB ( carbonian\-launch (1),
+Super+Space) lists the applications of the .desktop files and the commands of the PATH: the executable files of its directories, never a directory (such as /usr/bin/X11) nor what is in an sbin directory (daemons such as NetworkManager and ModemManager).
+This file leaves more commands out.
+.PP
+/etc/carbonian/launcher.conf is read first, then ~/.config/carbonian/launcher.conf, whose lines are added to the system's.
+One \fBkey value\fR per line; \fB#\fR starts a comment.
+Both are read each time the launcher opens, so a change takes effect at the next opening.
+Without either file no command is left out.
+.SH KEYS
+.TP
+.BI hide " NAME" ...
+Leave these commands out of the list.
+Several lines add up.
+A hidden command still runs when typed after
+.BR > .
+The shipped file hides
+.BR GET ,
+.B HEAD
+and
+.BR POST ,
+libwww\-perl's aliases of
+.BR lwp\-request (1).
+.SH FILES
+.I /etc/carbonian/launcher.conf
+.br
+.I ~/.config/carbonian/launcher.conf
+.SH EXAMPLES
+Leave out two helpers of a toolkit:
+.PP
+.EX
+hide gtk4\-update\-icon\-cache gtk4\-encode\-symbolic\-svg
+.EE
+.SH SEE ALSO
+.BR carbonian\-launch (1),
+.BR carbonian (7)

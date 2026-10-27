@@ -30,6 +30,7 @@ read all the others, they follow one convention. A new setting follows it too.
 |---|---|---|
 | `widgets.conf` | the widgets screen | `column <width%>`, then slots `name height% command` |
 | `drawer.conf` | the drawer | slots `name height% command`, `width <%>` |
+| `launcher.conf` | the commands the launcher leaves out (the user's lines add to the system's) | `hide NAME...` (read each time the launcher opens) |
 | `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |
 | `corners.conf` | the hot zones: eight corners and edge middles, each with an action | `ZONE ACTION`, `dwell`, `glow` (`carbonian-ctl hotspot reload`) |
 | `prompt.conf` | the zsh prompt | `duration`, `host`, `time`, `glyphs`, `symbol` (a new terminal picks it up) |
