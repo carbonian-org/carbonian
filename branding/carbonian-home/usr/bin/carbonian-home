@@ -1,0 +1,1663 @@
+#!/usr/bin/python3
+# carbonian-home: the house's devices from the terminal and the widgets, each maker through its own API:
+#   LG       air conditioners, ThinQ Connect (the REST contract of LG's thinqconnect SDK); a Personal Access Token
+#            from connect-pat.lgthinq.com in ~/.config/carbonian/thinq-token
+#   Samsung  the TV, SmartThings (api.smartthings.com, Samsung's API): "carbonian-home login samsung" signs in once
+#            (OAuth; renewed by itself from then on), or a 24 h token from account.smartthings.com/tokens in
+#            ~/.config/carbonian/smartthings-token
+# The standard library only, so it needs no pip and runs where Carbonian runs. Each token alone in its file, mode
+# 600; a maker whose token is not there is not asked anything. home.conf picks the first unit and the refresh. The
+# colours are the terminal's ANSI 0-15, so the palette decides them.
+#   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
+#   carbonian-home status               every device, a group per kind, each with its state
+#   carbonian-home devices | list       the ThinQ devices of the account: id, kind, name, model
+#   carbonian-home login samsung        sign in to SmartThings once (a browser); renewed by itself after
+#   -q, --quiet                         no progress line while LG answers (there is one only on a terminal)
+#   carbonian-home scene [NAME [--dry-run]]   the scenes of home.conf, or run one (several units at once)
+#   carbonian-home aircon               a line of state for each air conditioner
+#   carbonian-home aircon NAME|all on | off | temp 23 | mode cool | fan auto     (NAME as in the ThinQ app; the
+#                                       accents and case do not matter, "sala de jantar" is one name)
+#   carbonian-home tv [NAME] on | off | volume 12|up|down | mute | unmute | input hdmi1 | sound filme | key HOME
+# The widget's keys, with the pane in focus:
+#   j k (arrows, tab)  the device   space  on/off     r  refresh     1-9  the scenes of home.conf
+#   an air conditioner:  + - (left, right)  its temperature     m  mode     f  fan
+#   a TV:                + - (left, right)  volume     m  mute     i  input     s  sound mode
+import base64, fcntl, http.server, json, os, secrets, select, signal, sys, termios, threading, time, tty, unicodedata
+import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
+
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+TOKEN_FILE = os.path.join(CONFIG, "carbonian", "thinq-token")
+ST_TOKEN_FILE = os.path.join(CONFIG, "carbonian", "smartthings-token")
+ST_APP_FILE = os.path.join(CONFIG, "carbonian", "smartthings-app")          # carbonian-home's OAuth client in the account
+ST_SESSION_FILE = os.path.join(STATE, "carbonian", "smartthings-session")   # the signed-in session, renewed in place
+ST_REDIRECT = "http://localhost:8645/callback"
+ST_SCOPES = ["r:devices:*", "x:devices:*", "r:locations:*"]
+CLIENT_FILE = os.path.join(STATE, "carbonian", "thinq-client-id")
+CONF_FILES = ["/etc/carbonian/home.conf", os.path.join(CONFIG, "carbonian", "home.conf")]
+API_KEY = "v6GFvkweNo7DK7yD3ylIZ9w52aKBU0eJ7wLXkSR3"   # the ThinQ Connect key every client sends (thinqconnect's const.py)
+# ThinQ Connect's regions, from thinqconnect's country.py; every other country is in Europe's (eic)
+KIC = set("AU BD CN HK ID IN JP KH KR LA LK MM MY NP NZ PH SG TH TW VN".split())
+AIC = set("AG AR AW BB BO BR BS BZ CA CL CO CR CU DM DO EC GD GT GY HN HT JM KN LC MX NI PA PE PR PY SR SV TT US UY "
+          "VC VE".split())
+ERRORS = {"1103": "the token is not valid", "1218": "the token is not valid", "1302": "the token is not valid",
+          "1306": "too many calls: wait a while", "1222": "the unit is offline", "1205": "no such device",
+          "2304": "not while it is off", "2305": "not in this mode", "2302": "not in this state",
+          "1307": "the country is not supported", "2209": "the unit is slow to answer"}
+A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
+WARN, BAD = "\033[33m", "\033[31m"
+
+
+class HomeError(Exception):
+    pass
+
+
+ThinQError = HomeError   # the name of the first version, when LG was the only maker
+
+
+class Cancelled(KeyboardInterrupt):
+    """Ctrl+C, or SIGTERM / SIGHUP turned into the same thing: every finally runs (the spinner wiped, the cursor
+    back, the sign-in's server closed), and main says so and leaves with the shell's code for the signal."""
+
+    def __init__(self, signum=signal.SIGINT):
+        super().__init__()
+        self.signum = signum
+
+
+# ---- the configuration: /etc/carbonian/home.conf, the user's file winning key by key ----
+
+def duration(text, default):
+    text = text.strip()
+    try:
+        for suffix, scale in (("ms", 0.001), ("s", 1), ("m", 60), ("h", 3600)):
+            if text.endswith(suffix):
+                return float(text[:-len(suffix)]) * scale
+        return float(text)   # a bare number is seconds
+    except ValueError:
+        return default
+
+
+# A scene belongs to the house, not to one kind of device: "scene NAME KIND WHICH SETTINGS", each line for one
+# kind (today aircon), the lines of one name adding up (a later line wins for a unit an earlier one named too).
+# For aircon: WHICH is "all" or names as in the ThinQ app, comma separated (sala de jantar, quarto); SETTINGS are
+# words: on, off, a mode (heat cool auto dry fan), a target (23°C, 21.5), "fan SPEED" (low mid high auto). A
+# mode, a target or a fan speed turns the unit on.
+KINDS = ("aircon", "tv")
+MODES = {"heat": "HEAT", "cool": "COOL", "auto": "AUTO", "dry": "AIR_DRY", "air_dry": "AIR_DRY", "fan": "FAN"}
+SPEEDS = {"low": "LOW", "mid": "MID", "medium": "MID", "high": "HIGH", "auto": "AUTO"}
+
+
+def temperature_word(word):
+    """23, 23°, 23°C, 23C, 21.5, 21,5: a temperature in °C, or None."""
+    w = word.lower().removesuffix("c").removesuffix("°").replace(",", ".")
+    try:
+        return float(w) if w and w[0].isdigit() else None
+    except ValueError:
+        return None
+
+
+def settings(words):
+    """The settings of a scene line ({"power", "mode", "temp", "fan"}), or None if a word is not one of them."""
+    want, i = {}, 0
+    while i < len(words):
+        w = words[i].lower()
+        if w == "fan" and i + 1 < len(words) and words[i + 1].lower() in SPEEDS:
+            want["fan"] = SPEEDS[words[i + 1].lower()]
+            i += 2
+            continue
+        if w in ("on", "off"):
+            want["power"] = w == "on"
+        elif w in MODES:
+            want["mode"] = MODES[w]
+        elif temperature_word(w) is not None:
+            want["temp"] = temperature_word(w)
+        else:
+            return None
+        i += 1
+    if not want:
+        return None
+    if want.get("power") is not False and ("mode" in want or "temp" in want or "fan" in want):
+        want["power"] = True
+    return want
+
+
+def tv_settings(words):
+    """The settings of a tv line ({"power", "volume", "mute", "input", "sound"}): on, off, volume N, mute, unmute,
+    input NAME, sound NAME; or None if a word is not one of them. Nothing here turns the TV on."""
+    want, i = {}, 0
+    while i < len(words):
+        w, nxt = words[i].lower(), (words[i + 1] if i + 1 < len(words) else None)
+        if w in ("on", "off"):
+            want["power"] = w == "on"
+        elif w in ("mute", "unmute"):
+            want["mute"] = w == "mute"
+        elif w == "volume" and nxt and nxt.isdigit():
+            want["volume"], i = int(nxt), i + 1
+        elif w in ("input", "sound") and nxt:
+            want[w], i = nxt, i + 1
+        else:
+            return None
+        i += 1
+    return want or None
+
+
+def scene_line(words, parse=None):
+    """("all" or [names], settings) from the words after the scene's kind, or None. The names end where the
+    settings begin: at the first word that is a setting."""
+    parse = parse or settings
+    for cut in range(1, len(words)):
+        want = parse(words[cut:])
+        if want is not None:
+            which = " ".join(words[:cut])
+            names = [n.strip() for n in which.split(",") if n.strip()]
+            return ("all" if [fold(n) for n in names] == ["all"] else names), want
+    return None
+
+
+def config():
+    conf = {"refresh": "60s", "country": "BR", "aircon": "", "samsung-callback": ""}
+    scenes, bad = {}, []       # scenes: fold(name) -> {"name", "lines": [(kind, which, settings, text)]}
+    for path in CONF_FILES:
+        seen = set()           # a scene the user's file names replaces the system's of that name
+        try:
+            with open(path) as f:
+                for n, raw in enumerate(f, 1):
+                    line = raw.split("#", 1)[0].strip()
+                    if not line:
+                        continue
+                    key, _, value = line.replace("=", " ", 1).partition(" ")
+                    if key == "scene":
+                        words = value.split()
+                        kind = words[1].lower() if len(words) > 1 else ""
+                        parse = {"aircon": settings, "tv": tv_settings}.get(kind)
+                        parsed = scene_line(words[2:], parse) if len(words) > 3 and parse else None
+                        if parsed is None:
+                            bad.append(f"{path}:{n}: {line}")
+                            continue
+                        k = fold(words[0])
+                        if k not in seen:
+                            scenes[k] = {"name": words[0], "lines": []}
+                            seen.add(k)
+                        scenes[k]["lines"].append((kind, *parsed, " ".join(words[1:])))
+                    elif key in conf and value.strip():
+                        conf[key] = value.strip()
+        except OSError:
+            pass
+    conf["refresh"] = max(15.0, duration(conf["refresh"], 60.0))   # LG counts the calls: never below 15 s
+    conf["country"] = conf["country"].upper()
+    conf["scenes"], conf["bad"] = list(scenes.values()), bad
+    return conf
+
+
+def secret(path):
+    """A token alone in its file, or None when there is none yet. A file others can read is refused: it controls
+    the house."""
+    try:
+        st = os.stat(path)
+        if st.st_mode & 0o077:
+            raise HomeError(f"chmod 600 {path}")
+        with open(path) as f:
+            return f.readline().strip() or None
+    except FileNotFoundError:
+        return None
+
+
+def token():
+    """LG's PAT."""
+    return secret(TOKEN_FILE)
+
+
+def read_json_secret(path):
+    """A JSON secret, or None when there is none yet; refused if others can read it."""
+    text = None
+    try:
+        if os.stat(path).st_mode & 0o077:
+            raise HomeError(f"chmod 600 {path}")
+        with open(path) as f:
+            text = f.read()
+        return json.loads(text)
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        raise HomeError(f"{path} is not readable: carbonian-home login samsung") from None
+
+
+def write_json_secret(path, data):
+    """Written whole or not at all (a new file renamed over the old), mode 600 from its first byte."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):   # interrupted before the rename: no half file left behind
+            os.remove(tmp)
+
+
+def client_id():
+    """One id per machine, kept: LG ties the calls to a client."""
+    try:
+        with open(CLIENT_FILE) as f:
+            cid = f.readline().strip()
+            if cid:
+                return cid
+    except OSError:
+        pass
+    cid = str(uuid.uuid4())
+    os.makedirs(os.path.dirname(CLIENT_FILE), exist_ok=True)
+    with open(CLIENT_FILE, "w") as f:
+        f.write(cid + "\n")
+    return cid
+
+
+# ---- ThinQ Connect: the REST calls of thinqconnect's thinq_api.py ----
+
+class ThinQ:
+    def __init__(self, pat, country):
+        region = "kic" if country in KIC else "aic" if country in AIC else "eic"
+        self.base = f"https://api-{region}.lgthinq.com/"
+        self.pat, self.country, self.client = pat, country, client_id()
+
+    def call(self, method, endpoint, body=None, headers=None):
+        h = {"Authorization": "Bearer " + self.pat, "x-country": self.country,
+             "x-message-id": base64.urlsafe_b64encode(uuid.uuid4().bytes)[:-2].decode(),
+             "x-client-id": self.client, "x-api-key": API_KEY, "x-service-phase": "OP",
+             "User-Agent": "carbonian-home", "Content-Type": "application/json", **(headers or {})}
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + endpoint, data=data, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.load(r).get("response")
+        except urllib.error.HTTPError as e:
+            try:
+                err = json.load(e).get("error") or {}
+            except ValueError:
+                err = {}
+            code = str(err.get("code", e.code))
+            raise HomeError(ERRORS.get(code) or f"{err.get('message') or e.reason} ({code})") from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise HomeError("offline") from None
+
+    def devices(self):
+        return [d for d in self.call("GET", "devices") or []
+                if (d.get("deviceInfo") or {}).get("deviceType") == "DEVICE_AIR_CONDITIONER"]
+
+    def profile(self, device):
+        return self.call("GET", f"devices/{device}/profile") or {}
+
+    def state(self, device):
+        return self.call("GET", f"devices/{device}/state") or {}
+
+    def control(self, device, payload):
+        return self.call("POST", f"devices/{device}/control", payload, {"x-conditional-control": "true"})
+
+
+# ---- SmartThings: Samsung's API (developer.smartthings.com) ----
+
+def st_oauth(form, client):
+    """A call to SmartThings's token endpoint (developer.smartthings.com, token management): HTTP Basic with the
+    client's id and secret, a form; the new tokens."""
+    basic = base64.b64encode(f"{client['client_id']}:{client['client_secret']}".encode()).decode()
+    req = urllib.request.Request(SmartThings.BASE + "oauth/token", method="POST",
+                                 data=urllib.parse.urlencode(form).encode(), headers={
+                                     "Authorization": "Basic " + basic, "Accept": "application/json",
+                                     "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "carbonian-home"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):
+            raise HomeError("the SmartThings sign-in has ended: carbonian-home login samsung") from None
+        raise HomeError(f"SmartThings: the sign-in failed ({e.code})") from None
+    except (urllib.error.URLError, OSError, ValueError):
+        raise HomeError("offline") from None
+
+
+def session_from(tokens, client):
+    return {"access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"],
+            "expires_at": time.time() + int(tokens.get("expires_in") or 86399),
+            "installed_app_id": tokens.get("installed_app_id"), "client_id": client["client_id"]}
+
+
+class STSession:
+    """The signed-in session: its access token lasts a day, and it is renewed a few minutes before it ends (or when
+    SmartThings says it has). A refresh token works once and the new one replaces it, so the widget and a command
+    renewing at the same moment would lose the session: the renewal holds a lock and reads the file again first."""
+
+    def __init__(self):
+        self.data = read_json_secret(ST_SESSION_FILE)
+
+    def bearer(self):
+        if self.data["expires_at"] - time.time() < 300:
+            self.renew()
+        return self.data["access_token"]
+
+    def renew(self, stale=None):
+        """stale: the access token SmartThings refused (renew even if it looks young), unless another process has
+        already put a new one."""
+        os.makedirs(os.path.dirname(ST_SESSION_FILE), exist_ok=True)
+        with open(ST_SESSION_FILE + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = read_json_secret(ST_SESSION_FILE)
+            if data is None:
+                raise HomeError("not signed in to SmartThings: carbonian-home login samsung")
+            renewed_elsewhere = data["access_token"] != self.data["access_token"]
+            if renewed_elsewhere or (stale is None and data["expires_at"] - time.time() >= 300):
+                self.data = data
+                return
+            client = read_json_secret(ST_APP_FILE)
+            if client is None:
+                raise HomeError(f"{ST_APP_FILE} is gone: carbonian-home login samsung")
+            tokens = st_oauth({"grant_type": "refresh_token", "refresh_token": data["refresh_token"],
+                               "client_id": client["client_id"]}, client)
+            self.data = session_from(tokens, client)
+            write_json_secret(ST_SESSION_FILE, self.data)
+
+
+class SmartThings:
+    BASE = "https://api.smartthings.com/v1/"
+
+    def __init__(self, token=None, session=None):
+        self.token, self.session = token, session
+
+    def call(self, method, path, body=None, retry=True):
+        if path.startswith(("https://", "http://")) and not path.startswith(self.BASE):
+            raise HomeError("SmartThings sent a link to another host: not followed")   # the token goes only there
+        url = path if path.startswith(self.BASE) else self.BASE + path
+        data = json.dumps(body).encode() if body is not None else None
+        bearer = self.session.bearer() if self.session else self.token
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": "Bearer " + bearer, "Accept": "application/json",
+            "Content-Type": "application/json", "User-Agent": "carbonian-home"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r) if r.status != 204 else {}
+        except urllib.error.HTTPError as e:
+            try:
+                err = json.load(e).get("error") or {}
+            except ValueError:
+                err = {}
+            if e.code == 401 and self.session and retry:
+                self.session.renew(stale=bearer)   # ended before its time: renewed once, asked again
+                return self.call(method, path, body, retry=False)
+            if e.code == 401 and self.session:
+                raise HomeError("the SmartThings sign-in has ended: carbonian-home login samsung") from None
+            if e.code == 401:
+                raise HomeError("the SmartThings token is not valid or has expired (one lasts 24 h): "
+                                "carbonian-home login samsung signs in for good") from None
+            if e.code == 403:
+                raise HomeError("the SmartThings token may not do this (it needs devices and locations)") from None
+            if e.code == 429:
+                raise HomeError("too many calls to SmartThings: wait a while") from None
+            details = "; ".join(d.get("message", "") for d in err.get("details") or [] if d.get("message"))
+            raise HomeError(f"SmartThings: {details or err.get('message') or e.reason} ({e.code})") from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise HomeError("offline") from None
+
+    def devices(self):
+        """Every device of the account, page after page."""
+        items, page = [], self.call("GET", "devices")
+        for _ in range(20):
+            items += page.get("items") or []
+            nxt = ((page.get("_links") or {}).get("next") or {}).get("href")
+            if not nxt:
+                break
+            page = self.call("GET", nxt)
+        return items
+
+
+def smartthings():
+    """Samsung's client: the signed-in session if there is one, else a PAT, else None (Samsung not asked)."""
+    if read_json_secret(ST_SESSION_FILE):
+        return SmartThings(session=STSession())
+    pat = secret(ST_TOKEN_FILE)
+    return SmartThings(token=pat) if pat else None
+
+
+def st_login(out=print, wait=300.0, browser=webbrowser.open, redirect=None):
+    """Sign in to SmartThings once. The first time carbonian-home is registered in the account as an OAuth-In app
+    (what "smartthings apps:create" makes: API_ONLY, CONNECTED_SERVICE), with the PAT, and its client id and secret
+    kept in ST_APP_FILE; the browser then opens SmartThings's page to allow it, which sends the browser back to the
+    callback: a server here for one request when it is localhost (pasting the address the browser ends at does as
+    well), or, for an https callback elsewhere (home.conf's samsung-callback: SmartThings refuses localhost for
+    some), the address pasted. A callback the app does not have yet is added to it first (with the PAT)."""
+    redirect = redirect or config()["samsung-callback"] or ST_REDIRECT
+    if not (redirect.startswith("https://") or urllib.parse.urlsplit(redirect).hostname in ("localhost", "127.0.0.1")):
+        raise HomeError(f"samsung-callback must be https (or localhost): {redirect}")
+    client = read_json_secret(ST_APP_FILE)
+    if client is not None:
+        st_ensure_callback(client, redirect, out)
+    if client is None:
+        pat = secret(ST_TOKEN_FILE)
+        if not pat:
+            raise HomeError("to register carbonian-home in the Samsung account once, a token from "
+                            f"account.smartthings.com/tokens (Apps, Devices, Locations) in {ST_TOKEN_FILE}, mode 600")
+        body = {"appName": f"carbonian-home-{uuid.uuid4()}", "displayName": "carbonian-home",
+                "description": "Carbonian's home app: the TVs and appliances of this account from its terminal",
+                "appType": "API_ONLY", "classifications": ["CONNECTED_SERVICE"], "singleInstance": True,
+                "principalType": "LOCATION",
+                "oauth": {"clientName": "carbonian-home", "scope": ST_SCOPES, "redirectUris": [redirect]}}
+        try:
+            made = SmartThings(token=pat).call("POST", "apps", body)
+        except HomeError as e:
+            raise HomeError(f"{e}; the token must have the Apps scope to register carbonian-home") from None
+        client = {"app_id": (made.get("app") or {}).get("appId"), "client_id": made["oauthClientId"],
+                  "client_secret": made["oauthClientSecret"]}
+        write_json_secret(ST_APP_FILE, client)   # SmartThings shows the secret only this once
+        out(f"carbonian-home registered in the Samsung account ({ST_APP_FILE})")
+    state = secrets.token_urlsafe(24)
+    url = SmartThings.BASE + "oauth/authorize?" + urllib.parse.urlencode(
+        {"client_id": client["client_id"], "response_type": "code", "redirect_uri": redirect,
+         "scope": " ".join(ST_SCOPES), "state": state})
+    got = {}
+
+    def pasted(line):
+        """What the person pastes: the address the browser ends at (code= and state= in it), the line the
+        callback page shows to copy (CODE:STATE), or the code alone (then the state cannot be checked)."""
+        line = line.strip()
+        if "code=" in line or "error=" in line:
+            got.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(line).query).items()})
+        elif line:
+            code, _, st = line.partition(":")
+            got.update({"code": code.strip(), "state": st.strip() or None})
+    # The browser comes back here only to a localhost callback; an https one (SmartThings refuses localhost) shows
+    # the code on its page, and the person pastes it.
+    local = urllib.parse.urlsplit(redirect).hostname in ("localhost", "127.0.0.1")
+    listen = redirect
+
+    class Callback(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if urllib.parse.urlsplit(self.path).path == urllib.parse.urlsplit(listen).path:
+                got.update({k: v[0] for k, v in q.items()})
+            page = b"<!doctype html><title>carbonian-home</title><p>carbonian-home: done, this tab can be closed."
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, *a):
+            pass
+    server = None
+    if local:
+        port = urllib.parse.urlsplit(listen).port or 80
+        try:
+            server = http.server.HTTPServer(("127.0.0.1", port), Callback)
+            server.timeout = 0.2
+        except OSError:
+            raise HomeError(f"port {port} is in use: SmartThings sends the browser back there") from None
+    out("Allow carbonian-home in the browser (it opens now), or open this address:\n\n  " + url + "\n\n" +
+        ("It comes back here by itself; a browser on another machine cannot: paste here the address it ends at."
+         if server else "Then copy the code the page shows and paste it here.") + " Ctrl+C cancels.")
+    browser(url)
+    reading = True
+    end = time.monotonic() + wait
+    try:
+        while not got and time.monotonic() < end and (server or reading):
+            if server:
+                server.handle_request()
+            if not reading or got:
+                continue
+            try:
+                ready = select.select([sys.stdin], [], [], 0 if server else 0.5)[0]
+            except (ValueError, OSError, TypeError):   # no input to read from
+                reading = False
+                continue
+            if ready:
+                line = sys.stdin.readline()
+                if not line:                           # the end of the input
+                    if sys.stdin.isatty():             # Ctrl+D: the person gave up
+                        raise Cancelled()
+                    reading = False                    # a script's empty input: the browser may still come back
+                elif line.strip():
+                    pasted(line)
+        if not got and not server and not reading:
+            raise Cancelled()                          # nothing left to hear an answer from
+    finally:
+        if server:
+            server.server_close()
+    return st_finish(got, state, client, redirect, out)
+
+
+def st_ensure_callback(client, redirect, out):
+    """The app must list the callback the sign-in uses: added if it is not there (the PAT may do it)."""
+    pat = secret(ST_TOKEN_FILE)
+    if not pat or not client.get("app_id"):
+        return   # nothing to check with: the sign-in says if SmartThings refuses it
+    api = SmartThings(token=pat)
+    oauth = api.call("GET", f"apps/{client['app_id']}/oauth")
+    uris = oauth.get("redirectUris") or []
+    if redirect not in uris:
+        api.call("PUT", f"apps/{client['app_id']}/oauth", {"clientName": oauth.get("clientName") or "carbonian-home",
+                                                            "scope": oauth.get("scope") or ST_SCOPES,
+                                                            "redirectUris": uris + [redirect]})
+        out(f"carbonian-home's app in the Samsung account now has the callback {redirect}")
+
+
+def st_finish(got, state, client, redirect, out):
+    if not got:
+        raise HomeError("no answer from the browser: carbonian-home login samsung again")
+    if "state" in got and got["state"] is None:
+        out("(the code alone: whether it is this sign-in's could not be checked)")
+    elif got.get("state") != state:
+        raise HomeError("the answer is not this sign-in's (state): nothing kept")
+    if got.get("error") or not got.get("code"):
+        raise HomeError(f"SmartThings: {got.get('error') or 'no code'}: nothing kept")
+    tokens = st_oauth({"grant_type": "authorization_code", "code": got["code"], "client_id": client["client_id"],
+                       "redirect_uri": redirect}, client)
+    write_json_secret(ST_SESSION_FILE, session_from(tokens, client))
+    out(f"Samsung: signed in ({ST_SESSION_FILE}); renewed by itself while it is used at least once a month.")
+    if os.path.exists(ST_TOKEN_FILE):
+        out(f"The 24 h token is not needed any more: rm {ST_TOKEN_FILE}")
+
+
+def st_category(d):
+    comps = d.get("components") or [{}]
+    return ((comps[0].get("categories") or [{}])[0].get("name") or "").lower()
+
+
+class STDevice:
+    """A device of the SmartThings account that carbonian-home only names (a tag, a phone...)."""
+    brand = "Samsung"
+
+    def __init__(self, d):
+        self.id = d.get("deviceId", "")
+        self.kind = st_category(d) or (d.get("type") or "device").lower()
+        self.model = (d.get("ocf") or {}).get("modelNumber") or ""
+        self.name = (d.get("label") or d.get("name") or self.kind).strip()
+        self.error = ""
+
+
+class TV:
+    """A Samsung TV through SmartThings: its status at each refresh, the commands its capabilities define."""
+    kind, brand = "tv", "Samsung"
+
+    def __init__(self, api, d):
+        self.api, self.id = api, d["deviceId"]
+        self.model = (d.get("ocf") or {}).get("modelNumber") or d.get("name") or ""
+        label = (d.get("label") or d.get("name") or "TV").strip()
+        self.name = label.removeprefix("[TV]").strip() or label   # the app writes "[TV] Living Room"
+        self.s, self.error = {}, ""
+
+    def refresh(self):
+        try:
+            self.s = (self.api.call("GET", f"devices/{self.id}/status").get("components") or {}).get("main") or {}
+            health = self.api.call("GET", f"devices/{self.id}/health") or {}
+            self.error = "offline" if health.get("state") == "OFFLINE" else ""
+        except HomeError as e:
+            self.error = str(e)
+
+    def _v(self, capability, attribute):
+        return ((self.s.get(capability) or {}).get(attribute) or {}).get("value")
+
+    @property
+    def on(self):
+        return self._v("switch", "switch") == "on" and not self.error
+
+    @property
+    def volume(self):
+        return self._v("audioVolume", "volume")
+
+    @property
+    def muted(self):
+        return self._v("audioMute", "mute") == "muted"
+
+    @property
+    def inputs(self):
+        """[(id, what to call it)]: Samsung's map ("Desconhecido (HDMI 1/DVI)" is called HDMI1), else the plain list."""
+        out = []
+        for x in self._v("samsungvd.mediaInputSource", "supportedInputSourcesMap") or []:
+            name = (x.get("name") or "").strip()
+            out.append((x.get("id"), x.get("id") if not name or fold(name).startswith("desconhecido") else name))
+        return out or [(x, x) for x in self._v("mediaInputSource", "supportedInputSources") or []]
+
+    @property
+    def input(self):
+        return self._v("samsungvd.mediaInputSource", "inputSource") or self._v("mediaInputSource", "inputSource") or ""
+
+    @property
+    def input_name(self):
+        return dict(self.inputs).get(self.input, self.input)
+
+    @property
+    def sounds(self):
+        return self._v("custom.soundmode", "supportedSoundModes") or []
+
+    @property
+    def sound(self):
+        return self._v("custom.soundmode", "soundMode") or ""
+
+    @property
+    def wakes(self):
+        """Whether SmartThings can turn it on: older sets only turn off over the network."""
+        return self._v("samsungvd.supportsPowerOnByOcf", "supportsPowerOnByOcf") != "false"
+
+    # The commands, each checked against what the TV reports before anything is sent.
+
+    @staticmethod
+    def cmd(capability, command, *args):
+        return {"component": "main", "capability": capability, "command": command, "arguments": list(args)}
+
+    def power_cmd(self, on):
+        if on and not self.wakes:
+            raise HomeError("this TV is not turned on over the network: its remote turns it on")
+        return self.cmd("switch", "on" if on else "off")
+
+    def volume_cmd(self, v):
+        if v in ("up", "down"):
+            return self.cmd("audioVolume", "volumeUp" if v == "up" else "volumeDown")
+        return self.cmd("audioVolume", "setVolume", max(0, min(100, int(v))))
+
+    def mute_cmd(self, muted):
+        return self.cmd("audioMute", "mute" if muted else "unmute")
+
+    def input_cmd(self, name):
+        want = fold(name).replace(" ", "")
+        for iid, label in self.inputs:
+            if want in (fold(iid).replace(" ", ""), fold(label).replace(" ", "")):
+                return self.cmd("samsungvd.mediaInputSource", "setInputSource", iid)
+        raise HomeError("inputs: " + ", ".join(label for _, label in self.inputs))
+
+    def sound_cmd(self, name):
+        found = [m for m in self.sounds if fold(m) == fold(name)]
+        if not found:
+            raise HomeError("sound modes: " + ", ".join(self.sounds))
+        return self.cmd("custom.soundmode", "setSoundMode", found[0])
+
+    def key_cmd(self, key):
+        return self.cmd("samsungvd.remoteControl", "send", key.upper())
+
+    def send(self, cmds):
+        if cmds:
+            self.api.call("POST", f"devices/{self.id}/commands", {"commands": cmds})
+
+    def set_power(self, on):
+        self.send([self.power_cmd(on)])
+
+    def set_volume(self, v):
+        self.send([self.volume_cmd(v)])
+
+    def set_mute(self, muted):
+        self.send([self.mute_cmd(muted)])
+
+    def set_input(self, name):
+        self.send([self.input_cmd(name)])
+
+    def set_sound(self, name):
+        self.send([self.sound_cmd(name)])
+
+    def send_key(self, key):
+        self.send([self.key_cmd(key)])
+
+    def plan(self, want):
+        """The commands that take the TV from its state to what a scene wants; what is already so is left out."""
+        if want.get("power") is False:
+            return [self.power_cmd(False)] if self.on else []
+        steps = [self.power_cmd(True)] if want.get("power") and not self.on else []
+        rest = {k: v for k, v in want.items() if k != "power"}
+        if rest and not self.on and not steps:
+            raise HomeError("the TV is off")
+        if "volume" in rest and rest["volume"] != self.volume:
+            steps.append(self.volume_cmd(rest["volume"]))
+        if "mute" in rest and rest["mute"] != self.muted:
+            steps.append(self.mute_cmd(rest["mute"]))
+        if "input" in rest:
+            c = self.input_cmd(rest["input"])
+            if c["arguments"][0] != self.input:
+                steps.append(c)
+        if "sound" in rest:
+            c = self.sound_cmd(rest["sound"])
+            if c["arguments"][0] != self.sound:
+                steps.append(c)
+        return steps
+
+    def apply(self, want, dry=False):
+        steps = self.plan(want)
+        if not dry:
+            self.send(steps)   # one request: SmartThings runs them in order
+        return steps
+
+    def line(self):
+        if self.error:
+            return f"{self.name}: {self.error}"
+        if not self.s:
+            return f"{self.name}: no state yet"
+        if not self.on:
+            return f"{self.name}: off"
+        return (f"{self.name}: on, {self.input_name}, volume {self.volume}" + (" (muted)" if self.muted else "")
+                + (f", sound {self.sound}" if self.sound else ""))
+
+
+# ---- the house: every device of the account; the air conditioners are read and controlled ----
+
+def fold(text):
+    """A name as it is typed: no case, no accents, single spaces ("sala de jantar" finds "Sala de Jantar")."""
+    text = unicodedata.normalize("NFKD", text or "")
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).lower().split())
+
+
+def writable(profile, resource, key):
+    """The values the unit accepts for an enum, from its profile ({"r": [...], "w": [...]} or a plain list)."""
+    prop = ((profile.get("property") or {}).get(resource) or {}).get(key) or {}
+    value = prop.get("value") or {}
+    return list(value.get("w") or value.get("r") or []) if isinstance(value, dict) else list(value)
+
+
+def celsius(section):
+    """temperatureInUnits is a list with one entry per unit; temperature is one entry. The Celsius one."""
+    if isinstance(section, list):
+        return next((x for x in section if x.get("unit") == "C"), section[0] if section else {})
+    return section or {}
+
+
+# The target a mode sets: in COOL the unit writes coolTargetTemperature, in HEAT heatTargetTemperature (their
+# targetTemperature is often read-only); FAN has none.
+MODE_TARGET = {"COOL": "coolTargetTemperature", "AIR_DRY": "coolTargetTemperature",
+               "HEAT": "heatTargetTemperature", "AUTO": "autoTargetTemperature"}
+
+
+class Device:
+    brand = "LG"
+
+    def __init__(self, d):
+        info = d.get("deviceInfo") or {}
+        self.id = d.get("deviceId", "")
+        self.kind = (info.get("deviceType") or "").removeprefix("DEVICE_").lower()
+        self.model = info.get("modelName") or ""
+        self.name = (info.get("alias") or "").strip() or self.model or self.kind
+        self.error = ""
+
+
+class Unit(Device):
+    """An air conditioner: its profile (what it accepts) once, its state at each refresh."""
+
+    def __init__(self, api, d):
+        super().__init__(d)
+        self.api, self.s, self._profile = api, {}, None
+
+    @property
+    def profile(self):   # what the unit accepts: asked once, when first needed
+        if self._profile is None:
+            self._profile = self.api.profile(self.id)
+        return self._profile
+
+    @property
+    def modes(self):
+        return writable(self.profile, "airConJobMode", "currentJobMode")
+
+    @property
+    def fans(self):
+        return writable(self.profile, "airFlow", "windStrength")
+
+    def refresh(self):
+        try:
+            self.profile
+            self.s = self.api.state(self.id)
+            self.error = ""
+        except HomeError as e:
+            self.error = str(e)
+
+    @property
+    def on(self):
+        return (self.s.get("operation") or {}).get("airConOperationMode") == "POWER_ON"
+
+    @property
+    def mode(self):
+        return (self.s.get("airConJobMode") or {}).get("currentJobMode") or ""
+
+    @property
+    def fan(self):
+        return (self.s.get("airFlow") or {}).get("windStrength") or ""
+
+    def _now(self):
+        return celsius(self.s.get("temperatureInUnits") or self.s.get("temperature"))
+
+    @property
+    def room(self):
+        return self._now().get("currentTemperature")
+
+    @property
+    def target(self):
+        t = self._now()
+        return t.get(MODE_TARGET.get(self.mode, ""), t.get("targetTemperature"))
+
+    def setting(self, mode=None):
+        """Where a target is written in this mode: (resource, key, min, max, step), or None (FAN: no target)."""
+        mode = mode or self.mode
+        props = self.profile.get("property") or {}
+        for resource in ("temperatureInUnits", "temperature"):
+            section = celsius(props.get(resource))
+            for key in (MODE_TARGET.get(mode), "targetTemperature"):
+                spec = section.get(key) if key else None
+                if isinstance(spec, dict) and "w" in (spec.get("mode") or []):
+                    rng = (spec.get("value") or {}).get("w") or {}
+                    return resource, key, rng.get("min", 16), rng.get("max", 30), rng.get("step", 1)
+        return None
+
+    def clamp(self, degrees, mode=None):
+        s = self.setting(mode)
+        if s is None:
+            return None
+        _, _, lo, hi, step = s
+        degrees = round(round(degrees / step) * step, 1)
+        return int(degrees) if float(degrees).is_integer() else degrees, lo, hi, step
+
+    # The payloads: each checked against the profile first, so a scene finds a bad value before it sends anything.
+
+    def power_payload(self, on):
+        return {"operation": {"airConOperationMode": "POWER_ON" if on else "POWER_OFF"}}
+
+    def target_payload(self, degrees, mode=None):
+        mode = mode or self.mode
+        s = self.setting(mode)
+        if s is None:
+            raise HomeError(f"no temperature in {word(mode) or 'this mode'}")
+        resource, key, lo, hi, _ = s
+        degrees = self.clamp(degrees, mode)[0]
+        if not lo <= degrees <= hi:
+            raise HomeError(f"{fmt(lo)} to {fmt(hi)}°C in {word(mode)}")
+        return {resource: {key: degrees, "unit": "C"}}
+
+    def mode_payload(self, mode):
+        mode = mode.upper()
+        if self.modes and mode not in self.modes:
+            raise HomeError("modes: " + " ".join(m.lower() for m in self.modes))
+        return {"airConJobMode": {"currentJobMode": mode}}
+
+    def fan_payload(self, fan):
+        fan = fan.upper()
+        if self.fans and fan not in self.fans:
+            raise HomeError("fan: " + " ".join(f.lower() for f in self.fans))
+        return {"airFlow": {"windStrength": fan}}
+
+    def set_power(self, on):
+        self.api.control(self.id, self.power_payload(on))
+
+    def set_target(self, degrees):
+        self.api.control(self.id, self.target_payload(degrees))
+
+    def set_mode(self, mode):
+        self.api.control(self.id, self.mode_payload(mode))
+
+    def set_fan(self, fan):
+        self.api.control(self.id, self.fan_payload(fan))
+
+    def plan(self, want):
+        """The payloads that take the unit from its state to what a scene wants, in the order the unit takes them:
+        on first (it refuses the rest while off), the mode, the target of that mode, the fan. What is already so
+        is left out."""
+        if want.get("power") is False:
+            return [self.power_payload(False)] if self.on else []
+        steps = [] if self.on or "power" not in want else [self.power_payload(True)]
+        mode = want.get("mode") or self.mode
+        if want.get("mode") and want["mode"] != self.mode:
+            steps.append(self.mode_payload(want["mode"]))
+        if "temp" in want:
+            steps.append(self.target_payload(want["temp"], mode))
+        if want.get("fan") and want["fan"] != self.fan:
+            steps.append(self.fan_payload(want["fan"]))
+        return steps
+
+    def apply(self, want, dry=False):
+        """Run a scene's settings on this unit; the payloads sent (or, dry, that would be)."""
+        steps = self.plan(want)
+        if not dry:
+            for i, payload in enumerate(steps):
+                if i:
+                    time.sleep(1)   # one at a time: a unit just turned on takes a moment before the next
+                self.api.control(self.id, payload)
+        return steps
+
+    def line(self):
+        if self.error:
+            return f"{self.name}: {self.error}"
+        if not self.s:
+            return f"{self.name}: no state yet"
+        if not self.on:
+            return f"{self.name}: off, room {fmt(self.room)}°C"
+        target = f", {fmt(self.target)}°C" if self.setting() and self.target is not None else ""
+        return f"{self.name}: on, {self.mode.lower()}{target}, fan {self.fan.lower()}, room {fmt(self.room)}°C"
+
+
+class Home:
+    """The house: the devices of every maker whose token is there, each maker asked at once (LG's first, then
+    Samsung's). A maker that fails is said in errors and the others still come; only when every one fails is it
+    an error. The air conditioners are Units, the TVs TVs."""
+
+    def __init__(self, api=None, st=None):
+        makers = [(name, fetch) for name, client, fetch in (
+            ("LG", api, lambda: api.call("GET", "devices") or []),
+            ("Samsung", st, lambda: st.devices())) if client]
+        found, self.errors = {}, []
+
+        def get(name, fetch):
+            try:
+                found[name] = fetch()
+            except HomeError as e:
+                self.errors.append((name, str(e)))
+        threads = [threading.Thread(target=get, args=m, daemon=True) for m in makers]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        if makers and not found:
+            raise HomeError("; ".join(e for _, e in self.errors) if len(self.errors) == 1
+                            else "; ".join(f"{n}: {e}" for n, e in self.errors))
+        self.devices = [Unit(api, d) if (d.get("deviceInfo") or {}).get("deviceType") == "DEVICE_AIR_CONDITIONER"
+                        else Device(d) for d in found.get("LG", [])]
+        self.devices += [TV(st, d) if st_category(d) == "television" or (d.get("ocf") or {}).get("ocfDeviceType") == "oic.d.tv"
+                         else STDevice(d) for d in found.get("Samsung", [])]
+        self.units = [d for d in self.devices if isinstance(d, Unit)]
+        self.tvs = [d for d in self.devices if isinstance(d, TV)]
+        self.controls = self.units + self.tvs   # what the widget selects, in this order
+
+    def refresh(self, units=None, done=None):
+        """Each device is its own call: all at once, so five units take the time of one. done(device) is called
+        as each one answers (the progress on the command line)."""
+        def one(u):
+            u.refresh()
+            if done:
+                done(u)
+        threads = [threading.Thread(target=one, args=(u,), daemon=True) for u in (self.controls if units is None else units)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    def members(self, scene):
+        """What a scene wants of each device ({id: settings}), its lines merged device by device (a later line wins;
+        off drops what earlier lines asked), and the names that match no device of their kind."""
+        wants, missing = {}, []
+        for kind, which, want, _ in scene["lines"]:
+            pool = {"aircon": self.units, "tv": self.tvs}.get(kind)
+            if pool is None:
+                continue
+            devices = list(pool) if which == "all" else []
+            for name in ([] if which == "all" else which):
+                found = self.find(name, pool)
+                if not found:
+                    missing.append((name, kind))
+                devices += found
+            for u in devices:
+                wants.setdefault(u.id, {}).update(want)
+                if want.get("power") is False:
+                    wants[u.id] = {"power": False}
+        return wants, missing
+
+    def scene(self, scene, dry=False, done=None):
+        """Run a scene: every device it names at once. Returns [(device or name, payloads, error)] in the order of
+        the devices, then the names that match none."""
+        wants, missing = self.members(scene)
+        targets = [u for u in self.controls if u.id in wants]
+        self.refresh(targets)
+        results = {}
+
+        def run(u):
+            try:
+                results[u.id] = (u, u.apply(wants[u.id], dry), u.error or None)
+            except HomeError as e:
+                results[u.id] = (u, [], str(e))
+            if done:
+                done(u)
+        threads = [threading.Thread(target=run, args=(u,), daemon=True) for u in targets if not u.error]
+        for u in targets:
+            if u.error:
+                results[u.id] = (u, [], u.error)
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        what = {"aircon": "air conditioner", "tv": "TV"}
+        return [results[u.id] for u in targets] + [(name, [], f"no such {what[kind]}") for name, kind in missing]
+
+    def find(self, name, among=None):
+        """The devices a name means among some (the air conditioners unless said): an id, a name (case and
+        accents aside), "all"; else a unique start of a name, else a unique start of one of its words ("living"
+        finds "Bichones Living Room")."""
+        pool = self.units if among is None else among
+        want = fold(name)
+        if not want:
+            return []
+        if want == "all":
+            return list(pool)
+        exact = [u for u in pool if want in (fold(u.id), fold(u.name))]
+        if exact:
+            return exact
+        start = [u for u in pool if fold(u.name).startswith(want)]
+        if start:
+            return start[:1]
+        inner = [u for u in pool if f" {want}" in f" {fold(u.name)}"]
+        return inner if len(inner) == 1 else []
+
+
+def fmt(t):
+    if t is None:
+        return "?"
+    return str(int(t)) if float(t).is_integer() else f"{t:.1f}"
+
+
+def nextof(values, current):
+    if not values:
+        return current
+    return values[(values.index(current) + 1) % len(values)] if current in values else values[0]
+
+
+# ---- the widget ----
+
+DIG = {"0": ("┌─┐", "│ │", "└─┘"), "1": (" ╷ ", " │ ", " ╵ "), "2": ("╶─┐", "┌─┘", "└─╴"),
+       "3": ("╶─┐", " ─┤", "╶─┘"), "4": ("╷ ╷", "└─┤", "  ╵"), "5": ("┌─╴", "└─┐", "╶─┘"),
+       "6": ("┌─╴", "├─┐", "└─┘"), "7": ("╶─┐", "  │", "  ╵"), "8": ("┌─┐", "├─┤", "└─┘"),
+       "9": ("┌─┐", "└─┤", "╶─┘"), ".": ("   ", "   ", " ╻ "), "?": ("╶─┐", " ┌┘", " ╵ "), "-": ("   ", "───", "   ")}
+GLYPH = {"COOL": "", "HEAT": "", "AIR_DRY": "", "FAN": "\U000f0210", "AUTO": "\U000f0068",
+         "AIR_CLEAN": "\U000f0d43"}   # Nerd Font: snowflake, fire, drop, fan, autorenew, air filter
+UP, DOWN, LEFT, RIGHT = "\033[A", "\033[B", "\033[D", "\033[C"
+
+
+def big(text):
+    rows = ["", "", ""]
+    for ch in text:
+        for i in range(3):
+            rows[i] += DIG.get(ch, ("   ",) * 3)[i] + " "
+    return rows
+
+
+def word(text):
+    return text.lower().replace("_", " ")
+
+
+def screen(home, sel, note, pending, width, scenes=()):
+    """The selected device in large digits (an air conditioner's target, a TV's volume), then every device of the
+    house, the selected one marked, then the keys."""
+    if not home.controls:
+        out = ["", f"  {D}nothing to control in this house{R}", ""]
+        return out + [f"  {D}{d.name}  {d.kind.replace('_', ' ')}{R}" for d in home.devices]
+    u = home.controls[sel]
+    lit = A if u.on else D
+    power = f"{A}{B}● on{R}" if u.on else f"{D}○ off{R}"
+    if isinstance(u, TV):
+        digits = big(str(u.volume) if u.on and u.volume is not None else "--")
+        info = [f"{lit}\U000f0502 {u.input_name}{R}" if u.on else "",
+                f"{D}sound{R} {u.sound}" if u.on and u.sound else "",
+                f"{WARN}muted{R}" if u.on and u.muted else ""]
+        mark_text = "vol"
+    else:
+        target = pending if pending is not None else (u.target if u.setting() else None)
+        digits = big(fmt(target) if target is not None else "--")
+        mode = u.mode
+        info = [f"{D}room{R} {B}{fmt(u.room)}°{R}",
+                f"{lit}{GLYPH.get(mode, '')} {word(mode)}{R}" if mode else "",
+                f"{D}fan{R} {word(u.fan)}" if u.fan else ""]
+        mark_text = "°C" if target is not None else "  "
+    out = ["", f"  {B}{u.name}{R}   {power}" + (f"   {BAD}{u.error}{R}" if u.error else ""), ""]
+    for i in range(3):
+        mark = f"{lit}{mark_text}{R}" if i == 1 else " " * len(mark_text)
+        out.append(f"  {B}{lit}{digits[i]}{R}{mark}   {info[i]}")
+    out.append("")
+    namew = min(max(len(d.name) for d in home.devices), max(8, width - 34))
+    for d in home.devices:
+        name = d.name[:namew].ljust(namew)
+        if not isinstance(d, (Unit, TV)):
+            out.append(f"    {D}{name}  {d.kind.replace('_', ' ')}{R}")
+            continue
+        here = d is u
+        lead = f"{A}{B}▸{R} " if here else "  "
+        style = B if here else ""
+        if isinstance(d, TV):
+            if d.error:
+                state = f"{BAD}{d.error}{R}"
+            elif not d.on:
+                state = f"{D}○ off{R}"
+            else:
+                state = f"{A}●{R} {d.input_name:<8} {D}vol{R} {B}{d.volume}{R}" + (f" {WARN}muted{R}" if d.muted else "")
+            out.append(f"  {lead}{style}{name}{R}  {state}")
+            continue
+        if d.error:
+            state = f"{BAD}{d.error}{R}"
+        elif not d.on:
+            state = f"{D}○ off{'':12}room {fmt(d.room)}°{R}"
+        else:
+            t = f"{fmt(d.target)}°" if d.setting() and d.target is not None else ""
+            state = f"{A}●{R} {word(d.mode):<8} {B}{t:<5}{R} {D}room{R} {fmt(d.room)}°"
+        out.append(f"  {lead}{style}{name}{R}  {state}")
+    keys = "+- volume  m mute  i input  s sound" if isinstance(u, TV) else "+- temp  m mode  f fan"
+    out += ["", f"  {D}j k device  space power  {keys}  r refresh{R}"]
+    if scenes:
+        out.append(f"  {D}scenes{R}  " + "  ".join(f"{A}{i}{R} {sc['name']}" for i, sc in enumerate(scenes[:9], 1)))
+    if note:
+        out += ["", f"  {WARN}{note}{R}"]
+    return out
+
+
+_prev = []
+def paint(lines, full=False):   # only the lines that changed, in one synchronized update
+    global _prev
+    if full:
+        _prev = []
+    elif lines == _prev:   # nothing new: not a byte to the terminal
+        return
+    buf = ["\033[?2026h\033[?25l"]
+    if not _prev:
+        buf.append("\033[2J")
+    for i, line in enumerate(lines):
+        if i < len(_prev) and _prev[i] == line:
+            continue
+        buf.append(f"\033[{i + 1};1H{line}\033[K")
+    if len(_prev) > len(lines):
+        buf.append(f"\033[{len(lines) + 1};1H\033[J")
+    buf.append("\033[?2026l")
+    sys.stdout.write("".join(buf))
+    sys.stdout.flush()
+    _prev = list(lines)
+
+
+def shown():
+    try:
+        from carbonian import panelstate
+    except ImportError:
+        return True
+    return panelstate.shown("widgets")
+
+
+class Widget:
+    """The calls to LG run in a thread, so a slow cloud never freezes the keys; the pane is drawn from what is known."""
+
+    def __init__(self, conf):
+        self.conf, self.home, self.sel, self.note = conf, None, 0, "connecting..."
+        self.pending = None              # (unit, degrees) being typed with + and -: sent once the keys stop
+        self.pending_at = 0.0
+        self.next_refresh = 0.0
+        self.lock = threading.Lock()
+        self.cv = threading.Condition(self.lock)
+        self.jobs = []
+        self.busy = False                # a call to LG is out: the note turns
+        self.frame = 0
+        self.wake_r, self.wake_w = os.pipe()
+        threading.Thread(target=self.worker, daemon=True).start()
+
+    def wake(self):
+        os.write(self.wake_w, b"x")
+
+    def submit(self, job):
+        with self.lock:
+            self.jobs.append(job)
+            self.cv.notify()
+
+    def worker(self):
+        while True:
+            with self.lock:
+                while not self.jobs:
+                    self.cv.wait()
+                job = self.jobs.pop(0)
+            self.busy = True
+            self.wake()
+            try:
+                job()
+            except HomeError as e:
+                self.note = str(e)
+            except Exception as e:   # a widget that dies is restarted by the session: better to say what broke
+                self.note = f"error: {e}"
+            with self.lock:
+                self.busy = bool(self.jobs)
+            self.wake()
+
+    def connect(self):
+        pat, st = token(), smartthings()
+        if not pat and not st:
+            self.home, self.note = None, (f"No token. LG's from connect-pat.lgthinq.com:\n\n"
+                                          f"  install -m600 /dev/null {TOKEN_FILE}\n\nSamsung:  carbonian-home login samsung")
+            return
+        home = Home(ThinQ(pat, self.conf["country"]) if pat else None, st)
+        first = home.find(self.conf["aircon"]) if self.conf["aircon"] else []
+        home.refresh()   # shown only once it has a state: never a house of units "off" for a moment
+        self.sel = home.controls.index(first[0]) if first else 0
+        self.home, self.note = home, self.maker_errors(home)
+
+    @staticmethod
+    def maker_errors(home):
+        return "; ".join(f"{maker}: {err}" for maker, err in home.errors)
+
+    def load(self):
+        if self.home is None:
+            return self.connect()
+        self.home.refresh()
+        self.note = self.maker_errors(self.home)
+
+    def unit(self):
+        return self.home.controls[self.sel] if self.home and self.home.controls else None
+
+    def act(self, u, what, *args):
+        def job():
+            getattr(u, what)(*args)
+            time.sleep(2)   # the unit takes a moment to report what it was told
+            u.refresh()
+            self.note = ""
+        self.note = f"{u.name}..."
+        self.submit(job)
+
+    def flush(self):
+        if self.pending is not None:
+            u, degrees = self.pending
+            self.pending = None
+            self.act(u, "set_target", degrees)
+
+    def key(self, k):
+        u = self.unit()
+        if k == "r":
+            self.submit(self.load)
+        elif u is None:
+            return
+        elif k in ("j", DOWN, "\t", "k", UP):
+            self.flush()
+            step = -1 if k in ("k", UP) else 1
+            self.sel = (self.sel + step) % len(self.home.controls)
+        elif isinstance(u, TV):
+            self.tv_key(u, k)
+        elif k == " ":
+            self.act(u, "set_power", not u.on)
+        elif k in ("+", "=", RIGHT, "-", "_", LEFT):
+            if u.setting() is None:
+                self.note = f"no temperature in {word(u.mode)}"
+                return
+            _, _, lo, hi, step = u.setting()
+            base = self.pending[1] if self.pending and self.pending[0] is u else (u.target or 24)
+            degrees = base + (step if k in ("+", "=", RIGHT) else -step)
+            self.pending = (u, max(lo, min(hi, u.clamp(degrees)[0])))
+            self.pending_at = time.monotonic()
+        elif k == "m":
+            self.flush()
+            self.act(u, "set_mode", nextof(u.modes, u.mode))
+        elif k == "f":
+            self.act(u, "set_fan", nextof(u.fans, u.fan))
+        elif k in "123456789" and len(k) == 1 and int(k) <= len(self.conf["scenes"]):
+            self.flush()
+            self.run_scene(self.conf["scenes"][int(k) - 1])
+
+    def tv_key(self, t, k):
+        if k == " ":
+            self.act(t, "set_power", not t.on)
+        elif k in ("+", "=", RIGHT, "-", "_", LEFT):
+            self.act(t, "set_volume", "up" if k in ("+", "=", RIGHT) else "down")
+        elif k == "m":
+            self.act(t, "set_mute", not t.muted)
+        elif k == "i" and t.inputs:
+            self.act(t, "set_input", nextof([i for i, _ in t.inputs], t.input))
+        elif k == "s" and t.sounds:
+            self.act(t, "set_sound", nextof(t.sounds, t.sound))
+        elif k in "123456789" and len(k) == 1 and int(k) <= len(self.conf["scenes"]):
+            self.run_scene(self.conf["scenes"][int(k) - 1])
+
+    def run_scene(self, scene):
+        def job():
+            results = self.home.scene(scene)
+            errors = [f"{u.name if isinstance(u, Device) else u}: {e}" for u, _, e in results if e]
+            time.sleep(2)   # the units take a moment to report what they were told
+            self.home.refresh()
+            self.note = "; ".join(errors) if errors else f"{scene['name']}: done"
+        self.note = f"{scene['name']}..."
+        self.submit(job)
+
+    def spinning(self, note):
+        """The note with a turning mark in front while a call is out ("reading..." when it has nothing to say)."""
+        if not self.busy:
+            return note
+        mark = Spinner.FRAMES[self.frame % len(Spinner.FRAMES)]
+        return f"{mark} {note or 'reading...'}"
+
+    def lines(self):
+        if self.home is None:
+            return [""] + [f"  {x}" for x in self.spinning(self.note).split("\n")]
+        pending = self.pending[1] if self.pending and self.pending[0] is self.unit() else None
+        width = os.get_terminal_size().columns if sys.stdout.isatty() else 80
+        return screen(self.home, self.sel, self.spinning(self.note), pending, width, self.conf["scenes"])
+
+    def run(self):
+        fd = sys.stdin.fileno()
+        saved = termios.tcgetattr(fd) if os.isatty(fd) else None
+        if saved:
+            tty.setcbreak(fd)
+        resized = [False]
+        signal.signal(signal.SIGWINCH, lambda *a: resized.__setitem__(0, True))
+        try:
+            while True:
+                now = time.monotonic()
+                if not shown():   # nobody sees it: no call to LG, a look again in a second
+                    select.select([sys.stdin] if saved else [], [], [], 1.0)
+                    continue
+                if now >= self.next_refresh:
+                    self.next_refresh = now + (self.conf["refresh"] if self.home else 30)
+                    self.submit(self.load)
+                if self.pending is not None and now - self.pending_at > 0.8:
+                    self.flush()
+                paint(self.lines(), full=resized[0])
+                resized[0] = False
+                ready, _, _ = select.select([sys.stdin, self.wake_r] if saved else [self.wake_r], [], [],
+                                             0.1 if self.busy else 0.2 if self.pending is not None else 1.0)
+                self.frame += 1
+                if self.wake_r in ready:
+                    os.read(self.wake_r, 64)
+                if sys.stdin in ready:
+                    self.key(os.read(fd, 8).decode(errors="ignore"))
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if saved:
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            sys.stdout.write("\033[?25h")
+
+
+# ---- the command line ----
+
+class Spinner:
+    """What it is waiting for, on standard error while LG answers: a turning mark and a line of text, redrawn ten
+    times a second, wiped when done. Only on a terminal: a script, a pipe or ssh without one get the results alone."""
+    FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+    def __init__(self, quiet=False):
+        self.on = not quiet and sys.stderr.isatty()
+        self.text, self.lock, self.stop, self.thread = "", threading.Lock(), threading.Event(), None
+
+    def __call__(self, text):
+        with self.lock:
+            self.text = text
+        return self
+
+    def __enter__(self):
+        if self.on and self.thread is None:
+            self.stop.clear()
+            self.thread = threading.Thread(target=self.spin, daemon=True)
+            self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        if self.thread:
+            self.stop.set()
+            self.thread.join()
+            self.thread = None
+            with self.lock:
+                sys.stderr.write("\r\033[K\033[?25h")
+                sys.stderr.flush()
+
+    def spin(self):
+        i = 0
+        while not self.stop.is_set():
+            with self.lock:
+                sys.stderr.write(f"\033[?25l\r\033[K{A}{self.FRAMES[i % len(self.FRAMES)]}{R} {D}{self.text}{R}")
+                sys.stderr.flush()
+            i += 1
+            self.stop.wait(0.1)
+
+    def print(self, line, err=False):
+        """A result while it spins: the line goes above the spinner."""
+        with self.lock:
+            if self.thread:
+                sys.stderr.write("\r\033[K")
+                sys.stderr.flush()
+            print(line, file=sys.stderr if err else sys.stdout, flush=True)
+
+
+def counter(spin, label, total):
+    """A done(unit) for Home.refresh and Home.scene: "label: 3/5 · Sala"."""
+    n, lock = [0], threading.Lock()
+    def done(u):
+        with lock:
+            n[0] += 1
+            spin(f"{label}: {n[0]}/{total} · {u.name}")
+    spin(f"{label}: 0/{total}")
+    return done
+
+USAGE = ("usage: carbonian-home [-q] status | devices | list | widget [--once] | scene [NAME [--dry-run]]"
+         " | login samsung\n"
+         "       carbonian-home [-q] aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]\n"
+         "       carbonian-home [-q] tv [NAME | all] [status | on | off | volume N|up|down | mute | unmute |"
+         " input NAME | sound NAME | key KEY]")
+TV_VERBS = ("status", "on", "off", "volume", "mute", "unmute", "input", "sound", "key")
+
+
+def scene_report(results, dry, out=None):
+    """A line per unit of a scene that ran; True if one failed."""
+    out = out or Spinner(quiet=True)
+    failed = False
+    for u, steps, err in results:
+        name = u.name if isinstance(u, Device) else u
+        if err:
+            out.print(f"{name}: {err}", err=True)
+            failed = True
+        elif dry:
+            out.print(f"{name}: " + ("; ".join(json.dumps(p, ensure_ascii=False) for p in steps) or "nothing to change"))
+        else:
+            out.print(f"{name}: " + ("ok" if steps else "already so"))
+    return failed
+VERBS = ("status", "on", "off", "temp", "mode", "fan")
+KIND_TITLE = {"air_conditioner": "aircon", "tv": "tv", "bluetoothtracker": "tag", "mobilepresence": "phone"}   # the word a scene line and the command line use for a kind
+
+
+def status_lines(home, colour):
+    """Every device of the house, a group per kind, each with its state: the air conditioners read, the others
+    named (their kind has no reading yet). Aligned in columns; colour only for a terminal."""
+    a, b, d, bad, r = (A, B, D, BAD, R) if colour else ("",) * 5
+    namew = max((len(x.name) for x in home.devices), default=0)
+    out, kinds = [], []
+    for x in home.devices:
+        if x.kind not in kinds:
+            kinds.append(x.kind)
+    for kind in kinds:
+        out.append(f"{b}{KIND_TITLE.get(kind, kind.replace('_', ' '))}{r}")
+        for x in (x for x in home.devices if x.kind == kind):
+            name = x.name.ljust(namew)
+            if isinstance(x, TV):
+                if x.error:
+                    out.append(f"  {name}  {bad}{x.error}{r}")
+                elif not x.on:
+                    out.append(f"  {name}  {d}off{r}")
+                else:
+                    out.append(f"  {name}  {a}on{r}   {x.input_name:<8} {d}volume{r} {b}{x.volume}{r}"
+                               + (f" {d}muted{r}" if x.muted else "") + (f"  {d}sound{r} {x.sound}" if x.sound else ""))
+            elif not isinstance(x, Unit):
+                out.append(f"  {name}  {d}{x.model}{r}")
+            elif x.error:
+                out.append(f"  {name}  {bad}{x.error}{r}")
+            elif not x.on:
+                out.append(f"  {name}  {d}off  {'':25}room {fmt(x.room)}°{r}")
+            else:
+                t = f"{fmt(x.target)}°" if x.setting() and x.target is not None else ""
+                out.append(f"  {name}  {a}on{r}   {word(x.mode):<8} {b}{t:<5}{r} {d}fan{r} {word(x.fan):<5} "
+                           f"{d}room{r} {fmt(x.room)}°")
+    return out
+
+
+def command(args, quiet=False):
+    conf = config()
+    spin = Spinner(quiet)
+    for line in conf["bad"]:
+        print(f"carbonian-home: not a scene, ignored: {line}", file=sys.stderr)
+    if args[0] == "scene":
+        dry = "--dry-run" in args
+        name = " ".join(a for a in args[1:] if a != "--dry-run")
+        if not name:   # the scenes of home.conf: no call to LG
+            for sc in conf["scenes"]:
+                print(sc["name"])
+                for *_, text in sc["lines"]:
+                    print(f"  {text}")
+            if not conf["scenes"]:
+                print("no scene: see home.conf(5)")
+            return
+        scene = next((sc for sc in conf["scenes"] if fold(sc["name"]) == fold(name)), None)
+        if scene is None:
+            raise HomeError(f"no scene {name}: " + (", ".join(sc["name"] for sc in conf["scenes"]) or "none in home.conf"))
+    if args[0] == "login":
+        if args[1:] != ["samsung"]:
+            sys.exit("usage: carbonian-home login samsung")
+        return st_login()
+    pat, st = token(), smartthings()
+    if not pat and not st:
+        sys.exit(f"carbonian-home: no token: LG's in {TOKEN_FILE} (connect-pat.lgthinq.com); Samsung: "
+                 f"carbonian-home login samsung")
+    api = ThinQ(pat, conf["country"]) if pat else None
+
+    def house(lg=True, samsung=True):
+        """The house of the makers asked; a maker that failed is said, the others go on."""
+        home = Home(api if lg else None, st if samsung else None)
+        for maker, err in home.errors:
+            spin.print(f"carbonian-home: {maker}: {err}", err=True)
+        return home
+    if args[0] == "status":
+        with spin("the devices of the house"):
+            home = house()
+            home.refresh(done=counter(spin, "reading", len(home.controls)))
+        print("\n".join(status_lines(home, sys.stdout.isatty())) or "no device in this house")
+        if home.errors or any(u.error for u in home.controls):
+            sys.exit(1)
+        return
+    if args[0] in ("devices", "list"):
+        with spin("the devices of the house"):
+            home = house()
+        for d in home.devices:
+            print(f"{d.id}  {d.kind}  {d.name}  {d.model}")
+        return
+    if args[0] == "scene":
+        with spin(f"{scene['name']}: the devices of the house"):
+            home = house()
+            n = len(home.members(scene)[0])
+            results = home.scene(scene, dry, done=counter(spin, scene["name"] + (" (dry run)" if dry else ""), n))
+        if scene_report(results, dry):
+            sys.exit(1)
+        return
+    if args[0] == "tv":
+        return tv_command(args[1:], st, spin, house)
+    if args[0] != "aircon":
+        sys.exit(USAGE)
+    if api is None:
+        raise HomeError(f"no LG token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
+    rest = args[1:]
+    cut = next((i for i, a in enumerate(rest) if a in VERBS), len(rest))
+    name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
+    with spin("LG ThinQ: the devices of the account"):
+        home = house(samsung=False)
+    if not home.units:
+        raise HomeError("no air conditioner in this account")
+    if name:
+        units = home.find(name)
+        if not units:
+            raise HomeError(f"no air conditioner named {name}: " + ", ".join(u.name for u in home.units))
+    elif verb == "status":
+        units = home.units
+    elif conf["aircon"] and home.find(conf["aircon"]):
+        units = home.find(conf["aircon"])[:1]
+    elif len(home.units) == 1:
+        units = home.units
+    else:
+        raise HomeError("which one? " + ", ".join(u.name for u in home.units) + ", or all")
+    if verb != "status" and not (verb in ("on", "off") or (verb in ("temp", "mode", "fan") and arg)):
+        sys.exit(USAGE)
+    failed = False
+    with spin:
+        home.refresh(units, done=counter(spin, "reading", len(units)))
+        for u in units:
+            if verb == "status":
+                spin.print(u.line())
+                continue
+            spin(f"{u.name}: {verb} {arg or ''}".rstrip())
+            try:
+                if verb in ("on", "off"):
+                    u.set_power(verb == "on")
+                elif verb == "temp":
+                    u.set_target(float(arg.replace(",", ".")))
+                else:
+                    (u.set_mode if verb == "mode" else u.set_fan)(arg)
+                spin.print(f"{u.name}: ok")
+            except HomeError as e:
+                spin.print(f"{u.name}: {e}", err=True)
+                failed = True
+    if failed:
+        sys.exit(1)
+
+
+def tv_command(rest, st, spin, house):
+    """carbonian-home tv [NAME | all] [VERB [ARG]]: a TV by its name in SmartThings, or the only one."""
+    if st is None:
+        raise HomeError("not signed in to SmartThings: carbonian-home login samsung")
+    cut = next((i for i, a in enumerate(rest) if a in TV_VERBS), len(rest))
+    name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
+    needs = {"volume": lambda a: a in ("up", "down") or (a or "").isdigit(), "input": bool, "sound": bool, "key": bool}
+    if verb in needs and not needs[verb](arg):
+        sys.exit(USAGE)
+    with spin("SmartThings: the devices of the account"):
+        home = house(lg=False)
+    if not home.tvs:
+        raise HomeError("no TV in this account")
+    if name:
+        tvs = home.find(name, home.tvs)
+        if not tvs:
+            raise HomeError(f"no TV named {name}: " + ", ".join(t.name for t in home.tvs))
+    elif verb == "status" or len(home.tvs) == 1:
+        tvs = home.tvs
+    else:
+        raise HomeError("which one? " + ", ".join(t.name for t in home.tvs) + ", or all")
+    failed = False
+    with spin:
+        home.refresh(tvs, done=counter(spin, "reading", len(tvs)))
+        for t in tvs:
+            if verb == "status":
+                spin.print(t.line())
+                continue
+            spin(f"{t.name}: {verb} {arg or ''}".rstrip())
+            try:
+                if verb in ("on", "off"):
+                    t.set_power(verb == "on")
+                elif verb in ("mute", "unmute"):
+                    t.set_mute(verb == "mute")
+                elif verb == "volume":
+                    t.set_volume(arg)
+                elif verb == "input":
+                    t.set_input(arg)
+                elif verb == "sound":
+                    t.set_sound(arg)
+                else:
+                    t.send_key(arg)
+                spin.print(f"{t.name}: ok")
+            except HomeError as e:
+                spin.print(f"{t.name}: {e}", err=True)
+                failed = True
+    if failed:
+        sys.exit(1)
+
+
+def on_signal(signum, frame):
+    raise Cancelled(signum)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a not in ("-q", "--quiet")]
+    quiet = len(args) != len(sys.argv) - 1
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+    try:
+        if not args or args[0] in ("-h", "--help"):
+            sys.exit(USAGE)
+        if args[0] != "widget":
+            return command(args, quiet)
+        w = Widget(config())
+        if "--once" in args:   # draw once and exit
+            try:
+                w.load()
+            except HomeError as e:
+                w.note = str(e)
+            print("\n".join(w.lines()))
+            return
+        w.run()
+    except HomeError as e:
+        sys.exit(f"carbonian-home: {e}")
+    except KeyboardInterrupt as e:   # Ctrl+C, SIGTERM, SIGHUP: every finally has run on the way here
+        signum = getattr(e, "signum", signal.SIGINT)
+        if sys.stderr.isatty():
+            sys.stderr.write("\r\033[K\033[?25h")
+        what = "the sign-in is cancelled; nothing of it is kept" if args[:1] == ["login"] else "cancelled"
+        print(f"carbonian-home: {what}", file=sys.stderr)
+        sys.exit(128 + signum)
+
+
+if __name__ == "__main__":
+    main()

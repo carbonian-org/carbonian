@@ -1,0 +1,101 @@
+.TH HOME.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+home.conf \- the house's devices of carbonian\-home
+.SH DESCRIPTION
+One \fBkey value\fR per line.
+/etc/carbonian/home.conf is read first, then ~/.config/carbonian/home.conf, which wins key by key.
+.BR carbonian\-home (1)
+reads them when it starts; a bad value is ignored.
+The token is not here: it goes alone in ~/.config/carbonian/thinq\-token, mode 600.
+.SH KEYS
+.TP
+.B refresh 60s
+How often the widget reads the state while the widgets are on screen; never below 15s, since LG limits the calls.
+While the widgets are hidden nothing is read.
+.TP
+.B aircon
+The air conditioner the widget selects first, and the one \fBcarbonian\-home aircon on\fR (and the other
+commands) act on when no name is given: its name in the ThinQ app or its id (\fBcarbonian\-home devices\fR
+lists them). Empty: the widget starts on the account's first one, and a command without a name needs one when
+there are several.
+.TP
+.B samsung\-callback
+Where SmartThings sends the browser back after
+.BR "carbonian\-home login samsung" .
+Empty: \fIhttp://localhost:8645/callback\fR, answered by the command itself.
+SmartThings refuses localhost (403 Forbidden: its gate turns away any address with localhost or 127.0.0.1 in
+it); then an \fBhttps\fR address of one's own, such as a page that shows the code to copy and paste in the
+terminal (Carbonian's, \fIhttps://carbonian.org/home/callback/samsung/\fR, a page per maker that says where the
+sign-in came from and what happens next); with no page there, the address the browser ends at is pasted instead.
+The sign-in adds it to carbonian\-home's app in the account (with the token from account.smartthings.com).
+.TP
+.B country BR
+The account's country, two letters. It picks LG's region: the Americas, Asia or Europe.
+.TP
+.BI "scene " "NAME KIND WHICH SETTINGS"
+A scene belongs to the house: several devices set at once, by
+.B carbonian\-home scene
+.I NAME
+or a number key in the widget (1 the first scene, 2 the next, up to 9).
+Each line is for one kind of device, and a scene can have lines of several kinds.
+.RS
+.TP
+.I KIND
+The kind of device the line is for:
+.B aircon
+(LG's air conditioners) or
+.B tv
+(Samsung's TVs).
+A line of another kind, or without one, is ignored.
+.TP
+.I WHICH
+.B all
+or names as in the ThinQ app, comma separated (\fBsala de jantar, quarto\fR); case and accents do not matter.
+.TP
+.I SETTINGS
+For
+.BR tv :
+.BR on ", " off
+(an older set is not turned on over the network: its remote does it),
+.BI "volume " N\fR,\fP
+.BR mute ", " unmute ,
+.BI "input " NAME
+(\fBtv\fR, \fBhdmi1\fR),
+.BI "sound " NAME
+(the TV's sound modes).
+For
+.BR aircon :
+.BR on ", " off ;
+a mode:
+.BR heat ", " cool ", " auto ", " dry ", " fan ;
+a target in \(deC:
+.BR 23\(deC ", " 21.5 " or " 21,5 ;
+.BR "fan low" ", " mid ", " high " or " auto .
+A mode, a target or a fan speed turns the unit on.
+The target goes to the mode the scene sets (or the unit is in), rounded to the unit's step; a value out of its range
+stops that unit before anything is sent to it.
+.RE
+.IP
+The lines of one name add up; for a unit two lines name, the later one wins.
+A scene in ~/.config/carbonian/home.conf replaces the one of the same name in /etc/carbonian/home.conf.
+What a unit already is (on, the mode, the fan) is not sent again.
+A line that cannot be read is ignored, and said on the command line.
+.SH FILES
+.I /etc/carbonian/home.conf
+.br
+.I ~/.config/carbonian/home.conf
+.SH EXAMPLES
+.nf
+refresh 2m
+aircon Suite
+
+# coming home on a cold day
+scene inverno   aircon   all                     heat 23\(deC fan low
+# summer
+scene verao     aircon   all                     cool 19\(deC fan mid
+# the night: the bedrooms cool, the rest off
+scene noite     aircon   quarto, su\('ite           cool 22\(deC fan low
+scene noite     aircon   sala, sala de jantar    off
+.fi
+.SH SEE ALSO
+.BR carbonian\-home (1)

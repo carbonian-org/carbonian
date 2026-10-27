@@ -1,0 +1,214 @@
+.TH CARBONIAN-HOME 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-home \- the house's devices from the terminal and the widgets
+.SH SYNOPSIS
+.B carbonian\-home
+.RB [ \-q ]
+.B widget
+.RB [ \-\-once ]
+.br
+.B carbonian\-home status
+.br
+.BR "carbonian\-home devices" " | " list
+.br
+.B carbonian\-home scene
+.RI [ NAME
+.RB [ \-\-dry\-run ]]
+.br
+.B carbonian\-home aircon
+.RI [ NAME " | " \fBall\fR ]
+.RB [ status " | " on " | " off " | " temp
+.IR N " | "
+.B mode
+.IR MODE " | "
+.B fan
+.IR SPEED ]
+.br
+.B carbonian\-home tv
+.RI [ NAME " | " \fBall\fR ]
+.RB [ status " | " on " | " off " | " volume
+.IR N | \fBup\fR | \fBdown\fR " | "
+.BR mute " | " unmute " | " input
+.IR NAME " | "
+.B sound
+.IR NAME " | "
+.B key
+.IR KEY ]
+.SH DESCRIPTION
+.B carbonian\-home
+shows and controls the house's devices, each maker through its own API:
+LG's air conditioners through ThinQ Connect (the REST contract of LG's thinqconnect SDK), Samsung's TVs through
+SmartThings (Samsung's API). Both are cloud APIs: every reading and every command goes through the maker's cloud.
+Python's standard library only, so nothing else has to be installed.
+Each maker has its token alone in a file, mode 600; a maker whose token is not there is not asked anything,
+and one that fails (an expired token) is said while the others go on.
+.SS LG
+Sign in at
+.I https://connect\-pat.lgthinq.com
+with the ThinQ account, make a Personal Access Token and put it alone in
+.IR ~/.config/carbonian/thinq\-token ,
+mode 600:
+.PP
+.nf
+install \-m600 /dev/null ~/.config/carbonian/thinq\-token
+$EDITOR ~/.config/carbonian/thinq\-token
+.fi
+.PP
+A token file that others can read is refused. Until the file exists nothing is asked of the network.
+A client id of its own is kept in
+.IR ~/.local/state/carbonian/thinq\-client\-id .
+.SS Samsung
+.B carbonian\-home login samsung
+signs in once, and the session renews itself from then on (it lasts while it is used at least once a month).
+The first time it registers carbonian\-home in the Samsung account as an OAuth app (what
+.B smartthings apps:create
+makes), with a token from
+.I https://account.smartthings.com/tokens
+with the Apps, Devices and Locations scopes, put alone in
+.IR ~/.config/carbonian/smartthings\-token ,
+mode 600; the app's client is kept in
+.IR ~/.config/carbonian/smartthings\-app .
+The browser then opens SmartThings's page to allow it, and goes back to
+.I http://localhost:8645/callback
+here (a browser on another machine cannot: paste the address it ends at in the terminal instead), or to the
+https address of
+.BR home.conf (5)'s
+.BR samsung\-callback
+(SmartThings refuses localhost): its page shows a line, \fICODE\fB:\fISTATE\fR, to copy and paste in the
+terminal that asked (the address the browser ends at, or the code alone, do as well; the code alone cannot be
+checked as this sign-in's, and the command says so).
+The session is kept in
+.IR ~/.local/state/carbonian/smartthings\-session ;
+the token is not needed after that.
+Without signing in, the token alone also works, for the 24 hours it lasts.
+.SH OPTIONS
+.TP
+.BR \-q ", " \-\-quiet
+No progress line. Without it, while LG answers, a turning mark and what it waits for (the devices, the units
+read one by one: \fBreading: 3/5 \(md Sala\fR) are drawn on standard error and wiped when done; only when
+standard error is a terminal, so a script, a pipe or ssh without a terminal get the results alone.
+The widget shows the same mark on its status line while a call is out.
+.SH COMMANDS
+.TP
+.B widget
+Every device of the house as a widget. The device selected is on top in large digits (an air conditioner's
+target with the room, the mode and the fan; a TV's volume with its input and sound mode); below it the list of
+the devices, each air conditioner and TV with its state, the selected one marked. Other kinds are listed by name.
+It is not in the widgets by default; add a line to
+.BR widgets.conf (5):
+.RS
+.PP
+.nf
+aircon   62%    carbonian\-home widget
+.fi
+.RE
+.IP
+With the pane in focus: j and k (the up and down arrows, tab) choose the device; what follows acts on that one
+only, and space turns it on or off. An air conditioner: + and \- (the left and right arrows) change its target by
+the unit's step, in the mode it is in (sent once the keys stop, or when another unit is chosen), m steps through
+the modes it accepts, f through the fan speeds. A TV: + and \- change the volume, m mutes or not, i steps through
+the inputs, s through the sound modes. r reads them all again. The scenes of
+.BR home.conf (5)
+are listed under the keys: 1 runs the first, 2 the next, up to 9.
+While the widgets are hidden it reads nothing.
+.B \-\-once
+draws it once and exits.
+.TP
+.B login samsung
+Sign in to SmartThings (see Samsung above).
+.TP
+.B status
+The whole house at a glance: every device, a group per kind (aircon first, as LG lists them), each with its
+state; an air conditioner on or off, its mode, target, fan and the room's temperature, a device of a kind that
+has no reading yet by its model. The columns line up; colour only on a terminal.
+The exit status is 1 when a unit could not be read (offline), so a script can tell.
+.TP
+.BR devices ", " list
+The ThinQ devices of the account: id, kind, name, model.
+.TP
+.B scene
+The scenes of
+.BR home.conf (5)
+and their lines (no call to LG).
+.TP
+.BI "scene " NAME
+Run the scene: every unit it names at once, a line for each (ok, already so, or why not).
+With
+.B \-\-dry\-run
+the payloads it would send, and nothing sent.
+From another machine:
+.B ssh carbonian\-dell carbonian\-home scene inverno
+.TP
+.BR aircon " [\fINAME\fR] [" status ]
+A line for each air conditioner, or for the one named: on or off, the mode, the target, the fan, the room.
+.PP
+The commands below act on the unit
+.I NAME
+(its name in the ThinQ app, any case, accents optional, several words allowed: \fBsala de jantar\fR; a unique
+start of a name; or its id), on every one with
+.BR all ,
+or without a name on the one home.conf names (or the only one).
+.TP
+.BR "aircon " [\fINAME\fR] " on" " | " off
+.TP
+.BR "aircon " [\fINAME\fR] " temp \fIN\fR"
+The target, in \(deC (21.5 or 21,5), for the mode the unit is in: each mode keeps its own (cool, heat, auto),
+and fan has none. It is rounded to the unit's step; a value outside its range is refused.
+.TP
+.BR "aircon " [\fINAME\fR] " mode \fIMODE\fR"
+cool, air_dry, fan, heat, auto: what the unit accepts (a wrong one lists them).
+.TP
+.BR "aircon " [\fINAME\fR] " fan \fISPEED\fR"
+low, mid, high, auto: what the unit accepts.
+.TP
+.BR tv " [\fINAME\fR] [" status ]
+A line for each TV (or the one named, or the only one): on or off, the input, the volume, the sound mode.
+A name is found as for the air conditioners, or by the start of one of its words (\fBliving\fR).
+.TP
+.BR "tv " [\fINAME\fR] " on" " | " off
+An older set (the TV says so) is not turned on over the network: its remote does it.
+.TP
+.BR "tv " [\fINAME\fR] " volume \fIN\fR" | up | down
+.TP
+.BR "tv " [\fINAME\fR] " mute" " | " unmute
+.TP
+.BR "tv " [\fINAME\fR] " input \fINAME\fR"
+The inputs the TV reports: \fBtv\fR, \fBhdmi1\fR (a wrong one lists them).
+.TP
+.BR "tv " [\fINAME\fR] " sound \fINAME\fR"
+The sound modes the TV reports (a wrong one lists them).
+.TP
+.BR "tv " [\fINAME\fR] " key \fIKEY\fR"
+A key of the remote: HOME, BACK, UP, DOWN, LEFT, RIGHT, OK, MENU, SOURCE, 0 to 9, CHUP, CHDOWN...
+.SH FILES
+.I ~/.config/carbonian/thinq\-token
+.br
+.I ~/.config/carbonian/smartthings\-token
+.br
+.I ~/.config/carbonian/smartthings\-app
+.br
+.I ~/.local/state/carbonian/smartthings\-session
+.br
+.I /etc/carbonian/home.conf
+.br
+.I ~/.config/carbonian/home.conf
+.SH EXAMPLES
+.nf
+carbonian\-home status
+carbonian\-home aircon suite temp 23
+carbonian\-home aircon sala de jantar mode cool
+carbonian\-home aircon all off
+carbonian\-home tv living volume 12
+carbonian\-home tv input hdmi1
+carbonian\-home scene inverno \-\-dry\-run
+.fi
+.SH EXIT STATUS
+0 when it was done; 1 with a line on standard error when not (no token, the unit offline, a value it refuses).
+Ctrl+C, SIGTERM or SIGHUP cancel it at any moment: it says so, puts the terminal back (the progress line wiped,
+the cursor shown) and leaves with 128 plus the signal (130, 143, 129).
+A sign-in cancelled keeps nothing of itself: no session is written, and its server is closed
+(carbonian\-home's app, once registered in the account, stays, since SmartThings shows its secret only once).
+Nothing pasted (Ctrl+D) cancels it too.
+.SH SEE ALSO
+.BR home.conf (5),
+.BR widgets.conf (5)
