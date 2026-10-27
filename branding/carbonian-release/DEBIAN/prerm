@@ -7,6 +7,6 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
   dpkg-divert --package carbonian-release --remove --rename --divert /etc/issue.d/IP.issue.raspbian /etc/issue.d/IP.issue >/dev/null
   [ -f /etc/login.defs.before-carbonian ] && mv -f /etc/login.defs.before-carbonian /etc/login.defs
   [ -f /etc/pam.d/login.before-carbonian ] && mv -f /etc/pam.d/login.before-carbonian /etc/pam.d/login
-  rm -f /etc/carbonian/hushlogins
+  rm -f /etc/carbonian/hushlogins /etc/apt/preferences.d/carbonian-release.pref
   [ -f /etc/motd.raspbian ] && mv -f /etc/motd.raspbian /etc/motd || true
 fi

@@ -1,5 +1,5 @@
 Package: carbonian-release
-Version: 13.0+carbonian33
+Version: 13.0+carbonian34
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: base-files
@@ -9,4 +9,6 @@ Section: admin
 Description: Carbonian release identity (os-release, issue, motd, login fastfetch)
  Takes over /usr/lib/os-release, /etc/issue and /etc/issue.net from base-files
  through dpkg-divert, and installs the Carbonian login banner. Removing the
- package restores the Raspbian files.
+ package restores the Raspbian files. On the layer installs over Debian (not the Pi
+ 2 build) it also pins the Carbonian archive at 700
+ (/etc/apt/preferences.d/carbonian-release.pref).

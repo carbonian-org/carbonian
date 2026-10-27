@@ -1,0 +1,8 @@
+# Carbonian first: a package available from Carbonian wins over Debian.
+# Written by carbonian-release (a copy of /usr/share/carbonian/apt/carbonian-release.pref) on the layer
+# installs over Debian (x86-64, arm64, riscv64); the Pi 2 build keeps its own pin. apt takes the first
+# general pin that matches, so a pin of your own for Carbonian goes in a file that sorts before this one
+# (e.g. /etc/apt/preferences.d/00local.pref).
+Package: *
+Pin: release o=Carbonian
+Pin-Priority: 700

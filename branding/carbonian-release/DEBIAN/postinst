@@ -9,6 +9,10 @@ arch=$(dpkg --print-architecture)
 if [ "$arch" != armhf ]; then
   sed -i -e "s|^VARIANT=.*|VARIANT=\"Debian $arch + the Carbonian layer\"|" \
          -e "s|^VARIANT_ID=.*|VARIANT_ID=$arch-layer|" -e 's|^ID_LIKE=.*|ID_LIKE=debian|' /usr/lib/os-release
+  # Carbonian over Debian: the archive's packages win at 700, even when Debian has a higher version
+  # (the Pi build is the whole archive and keeps its own pin)
+  mkdir -p /etc/apt/preferences.d
+  cp /usr/share/carbonian/apt/carbonian-release.pref /etc/apt/preferences.d/carbonian-release.pref
 fi
 # Raspbian's IP.issue prints "::ffff:127.0.1.1"; fastfetch shows the address instead.
 # A diverted name without the .issue suffix is ignored by agetty.
