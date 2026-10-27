@@ -100,11 +100,17 @@ def network():
     ip = (run("hostname", "-I").split() or [""])[0]
     return dev, conn, ip
 
-_updates = {"at": 0, "n": None}
+_updates = {"at": 0, "n": None, "held": 0}
 def updates():
+    # what an upgrade would install (apt-get's simulation, as carbonian-sync upgrades: new dependencies
+    # included), and apart from it what apt keeps back (a hold, a pin, a dependency it cannot meet)
     if time.time() - _updates["at"] > 600:   # every ten minutes: apt is not quick
-        out = run("apt", "list", "--upgradable", timeout=20)
-        _updates["n"] = max(0, len([l for l in out.splitlines() if "/" in l]))
+        sim = run("apt-get", "-s", "-q", "-o", "Debug::NoLocking=1", "upgrade", "--with-new-pkgs", timeout=20)
+        new = {l.split()[1] for l in sim.splitlines() if l.startswith("Inst ")}
+        listed = run("apt", "list", "--upgradable", timeout=20)
+        up = {l.split("/")[0] for l in listed.splitlines() if "/" in l}
+        _updates["n"] = len(new) if sim else None
+        _updates["held"] = len(up - new)
         _updates["at"] = time.time()
     return _updates["n"]
 
@@ -136,7 +142,8 @@ def draw():
         net = sep.join(x for x in (conn, ip) if x)
         lines.append(f"  {net}")
     if n is not None:
-        lines.append(f"  {A}up to date{R}" if n == 0 else f"  {WARN}{n} update{'s' if n != 1 else ''} waiting{R}")
+        held = f"{sep}{D}{_updates['held']} held back{R}" if _updates["held"] else ""
+        lines.append((f"  {A}up to date{R}" if n == 0 else f"  {WARN}{n} update{'s' if n != 1 else ''} waiting{R}") + held)
     paint(lines[:rows], full=resized[0])
     resized[0] = False
 
