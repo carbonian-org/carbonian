@@ -11,7 +11,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     setupcon --save-only >/dev/null 2>&1 || true
   fi
   sed -i '/# carbonian-theme/,+1d' /etc/bash.bashrc
-  [ -f /etc/nanorc ] && sed -i '/# carbonian-theme/,+1d' /etc/nanorc
+  [ -f /etc/nanorc ] && sed -i '/^# carbonian-theme begin$/,/^# carbonian-theme end$/d; /^# carbonian-theme$/,+1d' /etc/nanorc
   [ -f /etc/gitconfig ] && sed -i '/# carbonian-theme/,+2d' /etc/gitconfig
   systemctl reload ssh >/dev/null 2>&1 || true
 fi

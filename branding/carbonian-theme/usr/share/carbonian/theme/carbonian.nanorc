@@ -1,4 +1,4 @@
-## Carbonian nano colours (included from /etc/nanorc by carbonian-theme)
+## Carbonian nano colours. nano refuses `set` in an included file, so carbonian-theme's postinst copies these `set` lines into /etc/nanorc (between '# carbonian-theme begin' and 'end').
 set titlecolor bold,white,magenta
 set statuscolor bold,white,magenta
 set minicolor bold,white,magenta

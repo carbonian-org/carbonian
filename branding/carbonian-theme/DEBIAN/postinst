@@ -64,8 +64,10 @@ grep -q '# carbonian-theme' /etc/bash.bashrc || \
     '[ -r /usr/share/carbonian/theme/prompt.sh ] && . /usr/share/carbonian/theme/prompt.sh' >> /etc/bash.bashrc
 
 # nano colours.
-if [ -f /etc/nanorc ] && ! grep -q '# carbonian-theme' /etc/nanorc; then
-  printf '%s\n' '# carbonian-theme' 'include "/usr/share/carbonian/theme/carbonian.nanorc"' >> /etc/nanorc
+if [ -f /etc/nanorc ]; then
+  # nano refuses `set` in an included file (only syntax definitions are allowed there), so the colours go into /etc/nanorc itself
+  sed -i '/^# carbonian-theme begin$/,/^# carbonian-theme end$/d; /^# carbonian-theme$/,+1d' /etc/nanorc
+  { echo '# carbonian-theme begin'; grep '^set ' /usr/share/carbonian/theme/carbonian.nanorc; echo '# carbonian-theme end'; } >> /etc/nanorc
 fi
 
 # btop: default to the Carbonian theme for users without a btop config.
