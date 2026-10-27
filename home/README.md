@@ -121,6 +121,11 @@ answer). The local makers (Midea, Tuya, Tapo) need the Dell to reach them: ask t
   (port 6668, versions 3.3/3.4/3.5) with the device's **local key**, got once from Tuya's cloud (the Smart Life
   account, sometimes after pairing the bulb again there). References: tinytuya, tuya-local, localtuya.
 - Need from the user: the bulb's model; whether it shows in Smart Life.
+- 27/10: a 20 s listen on UDP 6666/6667/7000 (Tuya devices announce themselves there) heard nothing: the bulb is
+  not on the Dell's network. Shops and buyers say Elgin's bulbs are Tuya white label and pair in Smart Life too.
+  Plan: pair it in **Smart Life** (2.4 GHz), not Elgin Smart: a white-label app's account usually cannot be linked
+  to Tuya's developer platform (iot.tuya.com), where Tuya's own OpenAPI gives the device's `local_key` once; then
+  only the LAN protocol, keys kept 600.
 
 ## Midea fridge (researched, not started)
 
