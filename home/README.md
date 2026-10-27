@@ -169,10 +169,6 @@ or isolated. The local makers (Midea, Tuya, Tapo) need the Dell to reach them: a
 - Verisure: the disarm decision; then status/arm, kind `alarm`, scene lines (`scene sair alarm casa arm away`).
 - Tapo, Elgin, Midea: where they are on the network; Tapo camera account and the cameras' model/firmware;
   Elgin's model.
-- Background Claude jobs are told to isolate in a worktree before editing a git repository (a guard of Claude
-  Code, not of Carbonian). `"worktree": {"bgIsolation": "none"}` in the repositories' `.claude/settings.json`
-  turns it off; asked of the user, not done. Until then a background job edits in a detached worktree of
-  origin/main and pushes `HEAD:main` (no branch).
 - Not built: the widget does not show the phone's presence or the tag; no `washer`, `alarm`, `camera`, `light`,
   `fridge` kinds yet; MQTT push for LG instead of polling.
 
