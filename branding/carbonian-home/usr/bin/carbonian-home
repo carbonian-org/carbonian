@@ -6,7 +6,8 @@
 # (mode 600); nothing is asked of the network until it is there. home.conf picks the first unit and the refresh. The
 # colours are the terminal's ANSI 0-15, so the palette decides them.
 #   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
-#   carbonian-home devices              the ThinQ devices of the account
+#   carbonian-home status               every device, a group per kind, each with its state
+#   carbonian-home devices | list       the ThinQ devices of the account: id, kind, name, model
 #   -q, --quiet                         no progress line while LG answers (there is one only on a terminal)
 #   carbonian-home scene [NAME [--dry-run]]   the scenes of home.conf, or run one (several units at once)
 #   carbonian-home aircon               a line of state for each air conditioner
@@ -806,7 +807,7 @@ def counter(spin, label, total):
     spin(f"{label}: 0/{total}")
     return done
 
-USAGE = ("usage: carbonian-home [-q] widget [--once] | devices | scene [NAME [--dry-run]]\n"
+USAGE = ("usage: carbonian-home [-q] status | devices | list | widget [--once] | scene [NAME [--dry-run]]\n"
          "       carbonian-home [-q] aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]")
 
 
@@ -825,6 +826,33 @@ def scene_report(results, dry, out=None):
             out.print(f"{name}: " + ("ok" if steps else "already so"))
     return failed
 VERBS = ("status", "on", "off", "temp", "mode", "fan")
+KIND_TITLE = {"air_conditioner": "aircon"}   # the word a scene line and the command line use for a kind
+
+
+def status_lines(home, colour):
+    """Every device of the house, a group per kind, each with its state: the air conditioners read, the others
+    named (their kind has no reading yet). Aligned in columns; colour only for a terminal."""
+    a, b, d, bad, r = (A, B, D, BAD, R) if colour else ("",) * 5
+    namew = max((len(x.name) for x in home.devices), default=0)
+    out, kinds = [], []
+    for x in home.devices:
+        if x.kind not in kinds:
+            kinds.append(x.kind)
+    for kind in kinds:
+        out.append(f"{b}{KIND_TITLE.get(kind, kind.replace('_', ' '))}{r}")
+        for x in (x for x in home.devices if x.kind == kind):
+            name = x.name.ljust(namew)
+            if not isinstance(x, Unit):
+                out.append(f"  {name}  {d}{x.model}{r}")
+            elif x.error:
+                out.append(f"  {name}  {bad}{x.error}{r}")
+            elif not x.on:
+                out.append(f"  {name}  {d}off  {'':25}room {fmt(x.room)}°{r}")
+            else:
+                t = f"{fmt(x.target)}°" if x.setting() and x.target is not None else ""
+                out.append(f"  {name}  {a}on{r}   {word(x.mode):<8} {b}{t:<5}{r} {d}fan{r} {word(x.fan):<5} "
+                           f"{d}room{r} {fmt(x.room)}°")
+    return out
 
 
 def command(args, quiet=False):
@@ -850,7 +878,15 @@ def command(args, quiet=False):
     if not pat:
         sys.exit(f"carbonian-home: no token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
     api = ThinQ(pat, conf["country"])
-    if args[0] == "devices":
+    if args[0] == "status":
+        with spin("LG ThinQ: the devices of the account"):
+            home = Home(api)
+            home.refresh(done=counter(spin, "reading", len(home.units)))
+        print("\n".join(status_lines(home, sys.stdout.isatty())) or "no device in this account")
+        if any(u.error for u in home.units):
+            sys.exit(1)
+        return
+    if args[0] in ("devices", "list"):
         with spin("LG ThinQ: the devices of the account"):
             found = api.call("GET", "devices") or []
         for d in (Device(x) for x in found):

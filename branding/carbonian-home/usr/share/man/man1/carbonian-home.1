@@ -7,7 +7,9 @@ carbonian\-home \- the house's devices from the terminal and the widgets
 .B widget
 .RB [ \-\-once ]
 .br
-.B carbonian\-home devices
+.B carbonian\-home status
+.br
+.BR "carbonian\-home devices" " | " list
 .br
 .B carbonian\-home scene
 .RI [ NAME
@@ -74,7 +76,13 @@ While the widgets are hidden it reads nothing.
 .B \-\-once
 draws it once and exits.
 .TP
-.B devices
+.B status
+The whole house at a glance: every device, a group per kind (aircon first, as LG lists them), each with its
+state; an air conditioner on or off, its mode, target, fan and the room's temperature, a device of a kind that
+has no reading yet by its model. The columns line up; colour only on a terminal.
+The exit status is 1 when a unit could not be read (offline), so a script can tell.
+.TP
+.BR devices ", " list
 The ThinQ devices of the account: id, kind, name, model.
 .TP
 .B scene
@@ -119,7 +127,7 @@ low, mid, high, auto: what the unit accepts.
 .I ~/.config/carbonian/home.conf
 .SH EXAMPLES
 .nf
-carbonian\-home aircon
+carbonian\-home status
 carbonian\-home aircon suite temp 23
 carbonian\-home aircon sala de jantar mode cool
 carbonian\-home aircon all off

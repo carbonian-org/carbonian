@@ -495,6 +495,39 @@ class HomeTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[0]['name'], 'verao')
 
 
+    # ---- the house at a glance ----
+
+    def test_status(self):
+        self.write_token()
+        code, out, _ = self.run_cli('status')
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], 'aircon')
+        self.assertEqual(lines[4], 'refrigerator')                    # a group per kind, in the order LG lists them
+        self.assertRegex(lines[1], r'^  Suíte +on +heat +25° +fan mid +room 27.5°$')
+        self.assertRegex(lines[3], r'^  Sala de Jantar +off +room 27°$')
+        self.assertEqual(lines[1].index('room'), lines[3].index('room'))   # on and off rows line up
+        self.assertEqual(lines[5].split(), ['Cozinha', 'GR-X'])
+        self.assertNotIn('\033', out)                                  # no colour into a pipe
+
+    def test_status_with_a_unit_offline(self):
+        self.write_token()
+        real = self.h.ThinQ.state
+
+        def state(api, device):
+            if device == 'ac-2':
+                raise self.h.ThinQError('the unit is offline')
+            return real(api, device)
+        with mock.patch.object(self.h.ThinQ, 'state', state):
+            code, out, _ = self.run_cli('status')
+        self.assertEqual(code, 1)                                       # a script can tell
+        self.assertRegex(out, r'  Sala +the unit is offline')
+        self.assertRegex(out, r'  Suíte +on')
+
+    def test_list_is_devices(self):
+        self.write_token()
+        self.assertEqual(self.run_cli('list')[1], self.run_cli('devices')[1])
+
     # ---- what it is waiting for ----
 
     def test_spinner_on_a_terminal(self):
