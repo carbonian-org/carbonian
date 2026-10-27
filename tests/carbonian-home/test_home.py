@@ -1,6 +1,7 @@
 """carbonian-home against a fake ThinQ Connect server (no LG account, no network, no compositor).
 The profile and the state have the shapes a real unit gives (an LG RAC_056905_WW, 27/10/2026): targetTemperature
 is read-only there, and each mode writes its own target."""
+import base64
 import copy
 import http.server
 import importlib.machinery
@@ -9,7 +10,10 @@ import json
 import os
 import pathlib
 import re
+import socket
 import sys
+import urllib.parse
+import urllib.request
 import tempfile
 import threading
 import unittest
@@ -604,8 +608,10 @@ ST_DEVICES = [
 
 
 class FakeST(http.server.BaseHTTPRequestHandler):
-    """Answers as api.smartthings.com/v1 does; the device list in two pages, to follow _links.next."""
+    """Answers as api.smartthings.com/v1 does; the device list in two pages, to follow _links.next. OAuth as
+    developer.smartthings.com says: Basic client auth, a refresh token good once, a new pair each time."""
     calls, status, health, fail = [], None, 'ONLINE', None
+    access, refresh, grants = {'st-secret'}, {}, []   # valid bearers; refresh token -> its client; token calls
 
     def reply(self, code, body):
         data = json.dumps(body).encode()
@@ -617,10 +623,18 @@ class FakeST(http.server.BaseHTTPRequestHandler):
 
     def handle_one(self, method):
         n = int(self.headers.get('Content-Length') or 0)
-        body = json.loads(self.rfile.read(n)) if n else None
+        raw = self.rfile.read(n) if n else b''
+        if self.path == '/v1/oauth/token':
+            return self.token(urllib.parse.parse_qs(raw.decode()))
+        body = json.loads(raw) if raw else None
         FakeST.calls.append((method, self.path, self.headers, body))
         if FakeST.fail:
             return self.reply(FakeST.fail, {'error': {'code': 'X', 'message': 'nope'}})
+        if self.headers.get('Authorization', '').removeprefix('Bearer ') not in FakeST.access:
+            return self.reply(401, {'error': {'code': 'Unauthorized', 'message': 'expired'}})
+        if self.path == '/v1/apps' and method == 'POST':
+            return self.reply(200, {'app': {'appId': 'app-1', 'appType': body['appType']},
+                                    'oauthClientId': 'cid', 'oauthClientSecret': 'csecret'})
         base = f'http://127.0.0.1:{self.server.server_address[1]}/v1/'
         if self.path == '/v1/devices':
             return self.reply(200, {'items': ST_DEVICES[:1], '_links': {'next': {'href': base + 'devices?page=2'}}})
@@ -633,6 +647,25 @@ class FakeST(http.server.BaseHTTPRequestHandler):
         if self.path == '/v1/devices/tv-1/commands':
             return self.reply(200, {'results': [{'status': 'ACCEPTED'}]})
         self.reply(404, {'error': {'code': 'NotFound', 'message': 'no such path'}})
+
+    def token(self, form):
+        f = {k: v[0] for k, v in form.items()}
+        FakeST.grants.append(f)
+        if self.headers.get('Authorization') != 'Basic ' + base64.b64encode(b'cid:csecret').decode():
+            return self.reply(401, {'error': 'invalid_client'})
+        if f.get('grant_type') == 'authorization_code' and f.get('code') == 'the-code' \
+                and f.get('redirect_uri') == FakeST.redirect:
+            pass
+        elif f.get('grant_type') == 'refresh_token' and FakeST.refresh.pop(f.get('refresh_token'), None):
+            pass                                                  # good once: popped
+        else:
+            return self.reply(400, {'error': 'invalid_grant'})
+        n = len(FakeST.grants)
+        access, refresh = f'access-{n}', f'refresh-{n}'
+        FakeST.access.add(access)
+        FakeST.refresh[refresh] = 'cid'
+        self.reply(200, {'access_token': access, 'refresh_token': refresh, 'token_type': 'bearer',
+                         'expires_in': 86399, 'installed_app_id': 'inst-1'})
 
     def do_GET(self):
         self.handle_one('GET')
@@ -662,7 +695,11 @@ class SamsungTest(HomeTest):
     def setUp(self):
         super().setUp()
         FakeST.calls, FakeST.status, FakeST.health, FakeST.fail = [], st_tv_status(), 'ONLINE', None
+        FakeST.access, FakeST.refresh, FakeST.grants = {'st-secret'}, {}, []
         self.h.SmartThings.BASE = f'http://127.0.0.1:{self.st_srv.server_address[1]}/v1/'
+        with socket.socket() as probe:   # a free port for the sign-in's callback
+            probe.bind(('127.0.0.1', 0))
+            self.h.ST_REDIRECT = FakeST.redirect = f'http://localhost:{probe.getsockname()[1]}/callback'
 
     def write_st_token(self, mode=0o600):
         with open(self.h.ST_TOKEN_FILE, 'w') as f:
@@ -816,6 +853,92 @@ class SamsungTest(HomeTest):
     def test_no_token_at_all(self):
         code = self.run_cli('status')[0]
         self.assertIn('no token', code)
+
+
+    # ---- signing in to SmartThings (OAuth), and the session renewing itself ----
+
+    def sign_in(self, answer=None):
+        """carbonian-home login samsung, with a browser that allows at once and goes back to the callback."""
+        seen = {}
+
+        def browser(url):
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+            seen.update(q, url=url)
+            back = answer(q) if answer else {'code': 'the-code', 'state': q['state']}
+            threading.Thread(target=lambda: urllib.request.urlopen(
+                self.h.ST_REDIRECT + '?' + urllib.parse.urlencode(back), timeout=5).read()).start()
+        said = []
+        self.h.st_login(out=said.append, wait=5, browser=browser)
+        return seen, said
+
+    def test_login_registers_and_signs_in(self):
+        self.write_st_token()
+        seen, said = self.sign_in()
+        app = [c for c in FakeST.calls if c[1] == '/v1/apps'][0][3]
+        self.assertEqual((app['appType'], app['classifications'], app['singleInstance'], app['principalType']),
+                         ('API_ONLY', ['CONNECTED_SERVICE'], True, 'LOCATION'))
+        self.assertEqual(app['oauth']['redirectUris'], [self.h.ST_REDIRECT])
+        self.assertEqual(app['oauth']['scope'], ['r:devices:*', 'x:devices:*', 'r:locations:*'])
+        self.assertTrue(seen['url'].startswith(self.h.SmartThings.BASE + 'oauth/authorize?'))
+        self.assertEqual((seen['client_id'], seen['response_type'], seen['redirect_uri']), ('cid', 'code', self.h.ST_REDIRECT))
+        for f in (self.h.ST_APP_FILE, self.h.ST_SESSION_FILE):
+            self.assertEqual(os.stat(f).st_mode & 0o777, 0o600)
+        session = self.h.read_json_secret(self.h.ST_SESSION_FILE)
+        self.assertEqual((session['access_token'], session['refresh_token']), ('access-1', 'refresh-1'))
+        self.assertIn('rm ' + self.h.ST_TOKEN_FILE, said[-1])   # the PAT is not needed now
+        os.remove(self.h.ST_TOKEN_FILE)
+        tv = self.st_home_signed_in().tvs[0]                     # and Samsung is asked through the session
+        self.assertEqual(tv.volume, 3)
+        self.assertEqual([c for c in FakeST.calls if c[1] == '/v1/devices'][-1][2]['Authorization'], 'Bearer access-1')
+        seen, _ = self.sign_in()                                 # signing in again reuses the app
+        self.assertEqual(len([c for c in FakeST.calls if c[1] == '/v1/apps']), 1)
+
+    def st_home_signed_in(self):
+        home = self.h.Home(None, self.h.smartthings())
+        home.refresh()
+        return home
+
+    def test_login_refuses_a_foreign_answer(self):
+        self.write_st_token()
+        with self.assertRaisesRegex(self.h.HomeError, 'not this sign-in'):
+            self.sign_in(lambda q: {'code': 'the-code', 'state': 'someone-else'})
+        self.assertFalse(os.path.exists(self.h.ST_SESSION_FILE))
+        with self.assertRaisesRegex(self.h.HomeError, 'access_denied'):
+            self.sign_in(lambda q: {'error': 'access_denied', 'state': q['state']})
+        self.assertFalse(os.path.exists(self.h.ST_SESSION_FILE))
+
+    def test_login_needs_a_pat_once(self):
+        with self.assertRaisesRegex(self.h.HomeError, 'Apps, Devices, Locations'):
+            self.h.st_login(out=lambda *a: None, wait=1, browser=lambda u: None)
+
+    def test_session_renews_itself(self):
+        self.write_st_token()
+        self.sign_in()
+        os.remove(self.h.ST_TOKEN_FILE)
+        data = self.h.read_json_secret(self.h.ST_SESSION_FILE)
+        data['expires_at'] = 0                               # it has run out: renewed before the call
+        self.h.write_json_secret(self.h.ST_SESSION_FILE, data)
+        self.st_home_signed_in()
+        self.assertEqual(FakeST.grants[-1]['grant_type'], 'refresh_token')
+        self.assertEqual(self.h.read_json_secret(self.h.ST_SESSION_FILE)['access_token'], 'access-2')
+        FakeST.access.discard('access-2')                    # refused before its time: renewed once, asked again
+        self.st_home_signed_in()
+        self.assertEqual(self.h.read_json_secret(self.h.ST_SESSION_FILE)['access_token'], 'access-3')
+        FakeST.refresh.clear()                               # the refresh token is gone too: say what to do
+        FakeST.access.clear()
+        with self.assertRaisesRegex(self.h.HomeError, 'login samsung'):
+            self.st_home_signed_in()
+
+    def test_two_processes_renewing_at_once(self):
+        self.write_st_token()
+        self.sign_in()
+        data = self.h.read_json_secret(self.h.ST_SESSION_FILE)
+        data['expires_at'] = 0
+        self.h.write_json_secret(self.h.ST_SESSION_FILE, data)
+        widget, command = self.h.STSession(), self.h.STSession()   # both read the old session
+        self.assertEqual(widget.bearer(), 'access-2')
+        self.assertEqual(command.bearer(), 'access-2')             # it reads the file again: no second refresh
+        self.assertEqual([g['grant_type'] for g in FakeST.grants], ['authorization_code', 'refresh_token'])
 
 
 if __name__ == '__main__':

@@ -58,12 +58,23 @@ A token file that others can read is refused. Until the file exists nothing is a
 A client id of its own is kept in
 .IR ~/.local/state/carbonian/thinq\-client\-id .
 .SS Samsung
-Sign in at
+.B carbonian\-home login samsung
+signs in once, and the session renews itself from then on (it lasts while it is used at least once a month).
+The first time it registers carbonian\-home in the Samsung account as an OAuth app (what
+.B smartthings apps:create
+makes), with a token from
 .I https://account.smartthings.com/tokens
-with the Samsung account, make a token with the devices and locations scopes, and put it alone in
+with the Apps, Devices and Locations scopes, put alone in
 .IR ~/.config/carbonian/smartthings\-token ,
-mode 600.
-A token made there lasts 24 hours; when it expires the commands say so.
+mode 600; the app's client is kept in
+.IR ~/.config/carbonian/smartthings\-app .
+The browser then opens SmartThings's page to allow it, and goes back to
+.I http://localhost:8645/callback
+here (a browser on another machine cannot: paste the address it ends at in the terminal instead).
+The session is kept in
+.IR ~/.local/state/carbonian/smartthings\-session ;
+the token is not needed after that.
+Without signing in, the token alone also works, for the 24 hours it lasts.
 .SH OPTIONS
 .TP
 .BR \-q ", " \-\-quiet
@@ -96,6 +107,9 @@ are listed under the keys: 1 runs the first, 2 the next, up to 9.
 While the widgets are hidden it reads nothing.
 .B \-\-once
 draws it once and exits.
+.TP
+.B login samsung
+Sign in to SmartThings (see Samsung above).
 .TP
 .B status
 The whole house at a glance: every device, a group per kind (aircon first, as LG lists them), each with its
@@ -164,6 +178,10 @@ A key of the remote: HOME, BACK, UP, DOWN, LEFT, RIGHT, OK, MENU, SOURCE, 0 to 9
 .I ~/.config/carbonian/thinq\-token
 .br
 .I ~/.config/carbonian/smartthings\-token
+.br
+.I ~/.config/carbonian/smartthings\-app
+.br
+.I ~/.local/state/carbonian/smartthings\-session
 .br
 .I /etc/carbonian/home.conf
 .br

@@ -2,14 +2,16 @@
 # carbonian-home: the house's devices from the terminal and the widgets, each maker through its own API:
 #   LG       air conditioners, ThinQ Connect (the REST contract of LG's thinqconnect SDK); a Personal Access Token
 #            from connect-pat.lgthinq.com in ~/.config/carbonian/thinq-token
-#   Samsung  the TV, SmartThings (api.smartthings.com, Samsung's API); a token from account.smartthings.com/tokens
-#            (devices and locations) in ~/.config/carbonian/smartthings-token
+#   Samsung  the TV, SmartThings (api.smartthings.com, Samsung's API): "carbonian-home login samsung" signs in once
+#            (OAuth; renewed by itself from then on), or a 24 h token from account.smartthings.com/tokens in
+#            ~/.config/carbonian/smartthings-token
 # The standard library only, so it needs no pip and runs where Carbonian runs. Each token alone in its file, mode
 # 600; a maker whose token is not there is not asked anything. home.conf picks the first unit and the refresh. The
 # colours are the terminal's ANSI 0-15, so the palette decides them.
 #   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
 #   carbonian-home status               every device, a group per kind, each with its state
 #   carbonian-home devices | list       the ThinQ devices of the account: id, kind, name, model
+#   carbonian-home login samsung        sign in to SmartThings once (a browser); renewed by itself after
 #   -q, --quiet                         no progress line while LG answers (there is one only on a terminal)
 #   carbonian-home scene [NAME [--dry-run]]   the scenes of home.conf, or run one (several units at once)
 #   carbonian-home aircon               a line of state for each air conditioner
@@ -20,12 +22,17 @@
 #   j k (arrows, tab)  the device   space  on/off     r  refresh     1-9  the scenes of home.conf
 #   an air conditioner:  + - (left, right)  its temperature     m  mode     f  fan
 #   a TV:                + - (left, right)  volume     m  mute     i  input     s  sound mode
-import base64, json, os, select, signal, sys, termios, threading, time, tty, unicodedata, urllib.error, urllib.request, uuid
+import base64, fcntl, http.server, json, os, secrets, select, signal, sys, termios, threading, time, tty, unicodedata
+import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 TOKEN_FILE = os.path.join(CONFIG, "carbonian", "thinq-token")
 ST_TOKEN_FILE = os.path.join(CONFIG, "carbonian", "smartthings-token")
+ST_APP_FILE = os.path.join(CONFIG, "carbonian", "smartthings-app")          # carbonian-home's OAuth client in the account
+ST_SESSION_FILE = os.path.join(STATE, "carbonian", "smartthings-session")   # the signed-in session, renewed in place
+ST_REDIRECT = "http://localhost:8645/callback"
+ST_SCOPES = ["r:devices:*", "x:devices:*", "r:locations:*"]
 CLIENT_FILE = os.path.join(STATE, "carbonian", "thinq-client-id")
 CONF_FILES = ["/etc/carbonian/home.conf", os.path.join(CONFIG, "carbonian", "home.conf")]
 API_KEY = "v6GFvkweNo7DK7yD3ylIZ9w52aKBU0eJ7wLXkSR3"   # the ThinQ Connect key every client sends (thinqconnect's const.py)
@@ -191,6 +198,31 @@ def token():
     return secret(TOKEN_FILE)
 
 
+def read_json_secret(path):
+    """A JSON secret, or None when there is none yet; refused if others can read it."""
+    text = None
+    try:
+        if os.stat(path).st_mode & 0o077:
+            raise HomeError(f"chmod 600 {path}")
+        with open(path) as f:
+            text = f.read()
+        return json.loads(text)
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        raise HomeError(f"{path} is not readable: carbonian-home login samsung") from None
+
+
+def write_json_secret(path, data):
+    """Written whole or not at all (a new file renamed over the old), mode 600 from its first byte."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
 def client_id():
     """One id per machine, kept: LG ties the calls to a client."""
     try:
@@ -251,19 +283,80 @@ class ThinQ:
 
 # ---- SmartThings: Samsung's API (developer.smartthings.com) ----
 
+def st_oauth(form, client):
+    """A call to SmartThings's token endpoint (developer.smartthings.com, token management): HTTP Basic with the
+    client's id and secret, a form; the new tokens."""
+    basic = base64.b64encode(f"{client['client_id']}:{client['client_secret']}".encode()).decode()
+    req = urllib.request.Request(SmartThings.BASE + "oauth/token", method="POST",
+                                 data=urllib.parse.urlencode(form).encode(), headers={
+                                     "Authorization": "Basic " + basic, "Accept": "application/json",
+                                     "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "carbonian-home"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):
+            raise HomeError("the SmartThings sign-in has ended: carbonian-home login samsung") from None
+        raise HomeError(f"SmartThings: the sign-in failed ({e.code})") from None
+    except (urllib.error.URLError, OSError, ValueError):
+        raise HomeError("offline") from None
+
+
+def session_from(tokens, client):
+    return {"access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"],
+            "expires_at": time.time() + int(tokens.get("expires_in") or 86399),
+            "installed_app_id": tokens.get("installed_app_id"), "client_id": client["client_id"]}
+
+
+class STSession:
+    """The signed-in session: its access token lasts a day, and it is renewed a few minutes before it ends (or when
+    SmartThings says it has). A refresh token works once and the new one replaces it, so the widget and a command
+    renewing at the same moment would lose the session: the renewal holds a lock and reads the file again first."""
+
+    def __init__(self):
+        self.data = read_json_secret(ST_SESSION_FILE)
+
+    def bearer(self):
+        if self.data["expires_at"] - time.time() < 300:
+            self.renew()
+        return self.data["access_token"]
+
+    def renew(self, stale=None):
+        """stale: the access token SmartThings refused (renew even if it looks young), unless another process has
+        already put a new one."""
+        os.makedirs(os.path.dirname(ST_SESSION_FILE), exist_ok=True)
+        with open(ST_SESSION_FILE + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = read_json_secret(ST_SESSION_FILE)
+            if data is None:
+                raise HomeError("not signed in to SmartThings: carbonian-home login samsung")
+            renewed_elsewhere = data["access_token"] != self.data["access_token"]
+            if renewed_elsewhere or (stale is None and data["expires_at"] - time.time() >= 300):
+                self.data = data
+                return
+            client = read_json_secret(ST_APP_FILE)
+            if client is None:
+                raise HomeError(f"{ST_APP_FILE} is gone: carbonian-home login samsung")
+            tokens = st_oauth({"grant_type": "refresh_token", "refresh_token": data["refresh_token"],
+                               "client_id": client["client_id"]}, client)
+            self.data = session_from(tokens, client)
+            write_json_secret(ST_SESSION_FILE, self.data)
+
+
 class SmartThings:
     BASE = "https://api.smartthings.com/v1/"
 
-    def __init__(self, token):
-        self.token = token
+    def __init__(self, token=None, session=None):
+        self.token, self.session = token, session
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, retry=True):
         if path.startswith(("https://", "http://")) and not path.startswith(self.BASE):
             raise HomeError("SmartThings sent a link to another host: not followed")   # the token goes only there
         url = path if path.startswith(self.BASE) else self.BASE + path
         data = json.dumps(body).encode() if body is not None else None
+        bearer = self.session.bearer() if self.session else self.token
         req = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": "Bearer " + self.token, "Accept": "application/json",
+            "Authorization": "Bearer " + bearer, "Accept": "application/json",
             "Content-Type": "application/json", "User-Agent": "carbonian-home"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
@@ -273,9 +366,14 @@ class SmartThings:
                 err = json.load(e).get("error") or {}
             except ValueError:
                 err = {}
+            if e.code == 401 and self.session and retry:
+                self.session.renew(stale=bearer)   # ended before its time: renewed once, asked again
+                return self.call(method, path, body, retry=False)
+            if e.code == 401 and self.session:
+                raise HomeError("the SmartThings sign-in has ended: carbonian-home login samsung") from None
             if e.code == 401:
                 raise HomeError("the SmartThings token is not valid or has expired (one lasts 24 h): "
-                                "account.smartthings.com/tokens") from None
+                                "carbonian-home login samsung signs in for good") from None
             if e.code == 403:
                 raise HomeError("the SmartThings token may not do this (it needs devices and locations)") from None
             if e.code == 429:
@@ -295,6 +393,91 @@ class SmartThings:
                 break
             page = self.call("GET", nxt)
         return items
+
+
+def smartthings():
+    """Samsung's client: the signed-in session if there is one, else a PAT, else None (Samsung not asked)."""
+    if read_json_secret(ST_SESSION_FILE):
+        return SmartThings(session=STSession())
+    pat = secret(ST_TOKEN_FILE)
+    return SmartThings(token=pat) if pat else None
+
+
+def st_login(out=print, wait=300.0, browser=webbrowser.open):
+    """Sign in to SmartThings once. The first time carbonian-home is registered in the account as an OAuth-In app
+    (what "smartthings apps:create" makes: API_ONLY, CONNECTED_SERVICE), with the PAT, and its client id and secret
+    kept in ST_APP_FILE; the browser then opens SmartThings's page to allow it, which sends the browser back to a
+    server here for one request. Pasting the address the browser ends at does as well (a browser on another
+    machine cannot reach localhost here)."""
+    client = read_json_secret(ST_APP_FILE)
+    if client is None:
+        pat = secret(ST_TOKEN_FILE)
+        if not pat:
+            raise HomeError("to register carbonian-home in the Samsung account once, a token from "
+                            f"account.smartthings.com/tokens (Apps, Devices, Locations) in {ST_TOKEN_FILE}, mode 600")
+        body = {"appName": f"carbonian-home-{uuid.uuid4()}", "displayName": "carbonian-home",
+                "description": "Carbonian's home app: the TVs and appliances of this account from its terminal",
+                "appType": "API_ONLY", "classifications": ["CONNECTED_SERVICE"], "singleInstance": True,
+                "principalType": "LOCATION",
+                "oauth": {"clientName": "carbonian-home", "scope": ST_SCOPES, "redirectUris": [ST_REDIRECT]}}
+        try:
+            made = SmartThings(token=pat).call("POST", "apps", body)
+        except HomeError as e:
+            raise HomeError(f"{e}; the token must have the Apps scope to register carbonian-home") from None
+        client = {"app_id": (made.get("app") or {}).get("appId"), "client_id": made["oauthClientId"],
+                  "client_secret": made["oauthClientSecret"]}
+        write_json_secret(ST_APP_FILE, client)   # SmartThings shows the secret only this once
+        out(f"carbonian-home registered in the Samsung account ({ST_APP_FILE})")
+    state = secrets.token_urlsafe(24)
+    url = SmartThings.BASE + "oauth/authorize?" + urllib.parse.urlencode(
+        {"client_id": client["client_id"], "response_type": "code", "redirect_uri": ST_REDIRECT,
+         "scope": " ".join(ST_SCOPES), "state": state})
+    got = {}
+
+    class Callback(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if urllib.parse.urlsplit(self.path).path == urllib.parse.urlsplit(ST_REDIRECT).path:
+                got.update({k: v[0] for k, v in q.items()})
+            page = b"<!doctype html><title>carbonian-home</title><p>carbonian-home: done, this tab can be closed."
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, *a):
+            pass
+    port = urllib.parse.urlsplit(ST_REDIRECT).port
+    try:
+        server = http.server.HTTPServer(("127.0.0.1", port), Callback)
+    except OSError:
+        raise HomeError(f"port {port} is in use: SmartThings sends the browser back there") from None
+    server.timeout = 0.5
+    out("Allow carbonian-home in the browser (it opens now), or open this address:\n\n  " + url +
+        "\n\nIf the browser is on another machine, paste here the address it ends at.")
+    browser(url)
+    end = time.monotonic() + wait
+    try:
+        while not got and time.monotonic() < end:
+            server.handle_request()
+            if not got and sys.stdin.isatty() and select.select([sys.stdin], [], [], 0)[0]:
+                line = sys.stdin.readline().strip()
+                got.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(line).query).items()})
+    finally:
+        server.server_close()
+    if not got:
+        raise HomeError("no answer from the browser: carbonian-home login samsung again")
+    if got.get("state") != state:
+        raise HomeError("the answer is not this sign-in's (state): nothing kept")
+    if got.get("error") or not got.get("code"):
+        raise HomeError(f"SmartThings: {got.get('error') or 'no code'}: nothing kept")
+    tokens = st_oauth({"grant_type": "authorization_code", "code": got["code"], "client_id": client["client_id"],
+                       "redirect_uri": ST_REDIRECT}, client)
+    write_json_secret(ST_SESSION_FILE, session_from(tokens, client))
+    out(f"Samsung: signed in ({ST_SESSION_FILE}); renewed by itself while it is used at least once a month.")
+    if os.path.exists(ST_TOKEN_FILE):
+        out(f"The 24 h token is not needed any more: rm {ST_TOKEN_FILE}")
 
 
 def st_category(d):
@@ -947,13 +1130,12 @@ class Widget:
             self.wake()
 
     def connect(self):
-        pat, stt = token(), secret(ST_TOKEN_FILE)
-        if not pat and not stt:
-            self.home, self.note = None, (f"No token. LG's from connect-pat.lgthinq.com, Samsung's from "
-                                          f"account.smartthings.com/tokens:\n\n  install -m600 /dev/null {TOKEN_FILE}\n"
-                                          f"  install -m600 /dev/null {ST_TOKEN_FILE}")
+        pat, st = token(), smartthings()
+        if not pat and not st:
+            self.home, self.note = None, (f"No token. LG's from connect-pat.lgthinq.com:\n\n"
+                                          f"  install -m600 /dev/null {TOKEN_FILE}\n\nSamsung:  carbonian-home login samsung")
             return
-        home = Home(ThinQ(pat, self.conf["country"]) if pat else None, SmartThings(stt) if stt else None)
+        home = Home(ThinQ(pat, self.conf["country"]) if pat else None, st)
         first = home.find(self.conf["aircon"]) if self.conf["aircon"] else []
         home.refresh()   # shown only once it has a state: never a house of units "off" for a moment
         self.sel = home.controls.index(first[0]) if first else 0
@@ -1152,7 +1334,8 @@ def counter(spin, label, total):
     spin(f"{label}: 0/{total}")
     return done
 
-USAGE = ("usage: carbonian-home [-q] status | devices | list | widget [--once] | scene [NAME [--dry-run]]\n"
+USAGE = ("usage: carbonian-home [-q] status | devices | list | widget [--once] | scene [NAME [--dry-run]]"
+         " | login samsung\n"
          "       carbonian-home [-q] aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]\n"
          "       carbonian-home [-q] tv [NAME | all] [status | on | off | volume N|up|down | mute | unmute |"
          " input NAME | sound NAME | key KEY]")
@@ -1230,12 +1413,15 @@ def command(args, quiet=False):
         scene = next((sc for sc in conf["scenes"] if fold(sc["name"]) == fold(name)), None)
         if scene is None:
             raise HomeError(f"no scene {name}: " + (", ".join(sc["name"] for sc in conf["scenes"]) or "none in home.conf"))
-    pat, stt = token(), secret(ST_TOKEN_FILE)
-    if not pat and not stt:
-        sys.exit(f"carbonian-home: no token: LG's in {TOKEN_FILE} (connect-pat.lgthinq.com), Samsung's in "
-                 f"{ST_TOKEN_FILE} (account.smartthings.com/tokens); each alone in its file, mode 600")
+    if args[0] == "login":
+        if args[1:] != ["samsung"]:
+            sys.exit("usage: carbonian-home login samsung")
+        return st_login()
+    pat, st = token(), smartthings()
+    if not pat and not st:
+        sys.exit(f"carbonian-home: no token: LG's in {TOKEN_FILE} (connect-pat.lgthinq.com); Samsung: "
+                 f"carbonian-home login samsung")
     api = ThinQ(pat, conf["country"]) if pat else None
-    st = SmartThings(stt) if stt else None
 
     def house(lg=True, samsung=True):
         """The house of the makers asked; a maker that failed is said, the others go on."""
@@ -1318,7 +1504,7 @@ def command(args, quiet=False):
 def tv_command(rest, st, spin, house):
     """carbonian-home tv [NAME | all] [VERB [ARG]]: a TV by its name in SmartThings, or the only one."""
     if st is None:
-        raise HomeError(f"no SmartThings token in {ST_TOKEN_FILE} (account.smartthings.com/tokens, mode 600)")
+        raise HomeError("not signed in to SmartThings: carbonian-home login samsung")
     cut = next((i for i, a in enumerate(rest) if a in TV_VERBS), len(rest))
     name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
     needs = {"volume": lambda a: a in ("up", "down") or (a or "").isdigit(), "input": bool, "sound": bool, "key": bool}
