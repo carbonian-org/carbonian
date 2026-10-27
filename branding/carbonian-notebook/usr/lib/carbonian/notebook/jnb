@@ -51,8 +51,10 @@ if any(contains(read(joinpath(TMP, f), String), "Makie") for f in readdir(TMP) i
         @eval Main using CairoMakie
         Main.CairoMakie.activate!(type = "png")
         MK[] = Main.CairoMakie.Makie
+        # the palette with no hand step: the user's ~/.config/carbonian/makie.jl if there is one, else the one made for this run (makie.jl in the run folder)
         pal = joinpath(get(ENV, "XDG_CONFIG_HOME", joinpath(homedir(), ".config")), "carbonian", "makie.jl")
-        get(ENV, "CARBONIAN_PALETTE", "") == "off" || !isfile(pal) || Base.include(Main, pal)
+        isfile(pal) || (pal = joinpath(TMP, "makie.jl"))
+        get(ENV, "CARBONIAN_PALETTE", "") == "off" || !isfile(pal) || filesize(pal) == 0 || isdefined(Main, :carbonian) || Base.include(Main, pal)
     catch err
         println("Error: Makie could not be loaded: ", sprint(showerror, err))
     end
@@ -104,6 +106,8 @@ for e in "$root"/*; do
 done
 for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
 mkdir -p "$work/docs"
+# the palette as a Julia file for this run; an empty file when the generator cannot run
+python3 "$here/carbonian_makie.py" > "$tmp/makie.jl" 2>/dev/null || : > "$tmp/makie.jl"
 echo "running $name ..." >&2
 proj=@carbonian
 for p in "$dir" "$(dirname "$dir")"; do [ -f "$p/Project.toml" ] && { proj=$p; break; }; done
