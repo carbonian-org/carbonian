@@ -68,7 +68,7 @@ sbuild)
 		--extra-repository="deb http://deb.debian.org/debian trixie-backports main" \
 		--build-dep-resolver=aptitude "$dsc" > "$log" 2>&1 || { tail -25 "$log"; exit 1; }
 	grep -E "^Status:|^Version:" "$log" | head -2
-	ls -t $out/*_$P_ARCH.deb | head -8
+	ls -t $out/*_$P_ARCH.deb 2>/dev/null | head -8 || true   # a listing only: ls may die of SIGPIPE when head stops (pipefail); not a failed build
 	;;
 queue-one)
 	[ "$(dirname "$dsc")" = "$B/src/$s" ] || die "$P_NAME builds from $B/src/$s/: stage $dsc there first"
