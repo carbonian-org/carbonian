@@ -985,7 +985,7 @@ class SamsungTest(HomeTest):
 
     def test_callback_page(self):
         """website's home/callback/index.html: it shows CODE:STATE to copy, and goes nowhere with it."""
-        site = REPO.parent.parent.parent.parent / 'website'
+        site = next((d / 'website' for d in REPO.parents if (d / 'website' / '.git').exists()), REPO / 'missing')
         roots = [r for r in (site / 'home' / 'callback', site / '.claude' / 'worktrees' / 'home-callback' / 'home' / 'callback')
                  if (r / 'index.html').exists()]
         if not roots:
