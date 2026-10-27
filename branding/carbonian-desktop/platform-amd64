@@ -32,3 +32,23 @@ xdg-user-dirs        # ~/Documents, ~/Downloads...
 # the kernel that keeps the firmware picture at boot (follows Debian: factory/x86/kernel): only recommended,
 # so a live image or another PC runs Debian's own kernel
 recommends: linux-image-carbonian
+# The rice, whole: what Carbonian sets out to make work comes with the desktop, nothing to add by hand
+# (Carbonian installs no recommends, so what our packages would only recommend is listed here)
+carbonian-notebook   # Python, R and Julia notebooks with the plots in the terminal
+carbonian-galleries  # the plot galleries (carbonian-gallery)
+carbonian-nvim       # Neovim with notebooks
+carbonian-vscode     # VS Code follows the palette (acts only if VS Code is installed)
+carbonian-dbeaver    # DBeaver follows the palette (acts only if DBeaver is installed)
+glow                 # Markdown in carbonian-view
+jupyter-console
+python3-ipykernel
+python3-jupytext     # .ipynb as cells in Neovim
+libsixel-bin         # img2sixel
+python3-scipy        # the matplotlib galleries
+r-base-core          # R notebooks and the ggplot/3d-r galleries
+r-cran-ggplot2
+r-cran-ragg
+r-cran-mass
+r-cran-scatterplot3d
+xdg-desktop-portal-gtk   # file chooser and screen sharing for guests
+xdg-desktop-portal-wlr
