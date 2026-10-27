@@ -167,3 +167,10 @@ counts; everything else in the file is kept. Afterwards `--last` shows that run.
 its folder, then a rename), a failed run leaves it as it was, and `--save` with `--last` is refused (exit 2, nothing runs). A file that cannot be written (the packaged
 galleries) is refused before the run (exit 1) with the advice to copy it first: `carbonian-gallery --copy DIR`. Not done: a per-palette cache of the galleries' figures
 and a grid (contact sheet) view in carbonian-view; both wait for the user.
+
+## R without a hand step (26/10)
+
+`rnb` loads the palette itself: the user's `~/.config/carbonian/ggplot.R` if it exists, else a copy it generates for the run (`palette.R`), and, when that fails for want of
+ggplot2, `palette-base.R` (`carbonian_ggplot.py --base`: base graphics and lattice only). So a fresh user with no file sees R's `persp`, `plot`, `image` and lattice figures
+in the palette (the background of the PNG included). `CARBONIAN_PALETTE=off` leaves R alone. Checked with a clean HOME on the G15 (ggplot2 installed); the fallback without
+ggplot2 was checked only by sourcing the base file on its own.

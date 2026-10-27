@@ -3,6 +3,7 @@
 
     carbonian_ggplot.py [NAME|FILE.toml] > carbonian-ggplot.R     the R file (see below); no NAME = the system palette
     carbonian_ggplot.py --install [NAME]                          ~/.config/carbonian/ggplot.R and R_PROFILE hint
+    carbonian_ggplot.py --base [NAME] > file.R                    the same without what needs ggplot2 (an R without it)
     import carbonian_ggplot; carbonian_ggplot.use()               plotnine: theme_carbonian() + colour scales
 
 The R file defines theme_carbonian() (and theme_carbonian_void()), scale_{colour,fill}_carbonian(), the continuous scales, makes both
@@ -23,11 +24,12 @@ def r_vec(xs):
     return 'c(%s)' % ', '.join('"#%s"' % x for x in xs)
 
 
-def r_source(pal):
+def r_source(pal, gg=True):
+    """The R file. gg=False leaves out what needs ggplot2 (the theme, the scales, the geom defaults): the base graphics and lattice part alone, for an R without it."""
     c = ms.colors(pal)
     grid = ms.mix(c['bg'], c['line'], 0.8)
     tick = ms.mix(c['fg'], c['bg'], 0.25)
-    return '''# carbonian-ggplot.R, generated from the palette "%(name)s" by carbonian_ggplot.py; do not edit.
+    src = '''# carbonian-ggplot.R, generated from the palette "%(name)s" by carbonian_ggplot.py; do not edit.
 # Regenerate after `carbonian-palette set NAME`:  carbonian_ggplot.py --install
 suppressPackageStartupMessages(library(ggplot2))
 carbonian <- list(bg = "#%(bg)s", panel = "#%(panel)s", line = "#%(line)s", grid = "#%(grid)s", fg = "#%(fg)s",
@@ -126,6 +128,11 @@ carbonian_sixel <- function(on = TRUE) {
 }
 ''' % dict(name=pal['name'], bg=c['bg'], panel=c['panel'], line=c['line'], grid=grid, fg=c['fg'], tick=tick,
            bright=c['bright'], accent=c['cycle'][0], mod=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'carbonian_mplsixel.py'), cycle=r_vec(c['cycle']), ramp=r_vec(c['ramp']))
+    if not gg:
+        src = src.replace('suppressPackageStartupMessages(library(ggplot2))\n', '', 1)
+        a, b = src.index('theme_carbonian <- function('), src.index('# base graphics (plot')
+        src = src[:a] + src[b:]
+    return src
 
 
 def theme_carbonian(palette=None):
@@ -167,7 +174,9 @@ def use(palette=None):
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     pal = ms.read_palette(args[0] if args else None)
-    if '--install' in argv:
+    if '--base' in argv:                  # no ggplot2 needed: base graphics and lattice only
+        sys.stdout.write(r_source(pal, gg=False))
+    elif '--install' in argv:
         d = os.path.expanduser('~/.config/carbonian')
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, 'ggplot.R'), 'w') as f:

@@ -31,6 +31,14 @@ RUNNER = r"""
 if (!exists("carbonian") && file.exists(file.path(.TMP, "palette.R")))
   tryCatch(source(file.path(.TMP, "palette.R")), error = function(e) NULL)
 .titles <- readLines(file.path(.TMP, "titles"), warn = FALSE)
+# the palette, with no hand step: the user's ~/.config/carbonian/ggplot.R if there is one, else the one this run made (palette.R; palette-base.R, with
+# no ggplot2, when that fails: an R without it still gets base graphics and lattice in the palette). CARBONIAN_PALETTE=off leaves R as it is.
+if (!identical(Sys.getenv("CARBONIAN_PALETTE"), "off")) {
+  .user <- file.path(Sys.getenv("XDG_CONFIG_HOME", path.expand("~/.config")), "carbonian", "ggplot.R")
+  for (.f in c(if (file.exists(.user)) .user, file.path(.TMP, "palette.R"), file.path(.TMP, "palette-base.R"))) {
+    if (file.exists(.f) && tryCatch({ source(.f); TRUE }, error = function(e) FALSE)) break
+  }
+}
 .nb_run <- function(i) {
   writeLines(paste0(i, "\t", .titles[i]), file.path(.TMP, "progress"))
   cat(sprintf("\n@@CELL %d\n", i))
@@ -67,6 +75,9 @@ for e in "$root"/*; do
 done
 for e in "$dir"/*; do ln -s "$e" "$work/$(basename "$dir")/$(basename "$e")"; done
 mkdir -p "$work/docs"
+# the palette as R files (the whole one, and the one for an R without ggplot2); an empty file when the generator cannot run
+python3 "$here/carbonian_ggplot.py" > "$tmp/palette.R" 2>/dev/null || : > "$tmp/palette.R"
+python3 "$here/carbonian_ggplot.py" --base > "$tmp/palette-base.R" 2>/dev/null || : > "$tmp/palette-base.R"
 echo "running $name ..." >&2
 (cd "$work/$(basename "$dir")" && Rscript "$tmp/run.R" > "$tmp/run.log" 2>&1) &
 pid=$!
