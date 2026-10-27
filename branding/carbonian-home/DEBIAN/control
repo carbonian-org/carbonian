@@ -1,0 +1,12 @@
+Package: carbonian-home
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: python3
+Recommends: python3-carbonian
+Section: utils
+Priority: optional
+Description: the house's devices from the terminal and the widgets
+ carbonian-home shows and controls the house's devices from a terminal, a script or a pane of the widgets.
+ Today one kind: an LG ThinQ air conditioner, through LG's ThinQ Connect API (LG's cloud, a Personal Access
+ Token), with Python's standard library only. Nothing is asked of the network until a token is set.

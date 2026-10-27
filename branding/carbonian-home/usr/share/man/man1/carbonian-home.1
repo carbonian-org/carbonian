@@ -1,0 +1,103 @@
+.TH CARBONIAN-HOME 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-home \- the house's devices from the terminal and the widgets
+.SH SYNOPSIS
+.B carbonian\-home widget
+.RB [ \-\-once ]
+.br
+.B carbonian\-home devices
+.br
+.B carbonian\-home aircon
+.RI [ NAME " | " \fBall\fR ]
+.RB [ status " | " on " | " off " | " temp
+.IR N " | "
+.B mode
+.IR MODE " | "
+.B fan
+.IR SPEED ]
+.SH DESCRIPTION
+.B carbonian\-home
+shows and controls the house's devices.
+Today one kind: an LG ThinQ air conditioner, through LG's ThinQ Connect API.
+The units have no local API, so every reading and every command goes through LG's cloud.
+It speaks the REST contract of LG's thinqconnect SDK with Python's standard library, so nothing else has to be installed.
+.PP
+Sign in at
+.I https://connect\-pat.lgthinq.com
+with the ThinQ account, make a Personal Access Token and put it alone in
+.IR ~/.config/carbonian/thinq\-token ,
+mode 600:
+.PP
+.nf
+install \-m600 /dev/null ~/.config/carbonian/thinq\-token
+$EDITOR ~/.config/carbonian/thinq\-token
+.fi
+.PP
+A token file that others can read is refused. Until the file exists nothing is asked of the network.
+A client id of its own is kept in
+.IR ~/.local/state/carbonian/thinq\-client\-id .
+.SH COMMANDS
+.TP
+.B widget
+Every device of the account as a widget. The air conditioner selected is on top, its target temperature in
+large digits with the room's, the mode and the fan; below it the list of the devices, each air conditioner with
+its state (on or off, mode, target, room), the selected one marked. Other kinds are listed by name.
+It is not in the widgets by default; add a line to
+.BR widgets.conf (5):
+.RS
+.PP
+.nf
+aircon   62%    carbonian\-home widget
+.fi
+.RE
+.IP
+With the pane in focus: j and k (the up and down arrows, tab) choose the air conditioner; what follows acts on
+that one only: space turns it on or off, + and \- (the left and right arrows) change its target by the unit's
+step, in the mode it is in (sent once the keys stop, or when another unit is chosen), m steps through the modes it
+accepts, f through the fan speeds; r reads them all again.
+While the widgets are hidden it reads nothing.
+.B \-\-once
+draws it once and exits.
+.TP
+.B devices
+The ThinQ devices of the account: id, kind, name, model.
+.TP
+.BR aircon " [\fINAME\fR] [" status ]
+A line for each air conditioner, or for the one named: on or off, the mode, the target, the fan, the room.
+.PP
+The commands below act on the unit
+.I NAME
+(its name in the ThinQ app, any case, accents optional, several words allowed: \fBsala de jantar\fR; a unique
+start of a name; or its id), on every one with
+.BR all ,
+or without a name on the one home.conf names (or the only one).
+.TP
+.BR "aircon " [\fINAME\fR] " on" " | " off
+.TP
+.BR "aircon " [\fINAME\fR] " temp \fIN\fR"
+The target, in \(deC (21.5 or 21,5), for the mode the unit is in: each mode keeps its own (cool, heat, auto),
+and fan has none. It is rounded to the unit's step; a value outside its range is refused.
+.TP
+.BR "aircon " [\fINAME\fR] " mode \fIMODE\fR"
+cool, air_dry, fan, heat, auto: what the unit accepts (a wrong one lists them).
+.TP
+.BR "aircon " [\fINAME\fR] " fan \fISPEED\fR"
+low, mid, high, auto: what the unit accepts.
+.SH FILES
+.I ~/.config/carbonian/thinq\-token
+.br
+.I /etc/carbonian/home.conf
+.br
+.I ~/.config/carbonian/home.conf
+.SH EXAMPLES
+.nf
+carbonian\-home aircon
+carbonian\-home aircon suite temp 23
+carbonian\-home aircon sala de jantar mode cool
+carbonian\-home aircon all off
+.fi
+.SH EXIT STATUS
+0 when it was done; 1 with a line on standard error when not (no token, the unit offline, a value it refuses).
+.SH SEE ALSO
+.BR home.conf (5),
+.BR widgets.conf (5)

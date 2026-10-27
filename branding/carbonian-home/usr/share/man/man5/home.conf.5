@@ -1,0 +1,34 @@
+.TH HOME.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+home.conf \- the house's devices of carbonian\-home
+.SH DESCRIPTION
+One \fBkey value\fR per line.
+/etc/carbonian/home.conf is read first, then ~/.config/carbonian/home.conf, which wins key by key.
+.BR carbonian\-home (1)
+reads them when it starts; a bad value is ignored.
+The token is not here: it goes alone in ~/.config/carbonian/thinq\-token, mode 600.
+.SH KEYS
+.TP
+.B refresh 60s
+How often the widget reads the state while the widgets are on screen; never below 15s, since LG limits the calls.
+While the widgets are hidden nothing is read.
+.TP
+.B aircon
+The air conditioner the widget selects first, and the one \fBcarbonian\-home aircon on\fR (and the other
+commands) act on when no name is given: its name in the ThinQ app or its id (\fBcarbonian\-home devices\fR
+lists them). Empty: the widget starts on the account's first one, and a command without a name needs one when
+there are several.
+.TP
+.B country BR
+The account's country, two letters. It picks LG's region: the Americas, Asia or Europe.
+.SH FILES
+.I /etc/carbonian/home.conf
+.br
+.I ~/.config/carbonian/home.conf
+.SH EXAMPLES
+.nf
+refresh 2m
+aircon Suite
+.fi
+.SH SEE ALSO
+.BR carbonian\-home (1)

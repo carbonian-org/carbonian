@@ -1,0 +1,643 @@
+#!/usr/bin/python3
+# carbonian-home: the house's devices from the terminal and the widgets. Today one kind, an LG ThinQ air
+# conditioner, through LG's ThinQ Connect API (the cloud: the units have no local API). It speaks the same REST
+# contract as LG's thinqconnect SDK, with the standard library only, so it needs no pip and runs where Carbonian
+# runs. The token is a Personal Access Token from connect-pat.lgthinq.com, in ~/.config/carbonian/thinq-token
+# (mode 600); nothing is asked of the network until it is there. home.conf picks the first unit and the refresh. The
+# colours are the terminal's ANSI 0-15, so the palette decides them.
+#   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
+#   carbonian-home devices              the ThinQ devices of the account
+#   carbonian-home aircon               a line of state for each air conditioner
+#   carbonian-home aircon NAME|all on | off | temp 23 | mode cool | fan auto     (NAME as in the ThinQ app; the
+#                                       accents and case do not matter, "sala de jantar" is one name)
+# The widget's keys, with the pane in focus:
+#   j k (arrows, tab)  the unit     space  on/off     + - (left, right)  its temperature     m  mode     f  fan
+#   r  refresh
+import base64, json, os, select, signal, sys, termios, threading, time, tty, unicodedata, urllib.error, urllib.request, uuid
+
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+TOKEN_FILE = os.path.join(CONFIG, "carbonian", "thinq-token")
+CLIENT_FILE = os.path.join(STATE, "carbonian", "thinq-client-id")
+CONF_FILES = ["/etc/carbonian/home.conf", os.path.join(CONFIG, "carbonian", "home.conf")]
+API_KEY = "v6GFvkweNo7DK7yD3ylIZ9w52aKBU0eJ7wLXkSR3"   # the ThinQ Connect key every client sends (thinqconnect's const.py)
+# ThinQ Connect's regions, from thinqconnect's country.py; every other country is in Europe's (eic)
+KIC = set("AU BD CN HK ID IN JP KH KR LA LK MM MY NP NZ PH SG TH TW VN".split())
+AIC = set("AG AR AW BB BO BR BS BZ CA CL CO CR CU DM DO EC GD GT GY HN HT JM KN LC MX NI PA PE PR PY SR SV TT US UY "
+          "VC VE".split())
+ERRORS = {"1103": "the token is not valid", "1218": "the token is not valid", "1302": "the token is not valid",
+          "1306": "too many calls: wait a while", "1222": "the unit is offline", "1205": "no such device",
+          "2304": "not while it is off", "2305": "not in this mode", "2302": "not in this state",
+          "1307": "the country is not supported", "2209": "the unit is slow to answer"}
+A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
+WARN, BAD = "\033[33m", "\033[31m"
+
+
+class ThinQError(Exception):
+    pass
+
+
+# ---- the configuration: /etc/carbonian/home.conf, the user's file winning key by key ----
+
+def duration(text, default):
+    text = text.strip()
+    try:
+        for suffix, scale in (("ms", 0.001), ("s", 1), ("m", 60), ("h", 3600)):
+            if text.endswith(suffix):
+                return float(text[:-len(suffix)]) * scale
+        return float(text)   # a bare number is seconds
+    except ValueError:
+        return default
+
+
+def config():
+    conf = {"refresh": "60s", "country": "BR", "aircon": ""}
+    for path in CONF_FILES:
+        try:
+            with open(path) as f:
+                for line in f:
+                    line = line.split("#", 1)[0].strip()
+                    if not line:
+                        continue
+                    key, _, value = line.replace("=", " ", 1).partition(" ")
+                    if key in conf and value.strip():
+                        conf[key] = value.strip()
+        except OSError:
+            pass
+    conf["refresh"] = max(15.0, duration(conf["refresh"], 60.0))   # LG counts the calls: never below 15 s
+    conf["country"] = conf["country"].upper()
+    return conf
+
+
+def token():
+    """The PAT, or None when there is none yet. A file others can read is refused: it controls the house."""
+    try:
+        st = os.stat(TOKEN_FILE)
+        if st.st_mode & 0o077:
+            raise ThinQError(f"chmod 600 {TOKEN_FILE}")
+        with open(TOKEN_FILE) as f:
+            return f.readline().strip() or None
+    except FileNotFoundError:
+        return None
+
+
+def client_id():
+    """One id per machine, kept: LG ties the calls to a client."""
+    try:
+        with open(CLIENT_FILE) as f:
+            cid = f.readline().strip()
+            if cid:
+                return cid
+    except OSError:
+        pass
+    cid = str(uuid.uuid4())
+    os.makedirs(os.path.dirname(CLIENT_FILE), exist_ok=True)
+    with open(CLIENT_FILE, "w") as f:
+        f.write(cid + "\n")
+    return cid
+
+
+# ---- ThinQ Connect: the REST calls of thinqconnect's thinq_api.py ----
+
+class ThinQ:
+    def __init__(self, pat, country):
+        region = "kic" if country in KIC else "aic" if country in AIC else "eic"
+        self.base = f"https://api-{region}.lgthinq.com/"
+        self.pat, self.country, self.client = pat, country, client_id()
+
+    def call(self, method, endpoint, body=None, headers=None):
+        h = {"Authorization": "Bearer " + self.pat, "x-country": self.country,
+             "x-message-id": base64.urlsafe_b64encode(uuid.uuid4().bytes)[:-2].decode(),
+             "x-client-id": self.client, "x-api-key": API_KEY, "x-service-phase": "OP",
+             "User-Agent": "carbonian-home", "Content-Type": "application/json", **(headers or {})}
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + endpoint, data=data, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.load(r).get("response")
+        except urllib.error.HTTPError as e:
+            try:
+                err = json.load(e).get("error") or {}
+            except ValueError:
+                err = {}
+            code = str(err.get("code", e.code))
+            raise ThinQError(ERRORS.get(code) or f"{err.get('message') or e.reason} ({code})") from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise ThinQError("offline") from None
+
+    def devices(self):
+        return [d for d in self.call("GET", "devices") or []
+                if (d.get("deviceInfo") or {}).get("deviceType") == "DEVICE_AIR_CONDITIONER"]
+
+    def profile(self, device):
+        return self.call("GET", f"devices/{device}/profile") or {}
+
+    def state(self, device):
+        return self.call("GET", f"devices/{device}/state") or {}
+
+    def control(self, device, payload):
+        return self.call("POST", f"devices/{device}/control", payload, {"x-conditional-control": "true"})
+
+
+# ---- the house: every device of the account; the air conditioners are read and controlled ----
+
+def fold(text):
+    """A name as it is typed: no case, no accents, single spaces ("sala de jantar" finds "Sala de Jantar")."""
+    text = unicodedata.normalize("NFKD", text or "")
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).lower().split())
+
+
+def writable(profile, resource, key):
+    """The values the unit accepts for an enum, from its profile ({"r": [...], "w": [...]} or a plain list)."""
+    prop = ((profile.get("property") or {}).get(resource) or {}).get(key) or {}
+    value = prop.get("value") or {}
+    return list(value.get("w") or value.get("r") or []) if isinstance(value, dict) else list(value)
+
+
+def celsius(section):
+    """temperatureInUnits is a list with one entry per unit; temperature is one entry. The Celsius one."""
+    if isinstance(section, list):
+        return next((x for x in section if x.get("unit") == "C"), section[0] if section else {})
+    return section or {}
+
+
+# The target a mode sets: in COOL the unit writes coolTargetTemperature, in HEAT heatTargetTemperature (their
+# targetTemperature is often read-only); FAN has none.
+MODE_TARGET = {"COOL": "coolTargetTemperature", "AIR_DRY": "coolTargetTemperature",
+               "HEAT": "heatTargetTemperature", "AUTO": "autoTargetTemperature"}
+
+
+class Device:
+    def __init__(self, d):
+        info = d.get("deviceInfo") or {}
+        self.id = d.get("deviceId", "")
+        self.kind = (info.get("deviceType") or "").removeprefix("DEVICE_").lower()
+        self.model = info.get("modelName") or ""
+        self.name = (info.get("alias") or "").strip() or self.model or self.kind
+        self.error = ""
+
+
+class Unit(Device):
+    """An air conditioner: its profile (what it accepts) once, its state at each refresh."""
+
+    def __init__(self, api, d):
+        super().__init__(d)
+        self.api, self.s, self._profile = api, {}, None
+
+    @property
+    def profile(self):   # what the unit accepts: asked once, when first needed
+        if self._profile is None:
+            self._profile = self.api.profile(self.id)
+        return self._profile
+
+    @property
+    def modes(self):
+        return writable(self.profile, "airConJobMode", "currentJobMode")
+
+    @property
+    def fans(self):
+        return writable(self.profile, "airFlow", "windStrength")
+
+    def refresh(self):
+        try:
+            self.profile
+            self.s = self.api.state(self.id)
+            self.error = ""
+        except ThinQError as e:
+            self.error = str(e)
+
+    @property
+    def on(self):
+        return (self.s.get("operation") or {}).get("airConOperationMode") == "POWER_ON"
+
+    @property
+    def mode(self):
+        return (self.s.get("airConJobMode") or {}).get("currentJobMode") or ""
+
+    @property
+    def fan(self):
+        return (self.s.get("airFlow") or {}).get("windStrength") or ""
+
+    def _now(self):
+        return celsius(self.s.get("temperatureInUnits") or self.s.get("temperature"))
+
+    @property
+    def room(self):
+        return self._now().get("currentTemperature")
+
+    @property
+    def target(self):
+        t = self._now()
+        return t.get(MODE_TARGET.get(self.mode, ""), t.get("targetTemperature"))
+
+    def setting(self, mode=None):
+        """Where a target is written in this mode: (resource, key, min, max, step), or None (FAN: no target)."""
+        mode = mode or self.mode
+        props = self.profile.get("property") or {}
+        for resource in ("temperatureInUnits", "temperature"):
+            section = celsius(props.get(resource))
+            for key in (MODE_TARGET.get(mode), "targetTemperature"):
+                spec = section.get(key) if key else None
+                if isinstance(spec, dict) and "w" in (spec.get("mode") or []):
+                    rng = (spec.get("value") or {}).get("w") or {}
+                    return resource, key, rng.get("min", 16), rng.get("max", 30), rng.get("step", 1)
+        return None
+
+    def clamp(self, degrees):
+        s = self.setting()
+        if s is None:
+            return None
+        _, _, lo, hi, step = s
+        degrees = round(round(degrees / step) * step, 1)
+        return int(degrees) if float(degrees).is_integer() else degrees, lo, hi, step
+
+    def set_power(self, on):
+        self.api.control(self.id, {"operation": {"airConOperationMode": "POWER_ON" if on else "POWER_OFF"}})
+
+    def set_target(self, degrees):
+        s = self.setting()
+        if s is None:
+            raise ThinQError(f"no temperature in {self.mode.lower() or 'this mode'}")
+        resource, key, lo, hi, _ = s
+        degrees = self.clamp(degrees)[0]
+        if not lo <= degrees <= hi:
+            raise ThinQError(f"{fmt(lo)} to {fmt(hi)}°C in {self.mode.lower()}")
+        self.api.control(self.id, {resource: {key: degrees, "unit": "C"}})
+
+    def set_mode(self, mode):
+        mode = mode.upper()
+        if self.modes and mode not in self.modes:
+            raise ThinQError("modes: " + " ".join(m.lower() for m in self.modes))
+        self.api.control(self.id, {"airConJobMode": {"currentJobMode": mode}})
+
+    def set_fan(self, fan):
+        fan = fan.upper()
+        if self.fans and fan not in self.fans:
+            raise ThinQError("fan: " + " ".join(f.lower() for f in self.fans))
+        self.api.control(self.id, {"airFlow": {"windStrength": fan}})
+
+    def line(self):
+        if self.error:
+            return f"{self.name}: {self.error}"
+        if not self.s:
+            return f"{self.name}: no state yet"
+        if not self.on:
+            return f"{self.name}: off, room {fmt(self.room)}°C"
+        target = f", {fmt(self.target)}°C" if self.setting() and self.target is not None else ""
+        return f"{self.name}: on, {self.mode.lower()}{target}, fan {self.fan.lower()}, room {fmt(self.room)}°C"
+
+
+class Home:
+    """The account's devices, in the order LG lists them; the air conditioners are Units."""
+
+    def __init__(self, api):
+        found = api.call("GET", "devices") or []
+        self.devices = [Unit(api, d) if (d.get("deviceInfo") or {}).get("deviceType") == "DEVICE_AIR_CONDITIONER"
+                        else Device(d) for d in found]
+        self.units = [d for d in self.devices if isinstance(d, Unit)]
+
+    def refresh(self, units=None):
+        """Each unit is its own call to LG: all at once, so five units take the time of one."""
+        threads = [threading.Thread(target=u.refresh) for u in (self.units if units is None else units)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    def find(self, name):
+        """The units a name means: an id, a name (case and accents aside), "all"; a unique start of a name."""
+        want = fold(name)
+        if want == "all":
+            return list(self.units)
+        exact = [u for u in self.units if want in (fold(u.id), fold(u.name))]
+        return exact or [u for u in self.units if fold(u.name).startswith(want)][:1] if want else []
+
+
+def fmt(t):
+    if t is None:
+        return "?"
+    return str(int(t)) if float(t).is_integer() else f"{t:.1f}"
+
+
+def nextof(values, current):
+    if not values:
+        return current
+    return values[(values.index(current) + 1) % len(values)] if current in values else values[0]
+
+
+# ---- the widget ----
+
+DIG = {"0": ("┌─┐", "│ │", "└─┘"), "1": (" ╷ ", " │ ", " ╵ "), "2": ("╶─┐", "┌─┘", "└─╴"),
+       "3": ("╶─┐", " ─┤", "╶─┘"), "4": ("╷ ╷", "└─┤", "  ╵"), "5": ("┌─╴", "└─┐", "╶─┘"),
+       "6": ("┌─╴", "├─┐", "└─┘"), "7": ("╶─┐", "  │", "  ╵"), "8": ("┌─┐", "├─┤", "└─┘"),
+       "9": ("┌─┐", "└─┤", "╶─┘"), ".": ("   ", "   ", " ╻ "), "?": ("╶─┐", " ┌┘", " ╵ "), "-": ("   ", "───", "   ")}
+GLYPH = {"COOL": "", "HEAT": "", "AIR_DRY": "", "FAN": "\U000f0210", "AUTO": "\U000f0068",
+         "AIR_CLEAN": "\U000f0d43"}   # Nerd Font: snowflake, fire, drop, fan, autorenew, air filter
+UP, DOWN, LEFT, RIGHT = "\033[A", "\033[B", "\033[D", "\033[C"
+
+
+def big(text):
+    rows = ["", "", ""]
+    for ch in text:
+        for i in range(3):
+            rows[i] += DIG.get(ch, ("   ",) * 3)[i] + " "
+    return rows
+
+
+def word(text):
+    return text.lower().replace("_", " ")
+
+
+def screen(home, sel, note, pending, width):
+    """The selected unit in large digits, then every device of the account, the selected one marked, then the keys."""
+    if not home.units:
+        out = ["", f"  {D}no air conditioner in this account{R}", ""]
+        return out + [f"  {D}{d.name}  {d.kind.replace('_', ' ')}{R}" for d in home.devices]
+    u = home.units[sel]
+    lit = A if u.on else D
+    target = pending if pending is not None else (u.target if u.setting() else None)
+    digits = big(fmt(target) if target is not None else "--")
+    mode = u.mode
+    info = [f"{D}room{R} {B}{fmt(u.room)}°{R}",
+            f"{lit}{GLYPH.get(mode, '')} {word(mode)}{R}" if mode else "",
+            f"{D}fan{R} {word(u.fan)}" if u.fan else ""]
+    power = f"{A}{B}● on{R}" if u.on else f"{D}○ off{R}"
+    out = ["", f"  {B}{u.name}{R}   {power}" + (f"   {BAD}{u.error}{R}" if u.error else ""), ""]
+    for i in range(3):
+        mark = f"{lit}°C{R}" if i == 1 and target is not None else "  "
+        out.append(f"  {B}{lit}{digits[i]}{R}{mark}   {info[i]}")
+    out.append("")
+    namew = min(max(len(d.name) for d in home.devices), max(8, width - 34))
+    for d in home.devices:
+        name = d.name[:namew].ljust(namew)
+        if not isinstance(d, Unit):
+            out.append(f"    {D}{name}  {d.kind.replace('_', ' ')}{R}")
+            continue
+        here = d is u
+        lead = f"{A}{B}▸{R} " if here else "  "
+        style = B if here else ""
+        if d.error:
+            state = f"{BAD}{d.error}{R}"
+        elif not d.on:
+            state = f"{D}○ off{'':12}room {fmt(d.room)}°{R}"
+        else:
+            t = f"{fmt(d.target)}°" if d.setting() and d.target is not None else ""
+            state = f"{A}●{R} {word(d.mode):<8} {B}{t:<5}{R} {D}room{R} {fmt(d.room)}°"
+        out.append(f"  {lead}{style}{name}{R}  {state}")
+    out += ["", f"  {D}j k unit  space power  +- temp  m mode  f fan  r refresh{R}"]
+    if note:
+        out += ["", f"  {WARN}{note}{R}"]
+    return out
+
+
+_prev = []
+def paint(lines, full=False):   # only the lines that changed, in one synchronized update
+    global _prev
+    if full:
+        _prev = []
+    elif lines == _prev:   # nothing new: not a byte to the terminal
+        return
+    buf = ["\033[?2026h\033[?25l"]
+    if not _prev:
+        buf.append("\033[2J")
+    for i, line in enumerate(lines):
+        if i < len(_prev) and _prev[i] == line:
+            continue
+        buf.append(f"\033[{i + 1};1H{line}\033[K")
+    if len(_prev) > len(lines):
+        buf.append(f"\033[{len(lines) + 1};1H\033[J")
+    buf.append("\033[?2026l")
+    sys.stdout.write("".join(buf))
+    sys.stdout.flush()
+    _prev = list(lines)
+
+
+def shown():
+    try:
+        from carbonian import panelstate
+    except ImportError:
+        return True
+    return panelstate.shown("widgets")
+
+
+class Widget:
+    """The calls to LG run in a thread, so a slow cloud never freezes the keys; the pane is drawn from what is known."""
+
+    def __init__(self, conf):
+        self.conf, self.home, self.sel, self.note = conf, None, 0, "connecting..."
+        self.pending = None              # (unit, degrees) being typed with + and -: sent once the keys stop
+        self.pending_at = 0.0
+        self.next_refresh = 0.0
+        self.lock = threading.Lock()
+        self.cv = threading.Condition(self.lock)
+        self.jobs = []
+        self.wake_r, self.wake_w = os.pipe()
+        threading.Thread(target=self.worker, daemon=True).start()
+
+    def wake(self):
+        os.write(self.wake_w, b"x")
+
+    def submit(self, job):
+        with self.lock:
+            self.jobs.append(job)
+            self.cv.notify()
+
+    def worker(self):
+        while True:
+            with self.lock:
+                while not self.jobs:
+                    self.cv.wait()
+                job = self.jobs.pop(0)
+            try:
+                job()
+            except ThinQError as e:
+                self.note = str(e)
+            except Exception as e:   # a widget that dies is restarted by the session: better to say what broke
+                self.note = f"error: {e}"
+            self.wake()
+
+    def connect(self):
+        pat = token()
+        if not pat:
+            self.home, self.note = None, f"No token. From connect-pat.lgthinq.com:\n\n  install -m600 /dev/null {TOKEN_FILE}\n  $EDITOR {TOKEN_FILE}"
+            return
+        home = Home(ThinQ(pat, self.conf["country"]))
+        first = home.find(self.conf["aircon"]) if self.conf["aircon"] else []
+        home.refresh()   # shown only once it has a state: never a house of units "off" for a moment
+        self.sel = home.units.index(first[0]) if first else 0
+        self.home, self.note = home, ""
+
+    def load(self):
+        if self.home is None:
+            return self.connect()
+        self.home.refresh()
+        self.note = ""
+
+    def unit(self):
+        return self.home.units[self.sel] if self.home and self.home.units else None
+
+    def act(self, u, what, *args):
+        def job():
+            getattr(u, what)(*args)
+            time.sleep(2)   # the unit takes a moment to report what it was told
+            u.refresh()
+            self.note = ""
+        self.note = f"{u.name}..."
+        self.submit(job)
+
+    def flush(self):
+        if self.pending is not None:
+            u, degrees = self.pending
+            self.pending = None
+            self.act(u, "set_target", degrees)
+
+    def key(self, k):
+        u = self.unit()
+        if k == "r":
+            self.submit(self.load)
+        elif u is None:
+            return
+        elif k in ("j", DOWN, "\t", "k", UP):
+            self.flush()
+            step = -1 if k in ("k", UP) else 1
+            self.sel = (self.sel + step) % len(self.home.units)
+        elif k == " ":
+            self.act(u, "set_power", not u.on)
+        elif k in ("+", "=", RIGHT, "-", "_", LEFT):
+            if u.setting() is None:
+                self.note = f"no temperature in {word(u.mode)}"
+                return
+            _, _, lo, hi, step = u.setting()
+            base = self.pending[1] if self.pending and self.pending[0] is u else (u.target or 24)
+            degrees = base + (step if k in ("+", "=", RIGHT) else -step)
+            self.pending = (u, max(lo, min(hi, u.clamp(degrees)[0])))
+            self.pending_at = time.monotonic()
+        elif k == "m":
+            self.flush()
+            self.act(u, "set_mode", nextof(u.modes, u.mode))
+        elif k == "f":
+            self.act(u, "set_fan", nextof(u.fans, u.fan))
+
+    def lines(self):
+        if self.home is None:
+            return [""] + [f"  {x}" for x in self.note.split("\n")]
+        pending = self.pending[1] if self.pending and self.pending[0] is self.unit() else None
+        width = os.get_terminal_size().columns if sys.stdout.isatty() else 80
+        return screen(self.home, self.sel, self.note, pending, width)
+
+    def run(self):
+        fd = sys.stdin.fileno()
+        saved = termios.tcgetattr(fd) if os.isatty(fd) else None
+        if saved:
+            tty.setcbreak(fd)
+        resized = [False]
+        signal.signal(signal.SIGWINCH, lambda *a: resized.__setitem__(0, True))
+        try:
+            while True:
+                now = time.monotonic()
+                if not shown():   # nobody sees it: no call to LG, a look again in a second
+                    select.select([sys.stdin] if saved else [], [], [], 1.0)
+                    continue
+                if now >= self.next_refresh:
+                    self.next_refresh = now + (self.conf["refresh"] if self.home else 30)
+                    self.submit(self.load)
+                if self.pending is not None and now - self.pending_at > 0.8:
+                    self.flush()
+                paint(self.lines(), full=resized[0])
+                resized[0] = False
+                ready, _, _ = select.select([sys.stdin, self.wake_r] if saved else [self.wake_r], [], [],
+                                             0.2 if self.pending is not None else 1.0)
+                if self.wake_r in ready:
+                    os.read(self.wake_r, 64)
+                if sys.stdin in ready:
+                    self.key(os.read(fd, 8).decode(errors="ignore"))
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if saved:
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            sys.stdout.write("\033[?25h")
+
+
+# ---- the command line ----
+
+USAGE = ("usage: carbonian-home widget [--once] | devices\n"
+         "       carbonian-home aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]")
+VERBS = ("status", "on", "off", "temp", "mode", "fan")
+
+
+def command(args):
+    conf = config()
+    pat = token()
+    if not pat:
+        sys.exit(f"carbonian-home: no token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
+    api = ThinQ(pat, conf["country"])
+    if args[0] == "devices":
+        for d in (Device(x) for x in api.call("GET", "devices") or []):
+            print(f"{d.id}  {d.kind}  {d.name}  {d.model}")
+        return
+    if args[0] != "aircon":
+        sys.exit(USAGE)
+    rest = args[1:]
+    cut = next((i for i, a in enumerate(rest) if a in VERBS), len(rest))
+    name, verb, arg = " ".join(rest[:cut]), (rest[cut:] + ["status"])[0], (rest[cut + 1:] + [None])[0]
+    home = Home(api)
+    if not home.units:
+        raise ThinQError("no air conditioner in this account")
+    if name:
+        units = home.find(name)
+        if not units:
+            raise ThinQError(f"no air conditioner named {name}: " + ", ".join(u.name for u in home.units))
+    elif verb == "status":
+        units = home.units
+    elif conf["aircon"] and home.find(conf["aircon"]):
+        units = home.find(conf["aircon"])[:1]
+    elif len(home.units) == 1:
+        units = home.units
+    else:
+        raise ThinQError("which one? " + ", ".join(u.name for u in home.units) + ", or all")
+    failed = False
+    home.refresh(units)
+    for u in units:
+        if verb == "status":
+            print(u.line())
+            continue
+        try:
+            if verb in ("on", "off"):
+                u.set_power(verb == "on")
+            elif verb == "temp" and arg:
+                u.set_target(float(arg.replace(",", ".")))
+            elif verb in ("mode", "fan") and arg:
+                (u.set_mode if verb == "mode" else u.set_fan)(arg)
+            else:
+                sys.exit(USAGE)
+            print(f"{u.name}: ok")
+        except ThinQError as e:
+            print(f"{u.name}: {e}", file=sys.stderr)
+            failed = True
+    if failed:
+        sys.exit(1)
+
+
+def main():
+    args = sys.argv[1:]
+    try:
+        if not args or args[0] in ("-h", "--help"):
+            sys.exit(USAGE)
+        if args[0] != "widget":
+            return command(args)
+        w = Widget(config())
+        if "--once" in args:   # draw once and exit
+            try:
+                w.load()
+            except ThinQError as e:
+                w.note = str(e)
+            print("\n".join(w.lines()))
+            return
+        w.run()
+    except ThinQError as e:
+        sys.exit(f"carbonian-home: {e}")
+
+
+if __name__ == "__main__":
+    main()
