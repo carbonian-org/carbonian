@@ -1,9 +1,12 @@
 #!/bin/sh
 # carbonian-sync: what the factory published reaches this machine by itself. Every 15 minutes
 # (carbonian-sync.timer; the first time 30 minutes after the boot) the Carbonian archive is refreshed
-# (only that source: Debian's own updates keep their usual timers) and the packages upgraded, new
-# dependencies included (a new kernel), nothing removed, and a version the archive moved down followed
-# (the Pi pins it at 1001). The factory builds from carbonian-org (factory/sync.sh).
+# (only that source) and the installed packages whose new version comes from the Carbonian archive
+# (origin Carbonian) are upgraded, with what they declare as dependencies (Depends, Pre-Depends: a new
+# kernel, a package new in carbonian-desktop's Depends, a newer Debian library one of them needs).
+# Nothing else: an update of Debian's own packages is the user's to install (apt upgrade), and nothing
+# is removed (a selection that needs a removal is held back and logged). A version the archive moved
+# down is followed (the Pi pins it at 1001). The factory builds from carbonian-org (factory/sync.sh).
 # The user's apt comes first: carbonian-sync never waits for apt's lock. When another apt or dpkg holds
 # it (someone installing), this run is skipped and the next one tries again; while carbonian-sync
 # upgrades, a user's apt and apt-get wait for it (/etc/apt/apt.conf.d/50carbonian-sync) instead of
@@ -21,17 +24,48 @@ i=0
 until [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] || [ $i -ge 24 ]; do sleep 5; i=$((i + 1)); done
 
 # apt-get with these arguments, never waiting for a lock; fails (1) when another apt or dpkg holds one
+# (the caller then skips the run), (2) when apt-get fails otherwise
 step() {
-	out=$(apt-get -o DPkg::Lock::Timeout=0 "$@" 2>&1)
+	out=$(apt-get -o DPkg::Lock::Timeout=0 "$@" 2>&1); rc=$?
 	printf '%s\n' "$out" >> $L
 	case $out in
 	*"Could not get lock"*|*"Unable to acquire"*|*"Unable to lock"*)
 		echo "$(date -Is) apt is busy (another apt or dpkg holds its lock): this run is skipped" >> $L
 		return 1 ;;
 	esac
+	[ $rc -eq 0 ] || return 2
 	return 0
+}
+# the installed packages whose candidate differs from the installed version and comes from the
+# Carbonian archive: the Inst lines of a simulated upgrade, "Inst NAME [OLD] (NEW ORIGIN:SUITE, ... [ARCH])",
+# that name the origin Carbonian (conf/distributions of the archive). A package new to the machine is
+# not chosen here: it comes as a dependency of one that is.
+carbonian_upgrades() {
+	apt-get -s -o Debug::NoLocking=1 -q --allow-downgrades upgrade --with-new-pkgs 2>/dev/null |
+		awk '$1 == "Inst" && $3 ~ /^\[/ && / Carbonian:/ { print $2 }' | sort -u
 }
 echo "== $(date -Is) ($src)" >> $L
 step update -q -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 || exit 0
-step -q -y --allow-downgrades -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs || exit 0
+pkgs=$(carbonian_upgrades)
+[ -n "$pkgs" ] || { echo "$(date -Is) nothing new from the Carbonian archive" >> $L; exit 0; }
+echo "$(date -Is) from the Carbonian archive:" $pkgs >> $L
+# --only-upgrade: only packages already installed; their new Depends still come in. --no-remove: apt
+# aborts instead of removing anything. Recommends are not followed (Carbonian installs without them).
+inst() {
+	step -q -y --allow-downgrades --only-upgrade --no-remove --no-install-recommends \
+		-o Dpkg::Options::=--force-confold install "$@"
+}
+inst $pkgs
+case $? in
+1) exit 0 ;;
+2)	# together they need a removal (or failed): each one alone, so the rest still comes in
+	echo "$(date -Is) all at once failed: one by one" >> $L
+	for p in $pkgs; do
+		inst "$p"
+		case $? in
+		1) exit 0 ;;
+		2) echo "$(date -Is) held back: $p (needs a removal, or failed; see above)" >> $L ;;
+		esac
+	done ;;
+esac
 exit 0

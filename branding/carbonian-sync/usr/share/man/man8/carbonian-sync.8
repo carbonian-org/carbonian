@@ -1,0 +1,54 @@
+.TH CARBONIAN-SYNC 8 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-sync \- install what Carbonian's factory published
+.SH SYNOPSIS
+.B /usr/lib/carbonian/carbonian\-sync
+.SH DESCRIPTION
+.B carbonian\-sync
+brings the packages that Carbonian's factory published to the machine, by itself.
+.B carbonian\-sync.timer
+runs it every 15 minutes, the first time 30 minutes after the boot.
+Each run:
+.IP 1. 4
+refreshes the Carbonian archive only (the apt source in
+.I /etc/apt/sources.list.d/carbonian.sources
+or
+.IR carbonian.list );
+.IP 2. 4
+chooses the installed packages whose new version comes from the Carbonian archive (origin
+.BR Carbonian ),
+from a simulated upgrade; a version the archive moved down is followed too (the Raspberry Pi 2 pins its archive at 1001);
+.IP 3. 4
+upgrades those with
+.BR "apt\-get install \-\-only\-upgrade" ,
+with what they declare as dependencies (Depends and Pre\-Depends): a new kernel, a package new in carbonian\-desktop's Depends, a newer Debian library that one of them needs.
+Recommends are not followed, and nothing is removed: when the packages together need a removal, each is tried alone and the one that still needs it is held back (logged).
+.PP
+Nothing else is upgraded: an update of Debian's own packages is the user's to install
+.RB ( "apt upgrade" ).
+.SS The user's apt comes first
+.B carbonian\-sync
+never waits for apt's lock (it passes
+.BR DPkg::Lock::Timeout=0 ):
+when another apt or dpkg holds it, the run is skipped (logged) and the next one tries again.
+While
+.B carbonian\-sync
+installs, a user's apt and apt\-get wait for it, up to 10 minutes, instead of failing with "Could not get lock"
+.RI ( /etc/apt/apt.conf.d/50carbonian\-sync ).
+.SH FILES
+.I /var/log/carbonian\-sync.log
+.br
+.I /etc/apt/apt.conf.d/50carbonian\-sync
+.br
+.I /usr/lib/systemd/system/carbonian\-sync.timer
+.SH EXAMPLES
+Run it now and read what it did:
+.PP
+.EX
+sudo systemctl start carbonian\-sync.service
+tail /var/log/carbonian\-sync.log
+.EE
+.SH SEE ALSO
+.BR apt\-get (8),
+.BR apt_preferences (5),
+.BR carbonian (7)
