@@ -21,7 +21,7 @@ has, the Pi 2 is the floor, one palette, the configuration convention (docs/conf
 | 5 | Bring a minimized popup back from the screen (a sign in the bar and a key for the last one); today only `wlrctl toplevel activate` | todo |
 | 6 | Window rules `size`, `position`, `sticky` (the screen-share bar, Picture-in-Picture), without touching the existing ones | todo |
 | 7 | Per-device input settings in one conf: touchpad on/off, tap, natural scroll, keyboard layout by device name or vendor/product (the touchpad had two nodes; ABNT2) | todo (the touchpad's sibling nodes: branch touchpad-siblings) |
-| 8 | Idle cost measurement with a budget (wakeups per second, CPU of the parked compositor); the lesson of lan-mouse at 10% | todo |
+| 8 | Idle cost measurement with a budget (wakeups per second, CPU of the parked compositor); the lesson of lan-mouse at 10% | doing: first pass 27/10 (below) |
 
 ## Medium (days, medium risk, with care)
 
@@ -43,3 +43,12 @@ has, the Pi 2 is the floor, one palette, the configuration convention (docs/conf
 
 branches of carbonian-org/shell: `toast-close` (x on toasts), `touchpad-siblings`, `popup-move` (drag and minimize popups, console rule on popups),
 `window-tests` (winclient and `tests/run.sh windows`), `tab-rename`, `continuity` (Dell), `layer-shell` (Dell, not needed by continuity).
+
+## Idle cost, first pass (27/10)
+
+Measured on the G15 with a sampler of CPU, wakeups and forks per process (`/proc`), over 20 s. 1) 228 processes leaked by isolated test shells (tmux servers, cbonsai, widget
+loops) cost 59 forks/s and 3.6% of the machine; killed by environment, not by name (the tests' harness must do it). 2) Two `cbonsai -l -i` (hot spot, widgets) wrote 75 times a second each
+while their panels were hidden, which was most of the 182 wakeups/s of the session's tmux server (2.8% of a core): `pause-hidden PANEL COMMAND` (carbonian-theme, theme 113) stops a command with
+SIGSTOP while panelstate says its panel is not on screen and lets it go on when it is shown (tested against a fake compositor socket: `devtools/pause-hidden/test.py`); with it the tmux server
+went to 32 wakeups/s and 0.6%, the machine to 0.9% busy. The compositor itself only gets commits from the visible terminal. Left: the visible terminal's own animation (a spinner), the compositor's
+~600 ioctl/s that follow its frames, and a per-palette/per-session budget with a `carbonian-idle-cost` command. A user's own widgets.conf/hotspot.conf keeps the unwrapped line until they copy the new one.
