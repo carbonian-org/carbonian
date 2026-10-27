@@ -1,9 +1,13 @@
 #!/bin/sh
 # carbonian-sync: what the factory published reaches this machine by itself. Every 15 minutes
-# (carbonian-sync.timer) the Carbonian archive is refreshed (only that source: Debian's own
-# updates keep their usual timers) and the packages upgraded, new dependencies included (a new
-# kernel), nothing removed, and a version the archive moved down followed (the Pi pins it at
-# 1001). The factory builds from carbonian-org (factory/sync.sh).
+# (carbonian-sync.timer; the first time 30 minutes after the boot) the Carbonian archive is refreshed
+# (only that source: Debian's own updates keep their usual timers) and the packages upgraded, new
+# dependencies included (a new kernel), nothing removed, and a version the archive moved down followed
+# (the Pi pins it at 1001). The factory builds from carbonian-org (factory/sync.sh).
+# The user's apt comes first: carbonian-sync never waits for apt's lock. When another apt or dpkg holds
+# it (someone installing), this run is skipped and the next one tries again; while carbonian-sync
+# upgrades, a user's apt and apt-get wait for it (/etc/apt/apt.conf.d/50carbonian-sync) instead of
+# failing with "Could not get lock".
 # Log: /var/log/carbonian-sync.log
 export DEBIAN_FRONTEND=noninteractive
 L=/var/log/carbonian-sync.log
@@ -15,8 +19,19 @@ done
 # no RTC (a Pi): wait up to 2 min for the clock, or apt refuses the archive as "not live yet"
 i=0
 until [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] || [ $i -ge 24 ]; do sleep 5; i=$((i + 1)); done
-{
-	echo "== $(date -Is) ($src)"
-	apt-get update -q -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
-	apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs
-} >> $L 2>&1
+
+# apt-get with these arguments, never waiting for a lock; fails (1) when another apt or dpkg holds one
+step() {
+	out=$(apt-get -o DPkg::Lock::Timeout=0 "$@" 2>&1)
+	printf '%s\n' "$out" >> $L
+	case $out in
+	*"Could not get lock"*|*"Unable to acquire"*|*"Unable to lock"*)
+		echo "$(date -Is) apt is busy (another apt or dpkg holds its lock): this run is skipped" >> $L
+		return 1 ;;
+	esac
+	return 0
+}
+echo "== $(date -Is) ($src)" >> $L
+step update -q -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 || exit 0
+step -q -y --allow-downgrades -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs || exit 0
+exit 0

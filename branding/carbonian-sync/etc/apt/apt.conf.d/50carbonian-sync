@@ -1,0 +1,5 @@
+// carbonian-sync: while it installs what Carbonian's factory published, a user's apt and apt-get wait for it
+// (up to 10 minutes) instead of failing with "Could not get lock". carbonian-sync itself never waits: when
+// another apt or dpkg holds the lock, it skips that run (it passes DPkg::Lock::Timeout=0).
+DPkg::Lock::Timeout "600";
+Binary::apt::DPkg::Lock::Timeout "600";

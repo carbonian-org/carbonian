@@ -1,10 +1,13 @@
 Package: carbonian-sync
-Version: 13.0+carbonian2
+Version: 13.0+carbonian3
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: apt, systemd
 Section: admin
 Priority: optional
 Description: install what Carbonian's factory published, by itself
- Every 15 minutes the Carbonian archive is refreshed and its packages upgraded, new dependencies
- included (a new kernel) and nothing removed. Debian's own updates keep their usual timers.
+ Every 15 minutes (the first time 30 minutes after the boot) the Carbonian archive is refreshed and
+ its packages upgraded, new dependencies included (a new kernel) and nothing removed. Debian's own
+ updates keep their usual timers. A user's apt comes first: a run is skipped while another apt or
+ dpkg works, and while carbonian-sync upgrades, apt and apt-get wait for it instead of failing
+ (apt.conf.d/50carbonian-sync).

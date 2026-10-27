@@ -2,7 +2,9 @@
 Description=Carbonian: look for what the factory published, every 15 minutes
 
 [Timer]
-OnBootSec=2min
+# the first look 30 minutes after the boot, so that apt is free for whoever installs something right
+# after logging in (and carbonian-sync skips any run while another apt or dpkg is working)
+OnBootSec=30min
 OnUnitActiveSec=15min
 RandomizedDelaySec=1min
 
