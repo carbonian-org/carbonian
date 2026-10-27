@@ -2,10 +2,12 @@
 # pause-hidden PANEL COMMAND [ARGS...]: runs COMMAND in this pane (its own stdin, stdout and exit status) and stops it (SIGSTOP) while the panel
 # PANEL ('widgets', 'hotspot', 'drawer', ... as panelstate names them) is not on screen, then lets it go on (SIGCONT) when the panel comes back. For a
 # program that animates by itself (cbonsai writes about 75 times a second whatever the panel shows) and that nobody sees: stopped, it costs nothing,
-# and neither does the tmux server that would have taken its output. The compositor is asked once a second on its control socket (panelstate);
+# and neither does the tmux server that would have taken its output. The compositor is asked once a second on its control socket (panelstate), and in between the process sleeps in one poll();
 # no answer counts as shown. The first three seconds run free so that the panel has a picture when it is first opened. If this process goes
 # away the command is killed with it (a stopped command left behind would stay stopped for good).
 import ctypes
+import os
+import select
 import signal
 import subprocess
 import sys
@@ -39,12 +41,30 @@ def forward(sig, frame):
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, forward)
 start = time.monotonic()
+# Popen.wait(timeout) polls waitpid every 1 to 50 ms (about 20 wake-ups a second); a pidfd is readable when the child ends, so one poll() sleeps
+# the whole second. Without pidfd (old kernel) SIGCHLD interrupts a plain sleep instead.
+try:
+    pidfd = os.pidfd_open(child.pid)
+except (AttributeError, OSError):
+    pidfd = None
+    signal.signal(signal.SIGCHLD, lambda *a: None)
+
+
+def nap(seconds):
+    """Sleep up to SECONDS, less if the command ended."""
+    if pidfd is not None:
+        select.select([pidfd], [], [], seconds)
+    else:
+        time.sleep(seconds)
+
+
 while True:
-    try:
-        rc = child.wait(timeout=1.0)
+    rc = child.poll()
+    if rc is not None:
         sys.exit(rc if rc >= 0 else 128 - rc)
-    except subprocess.TimeoutExpired:
-        pass
+    nap(1.0)
+    if child.poll() is not None:
+        continue
     shown = panelstate.shown(panel)
     if shown and stopped:
         child.send_signal(signal.SIGCONT)
