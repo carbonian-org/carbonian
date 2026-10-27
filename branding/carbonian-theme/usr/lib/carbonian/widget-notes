@@ -1,9 +1,10 @@
 #!/bin/sh
 # A Carbonian widget: a page of notes, one text file the editor keeps open (the palette's colours:
-# neovim takes them from the terminal). The file is ~/.local/share/carbonian/notes.md.
+# nano and neovim take them from the terminal). The file is ~/.local/share/carbonian/notes.md.
+# nano by default (3 MB instead of 27 for neovim, which stays the fallback); NOTES_EDITOR=nvim in the environment picks another.
 f=${XDG_DATA_HOME:-$HOME/.local/share}/carbonian/notes.md
 mkdir -p "$(dirname "$f")"
 [ -e "$f" ] || printf '# Notes\n\n' > "$f"
-ed=nvim
-command -v nvim >/dev/null 2>&1 || ed=${EDITOR:-nano}
+ed=${NOTES_EDITOR:-nano}
+command -v "$ed" >/dev/null 2>&1 || { ed=nvim; command -v nvim >/dev/null 2>&1 || ed=${EDITOR:-vi}; }
 case $ed in nvim) exec nvim -c "set foldcolumn=2 nonumber norelativenumber" "$f" ;; *) exec $ed "$f" ;; esac
