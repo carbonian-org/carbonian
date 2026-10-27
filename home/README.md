@@ -36,9 +36,11 @@ that is not in the code: why it is so, what each maker offers, what was tried an
 | TP-Link | 2 Tapo cameras | RTSP/ONVIF (official) + the app's protocol | not started |
 | Verisure | alarm | the app's API (unofficial) | not started; a decision pending (below) |
 
-**Network:** on 27/10 none of the house's devices answered on the Dell's 192.168.15.0/24 (no Tapo 554/2020, no
-Tuya 6668; even the LG units, which work through the cloud, were not there): they are likely on another Wi-Fi
-or isolated. The local makers (Midea, Tuya, Tapo) need the Dell to reach them: ask the user where they are.
+**Network:** a ping sweep of the Dell's 192.168.15.0/24 on 27/10 (evening) found 11 hosts: four with **Ohsung** Wi-Fi
+modules (`1c:39:29`, .4 .11 .13 .14: LG's appliance module maker, so four of the five air conditioners; they answer
+ping, no TCP port open), an Amazon device (.5), ASUS (.2, the router's mesh?), Intel and MSI machines, a phone with
+a random MAC, the Pi (.6). No Tapo (554/2020), no Tuya (6668), no Midea (6444; the UDP discovery below got no
+answer). The local makers (Midea, Tuya, Tapo) need the Dell to reach them: ask the user where they are.
 
 ## LG ThinQ Connect (done)
 
@@ -129,6 +131,14 @@ or isolated. The local makers (Midea, Tuya, Tapo) need the Dell to reach them: a
   (fridge, freezer, bar), variable modes (soft_freezing, zero_fresh, cold_drink...), humidity, ice, energy;
   `set_attribute` for what the model allows. Its deps (aiohttp, pycryptodome...) mean reimplementing the part needed.
 - A door left open is the obvious alert for the widget.
+- **Discovery** (`discover.py`): a 72-byte packet (`5a5a 0111 4800 92`, zeros, a fixed 32-byte tail) by UDP broadcast
+  to ports 6445 and 20086; a device answers with `5a5a` (V2) or `8370` + `5a5a` at offset 8 (V3), the body after
+  byte 40 AES-128-ECB with a fixed key (`LocalSecurity`), holding port, serial, model, the `midea_XX_YYYY` SSID (XX
+  the type, `ca` for a fridge). Sent on 27/10 from the Dell: no answer.
+- **Keys**: a V3 device needs a token and key per device from the cloud of the app it was paired with (Brazil is
+  most likely **MSmartHome**, `SmartHomeCloud` in `cloud.py`; also NetHome Plus, Midea Air). The user signs in
+  (`carbonian-home login midea`, the user typing the password, like Samsung); the keys are fetched once and kept 600.
+- **Crypto**: AES-ECB/CBC and an MD5/SHA-256 handshake: Debian's `python3-pycryptodome` (not installed on the Dell yet).
 
 ## Verisure alarm (researched, not started)
 
