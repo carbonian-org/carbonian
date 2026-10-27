@@ -177,6 +177,9 @@ answer). The local makers (Midea, Tuya, Tapo) need the Dell to reach them: ask t
 - Samsung washer: add it in the SmartThings app, then a `washer` kind (state, time left, end of cycle; remote start
   only when enabled on the machine).
 - Verisure: the disarm decision; then status/arm, kind `alarm`, scene lines (`scene sair alarm casa arm away`).
+- Midea: the fridge is not paired with any app yet (the user, 27/10). The keys of a V3 device are made by the
+  cloud at pairing, so the user pairs it in **MSmartHome** on the Dell's Wi-Fi (2.4 GHz) first; then discovery,
+  `login midea`, a `fridge` kind.
 - Tapo, Elgin, Midea: where they are on the network; Tapo camera account and the cameras' model/firmware;
   Elgin's model.
 - Not built: the widget does not show the phone's presence or the tag; no `washer`, `alarm`, `camera`, `light`,
