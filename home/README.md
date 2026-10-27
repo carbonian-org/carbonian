@@ -126,6 +126,12 @@ answer). The local makers (Midea, Tuya, Tapo) need the Dell to reach them: ask t
   Plan: pair it in **Smart Life** (2.4 GHz), not Elgin Smart: a white-label app's account usually cannot be linked
   to Tuya's developer platform (iot.tuya.com), where Tuya's own OpenAPI gives the device's `local_key` once; then
   only the LAN protocol, keys kept 600.
+- 27/10, later (the user: the bulb is on the same network): found at **192.168.15.16** (MAC `10:d5:61`, Tuya's
+  module), TCP 6668 open, announcing on UDP 6667 every few seconds. The announcement is AES-128-ECB with the
+  public key md5(`yGAdlopoPVldABfn`), payload from byte 20 to -8: `{"gwId": "ebbd68b06b59602596mu7k", "productKey":
+  "keytg5kq8gvkv9dh", "version": "3.3", "encrypt": true}`. A 3.5 announcement (`6699`, UDP 7000, AES-GCM with the
+  same key, header bytes 4-18 as AAD) came once from .3, a random MAC: likely a phone with the app open, not a device.
+  Debian's `python3-cryptography` (43, installed) has AES-ECB and AES-GCM: no pycryptodome needed for Tuya.
 
 ## Midea fridge (researched, not started)
 
