@@ -408,18 +408,21 @@ class HomeTest(unittest.TestCase):
     def test_scenes_in_the_files(self):
         system, user = os.path.join(self.tmp.name, 'system.conf'), self.h.CONF_FILES[0]
         self.h.CONF_FILES = [system, user]
-        self.write_conf('scene inverno all heat 25°C\nscene sair all off\n', system)
-        self.write_conf('# mine\nscene inverno all heat 23°C fan low   # cold days\n'
-                        'scene Noite quarto, suíte cool 22 fan low\nscene noite sala off\n'
-                        'scene broken all warm\nscene alone\n', user)
+        self.write_conf('scene inverno aircon all heat 25°C\nscene sair aircon all off\n', system)
+        self.write_conf('# mine\nscene inverno aircon all heat 23°C fan low   # cold days\n'
+                        'scene Noite aircon quarto, suíte cool 22 fan low\nscene noite aircon sala off\n'
+                        'scene broken aircon all warm\nscene alone\nscene luz light sala off\n'
+                        'scene velho all off\n', user)
         c = self.h.config()
         self.assertEqual([sc['name'] for sc in c['scenes']], ['inverno', 'sair', 'Noite'])
         inverno = c['scenes'][0]['lines']
-        self.assertEqual(inverno, [('all', {'mode': 'HEAT', 'temp': 23.0, 'fan': 'LOW', 'power': True},
-                                    'all heat 23°C fan low')])   # the user's replaces the system's
+        self.assertEqual(inverno, [('aircon', 'all', {'mode': 'HEAT', 'temp': 23.0, 'fan': 'LOW', 'power': True},
+                                    'aircon all heat 23°C fan low')])   # the user's replaces the system's
         self.assertEqual(len(c['scenes'][2]['lines']), 2)        # the lines of a name add up
-        self.assertEqual(len(c['bad']), 2)                        # a bad line is ignored, and said
-        self.assertTrue(c['bad'][0].endswith(':5: scene broken all warm'))
+        self.assertEqual(len(c['bad']), 4)                        # a bad line is ignored, and said
+        self.assertTrue(c['bad'][0].endswith(':5: scene broken aircon all warm'))
+        self.assertTrue(c['bad'][2].endswith(':7: scene luz light sala off'))   # a kind there is no device for
+        self.assertTrue(c['bad'][3].endswith(':8: scene velho all off'))        # no kind: not read as aircon
 
     def test_scene_plan(self):
         self.write_token()
@@ -438,7 +441,7 @@ class HomeTest(unittest.TestCase):
 
     def test_scene_runs(self):
         self.write_token()
-        self.write_conf('scene noite all cool 22 fan low\nscene noite sala off\nscene noite quarto heat 20\n')
+        self.write_conf('scene noite aircon all cool 22 fan low\nscene noite aircon sala off\nscene noite aircon quarto heat 20\n')
         scene = self.h.config()['scenes'][0]
         with mock.patch.object(self.h.time, 'sleep'):
             results = self.home().scene(scene)
@@ -454,9 +457,9 @@ class HomeTest(unittest.TestCase):
         self.assertEqual(suite[0], {'airConJobMode': {'currentJobMode': 'COOL'}})   # already on: the mode first
 
     def test_scene_command_line(self):
-        self.write_conf('scene inverno all heat 23°C fan low\nscene verao all cool 19°C fan mid\n')
+        self.write_conf('scene inverno aircon all heat 23°C fan low\nscene verao aircon all cool 19°C fan mid\n')
         code, out, _ = self.run_cli('scene')   # the list needs no token and no call
-        self.assertEqual((code, out), (0, 'inverno\n  all heat 23°C fan low\nverao\n  all cool 19°C fan mid\n'))
+        self.assertEqual((code, out), (0, 'inverno\n  aircon all heat 23°C fan low\nverao\n  aircon all cool 19°C fan mid\n'))
         self.assertEqual(FakeThinQ.calls, [])
         self.write_token()
         code, out, _ = self.run_cli('scene', 'verão', '--dry-run')   # accents aside
@@ -472,7 +475,7 @@ class HomeTest(unittest.TestCase):
 
     def test_scene_failures_exit_1(self):
         self.write_token()
-        self.write_conf('scene gelo all cool 10\n')   # below every unit's range
+        self.write_conf('scene gelo aircon all cool 10\n')   # below every unit's range
         code, _, err = self.run_cli('scene', 'gelo')
         self.assertEqual(code, 1)
         self.assertIn('Suíte: 18 to 30°C in cool', err)
@@ -480,7 +483,7 @@ class HomeTest(unittest.TestCase):
 
     def test_widget_scenes(self):
         self.write_token()
-        self.write_conf('scene inverno all heat 23°C fan low\nscene verao all cool 19°C fan mid\n')
+        self.write_conf('scene inverno aircon all heat 23°C fan low\nscene verao aircon all cool 19°C fan mid\n')
         w = self.h.Widget(self.h.config())
         w.load()
         self.assertIn('scenes  1 inverno  2 verao', plain(w.lines()))

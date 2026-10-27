@@ -22,18 +22,27 @@ there are several.
 .B country BR
 The account's country, two letters. It picks LG's region: the Americas, Asia or Europe.
 .TP
-.BI "scene " "NAME WHICH SETTINGS"
-A scene: several units set at once, by
+.BI "scene " "NAME KIND WHICH SETTINGS"
+A scene belongs to the house: several devices set at once, by
 .B carbonian\-home scene
 .I NAME
 or a number key in the widget (1 the first scene, 2 the next, up to 9).
+Each line is for one kind of device, and a scene can have lines of several kinds.
 .RS
+.TP
+.I KIND
+The kind of device the line is for:
+.B aircon
+(the only one today).
+A line of another kind, or without one, is ignored.
 .TP
 .I WHICH
 .B all
 or names as in the ThinQ app, comma separated (\fBsala de jantar, quarto\fR); case and accents do not matter.
 .TP
 .I SETTINGS
+For
+.BR aircon :
 .BR on ", " off ;
 a mode:
 .BR heat ", " cool ", " auto ", " dry ", " fan ;
@@ -59,12 +68,12 @@ refresh 2m
 aircon Suite
 
 # coming home on a cold day
-scene inverno   all                     heat 23\(deC fan low
+scene inverno   aircon   all                     heat 23\(deC fan low
 # summer
-scene verao     all                     cool 19\(deC fan mid
+scene verao     aircon   all                     cool 19\(deC fan mid
 # the night: the bedrooms cool, the rest off
-scene noite     quarto, su\('ite           cool 22\(deC fan low
-scene noite     sala, sala de jantar    off
+scene noite     aircon   quarto, su\('ite           cool 22\(deC fan low
+scene noite     aircon   sala, sala de jantar    off
 .fi
 .SH SEE ALSO
 .BR carbonian\-home (1)

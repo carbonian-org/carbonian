@@ -51,10 +51,12 @@ def duration(text, default):
         return default
 
 
-# A scene: "scene NAME WHICH SETTINGS", one unit or several per line, the lines of one name adding up (a later
-# line wins for a unit an earlier one named too). WHICH is "all" or names as in the ThinQ app, comma separated
-# (sala de jantar, quarto); SETTINGS are words: on, off, a mode (heat cool auto dry fan), a target (23°C, 21.5),
-# "fan SPEED" (low mid high auto). A mode, a target or a fan speed turns the unit on.
+# A scene belongs to the house, not to one kind of device: "scene NAME KIND WHICH SETTINGS", each line for one
+# kind (today aircon), the lines of one name adding up (a later line wins for a unit an earlier one named too).
+# For aircon: WHICH is "all" or names as in the ThinQ app, comma separated (sala de jantar, quarto); SETTINGS are
+# words: on, off, a mode (heat cool auto dry fan), a target (23°C, 21.5), "fan SPEED" (low mid high auto). A
+# mode, a target or a fan speed turns the unit on.
+KINDS = ("aircon",)
 MODES = {"heat": "HEAT", "cool": "COOL", "auto": "AUTO", "dry": "AIR_DRY", "air_dry": "AIR_DRY", "fan": "FAN"}
 SPEEDS = {"low": "LOW", "mid": "MID", "medium": "MID", "high": "HIGH", "auto": "AUTO"}
 
@@ -107,7 +109,7 @@ def scene_line(words):
 
 def config():
     conf = {"refresh": "60s", "country": "BR", "aircon": ""}
-    scenes, bad = {}, []       # scenes: fold(name) -> {"name", "lines": [(which, settings, text)]}
+    scenes, bad = {}, []       # scenes: fold(name) -> {"name", "lines": [(kind, which, settings, text)]}
     for path in CONF_FILES:
         seen = set()           # a scene the user's file names replaces the system's of that name
         try:
@@ -119,7 +121,8 @@ def config():
                     key, _, value = line.replace("=", " ", 1).partition(" ")
                     if key == "scene":
                         words = value.split()
-                        parsed = scene_line(words[1:]) if len(words) > 2 else None
+                        kind = words[1].lower() if len(words) > 1 else ""
+                        parsed = scene_line(words[2:]) if len(words) > 3 and kind in KINDS else None
                         if parsed is None:
                             bad.append(f"{path}:{n}: {line}")
                             continue
@@ -127,7 +130,7 @@ def config():
                         if k not in seen:
                             scenes[k] = {"name": words[0], "lines": []}
                             seen.add(k)
-                        scenes[k]["lines"].append((*parsed, " ".join(words[1:])))
+                        scenes[k]["lines"].append((kind, *parsed, " ".join(words[1:])))
                     elif key in conf and value.strip():
                         conf[key] = value.strip()
         except OSError:
@@ -415,10 +418,13 @@ class Home:
             t.join()
 
     def scene(self, scene, dry=False):
-        """Run a scene: its lines merged unit by unit (a later line wins), every unit at once. Returns
-        [(unit or name, payloads, error)] in the order of the units, then the names that match no unit."""
+        """Run a scene's aircon lines: merged unit by unit (a later line wins), every unit at once. Returns
+        [(unit or name, payloads, error)] in the order of the units, then the names that match no unit. Lines of
+        other kinds are for the devices that will have them."""
         wants, missing = {}, []
-        for which, want, _ in scene["lines"]:
+        for kind, which, want, _ in scene["lines"]:
+            if kind != "aircon":
+                continue
             units = list(self.units) if which == "all" else []
             for name in ([] if which == "all" else which):
                 found = self.find(name)
@@ -750,7 +756,7 @@ def command(args):
         if not name:   # the scenes of home.conf: no call to LG
             for sc in conf["scenes"]:
                 print(sc["name"])
-                for _, _, text in sc["lines"]:
+                for *_, text in sc["lines"]:
                     print(f"  {text}")
             if not conf["scenes"]:
                 print("no scene: see home.conf(5)")
