@@ -668,7 +668,7 @@ def main(scr):
     was_shown = True
     while True:
         # Read and draw only while the panel is on screen: the compositor says so on its control socket (a line, no
-        # process). Hidden, it only wakes twice a second to ask; the moment it is opened it reads at once.
+        # process). Hidden, it only wakes once a second to ask; the moment it is opened it reads at once.
         shown = panel_shown()
         if shown:
             if not was_shown or time.time() - panel.read_at > 2:
@@ -678,6 +678,7 @@ def main(scr):
             except curses.error:
                 pass
         was_shown = shown
+        scr.timeout(500 if shown else 1000)   # hidden: one look a second
         k = scr.getch()
         if not shown:
             continue   # nothing is for a panel nobody sees (a key that comes anyway is dropped)
