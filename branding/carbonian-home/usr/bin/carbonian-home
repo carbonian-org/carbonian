@@ -7,12 +7,13 @@
 # colours are the terminal's ANSI 0-15, so the palette decides them.
 #   carbonian-home widget [--once]      every device of the account, the air conditioners controlled one by one
 #   carbonian-home devices              the ThinQ devices of the account
+#   carbonian-home scene [NAME [--dry-run]]   the scenes of home.conf, or run one (several units at once)
 #   carbonian-home aircon               a line of state for each air conditioner
 #   carbonian-home aircon NAME|all on | off | temp 23 | mode cool | fan auto     (NAME as in the ThinQ app; the
 #                                       accents and case do not matter, "sala de jantar" is one name)
 # The widget's keys, with the pane in focus:
 #   j k (arrows, tab)  the unit     space  on/off     + - (left, right)  its temperature     m  mode     f  fan
-#   r  refresh
+#   r  refresh     1-9  the scenes of home.conf
 import base64, json, os, select, signal, sys, termios, threading, time, tty, unicodedata, urllib.error, urllib.request, uuid
 
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -50,22 +51,90 @@ def duration(text, default):
         return default
 
 
+# A scene: "scene NAME WHICH SETTINGS", one unit or several per line, the lines of one name adding up (a later
+# line wins for a unit an earlier one named too). WHICH is "all" or names as in the ThinQ app, comma separated
+# (sala de jantar, quarto); SETTINGS are words: on, off, a mode (heat cool auto dry fan), a target (23°C, 21.5),
+# "fan SPEED" (low mid high auto). A mode, a target or a fan speed turns the unit on.
+MODES = {"heat": "HEAT", "cool": "COOL", "auto": "AUTO", "dry": "AIR_DRY", "air_dry": "AIR_DRY", "fan": "FAN"}
+SPEEDS = {"low": "LOW", "mid": "MID", "medium": "MID", "high": "HIGH", "auto": "AUTO"}
+
+
+def temperature_word(word):
+    """23, 23°, 23°C, 23C, 21.5, 21,5: a temperature in °C, or None."""
+    w = word.lower().removesuffix("c").removesuffix("°").replace(",", ".")
+    try:
+        return float(w) if w and w[0].isdigit() else None
+    except ValueError:
+        return None
+
+
+def settings(words):
+    """The settings of a scene line ({"power", "mode", "temp", "fan"}), or None if a word is not one of them."""
+    want, i = {}, 0
+    while i < len(words):
+        w = words[i].lower()
+        if w == "fan" and i + 1 < len(words) and words[i + 1].lower() in SPEEDS:
+            want["fan"] = SPEEDS[words[i + 1].lower()]
+            i += 2
+            continue
+        if w in ("on", "off"):
+            want["power"] = w == "on"
+        elif w in MODES:
+            want["mode"] = MODES[w]
+        elif temperature_word(w) is not None:
+            want["temp"] = temperature_word(w)
+        else:
+            return None
+        i += 1
+    if not want:
+        return None
+    if want.get("power") is not False and ("mode" in want or "temp" in want or "fan" in want):
+        want["power"] = True
+    return want
+
+
+def scene_line(words):
+    """("all" or [names], settings) from the words after the scene's name, or None. The names end where the
+    settings begin: at the first word that is a setting."""
+    for cut in range(1, len(words)):
+        want = settings(words[cut:])
+        if want is not None:
+            which = " ".join(words[:cut])
+            names = [n.strip() for n in which.split(",") if n.strip()]
+            return ("all" if [fold(n) for n in names] == ["all"] else names), want
+    return None
+
+
 def config():
     conf = {"refresh": "60s", "country": "BR", "aircon": ""}
+    scenes, bad = {}, []       # scenes: fold(name) -> {"name", "lines": [(which, settings, text)]}
     for path in CONF_FILES:
+        seen = set()           # a scene the user's file names replaces the system's of that name
         try:
             with open(path) as f:
-                for line in f:
-                    line = line.split("#", 1)[0].strip()
+                for n, raw in enumerate(f, 1):
+                    line = raw.split("#", 1)[0].strip()
                     if not line:
                         continue
                     key, _, value = line.replace("=", " ", 1).partition(" ")
-                    if key in conf and value.strip():
+                    if key == "scene":
+                        words = value.split()
+                        parsed = scene_line(words[1:]) if len(words) > 2 else None
+                        if parsed is None:
+                            bad.append(f"{path}:{n}: {line}")
+                            continue
+                        k = fold(words[0])
+                        if k not in seen:
+                            scenes[k] = {"name": words[0], "lines": []}
+                            seen.add(k)
+                        scenes[k]["lines"].append((*parsed, " ".join(words[1:])))
+                    elif key in conf and value.strip():
                         conf[key] = value.strip()
         except OSError:
             pass
     conf["refresh"] = max(15.0, duration(conf["refresh"], 60.0))   # LG counts the calls: never below 15 s
     conf["country"] = conf["country"].upper()
+    conf["scenes"], conf["bad"] = list(scenes.values()), bad
     return conf
 
 
@@ -243,38 +312,79 @@ class Unit(Device):
                     return resource, key, rng.get("min", 16), rng.get("max", 30), rng.get("step", 1)
         return None
 
-    def clamp(self, degrees):
-        s = self.setting()
+    def clamp(self, degrees, mode=None):
+        s = self.setting(mode)
         if s is None:
             return None
         _, _, lo, hi, step = s
         degrees = round(round(degrees / step) * step, 1)
         return int(degrees) if float(degrees).is_integer() else degrees, lo, hi, step
 
-    def set_power(self, on):
-        self.api.control(self.id, {"operation": {"airConOperationMode": "POWER_ON" if on else "POWER_OFF"}})
+    # The payloads: each checked against the profile first, so a scene finds a bad value before it sends anything.
 
-    def set_target(self, degrees):
-        s = self.setting()
+    def power_payload(self, on):
+        return {"operation": {"airConOperationMode": "POWER_ON" if on else "POWER_OFF"}}
+
+    def target_payload(self, degrees, mode=None):
+        mode = mode or self.mode
+        s = self.setting(mode)
         if s is None:
-            raise ThinQError(f"no temperature in {self.mode.lower() or 'this mode'}")
+            raise ThinQError(f"no temperature in {word(mode) or 'this mode'}")
         resource, key, lo, hi, _ = s
-        degrees = self.clamp(degrees)[0]
+        degrees = self.clamp(degrees, mode)[0]
         if not lo <= degrees <= hi:
-            raise ThinQError(f"{fmt(lo)} to {fmt(hi)}°C in {self.mode.lower()}")
-        self.api.control(self.id, {resource: {key: degrees, "unit": "C"}})
+            raise ThinQError(f"{fmt(lo)} to {fmt(hi)}°C in {word(mode)}")
+        return {resource: {key: degrees, "unit": "C"}}
 
-    def set_mode(self, mode):
+    def mode_payload(self, mode):
         mode = mode.upper()
         if self.modes and mode not in self.modes:
             raise ThinQError("modes: " + " ".join(m.lower() for m in self.modes))
-        self.api.control(self.id, {"airConJobMode": {"currentJobMode": mode}})
+        return {"airConJobMode": {"currentJobMode": mode}}
 
-    def set_fan(self, fan):
+    def fan_payload(self, fan):
         fan = fan.upper()
         if self.fans and fan not in self.fans:
             raise ThinQError("fan: " + " ".join(f.lower() for f in self.fans))
-        self.api.control(self.id, {"airFlow": {"windStrength": fan}})
+        return {"airFlow": {"windStrength": fan}}
+
+    def set_power(self, on):
+        self.api.control(self.id, self.power_payload(on))
+
+    def set_target(self, degrees):
+        self.api.control(self.id, self.target_payload(degrees))
+
+    def set_mode(self, mode):
+        self.api.control(self.id, self.mode_payload(mode))
+
+    def set_fan(self, fan):
+        self.api.control(self.id, self.fan_payload(fan))
+
+    def plan(self, want):
+        """The payloads that take the unit from its state to what a scene wants, in the order the unit takes them:
+        on first (it refuses the rest while off), the mode, the target of that mode, the fan. What is already so
+        is left out."""
+        if want.get("power") is False:
+            return [self.power_payload(False)] if self.on else []
+        steps = [] if self.on or "power" not in want else [self.power_payload(True)]
+        mode = want.get("mode") or self.mode
+        if want.get("mode") and want["mode"] != self.mode:
+            steps.append(self.mode_payload(want["mode"]))
+        if "temp" in want:
+            steps.append(self.target_payload(want["temp"], mode))
+        if want.get("fan") and want["fan"] != self.fan:
+            steps.append(self.fan_payload(want["fan"]))
+        return steps
+
+    def apply(self, want, dry=False):
+        """Run a scene's settings on this unit; the payloads sent (or, dry, that would be)."""
+        steps = self.plan(want)
+        if not dry:
+            for i, payload in enumerate(steps):
+                if i:
+                    time.sleep(1)   # one at a time: a unit just turned on takes a moment before the next
+                self.api.control(self.id, payload)
+        return steps
 
     def line(self):
         if self.error:
@@ -303,6 +413,40 @@ class Home:
             t.start()
         for t in threads:
             t.join()
+
+    def scene(self, scene, dry=False):
+        """Run a scene: its lines merged unit by unit (a later line wins), every unit at once. Returns
+        [(unit or name, payloads, error)] in the order of the units, then the names that match no unit."""
+        wants, missing = {}, []
+        for which, want, _ in scene["lines"]:
+            units = list(self.units) if which == "all" else []
+            for name in ([] if which == "all" else which):
+                found = self.find(name)
+                if not found:
+                    missing.append(name)
+                units += found
+            for u in units:
+                wants.setdefault(u.id, {}).update(want)
+                if want.get("power") is False:   # off: nothing else of earlier lines for it
+                    wants[u.id] = {"power": False}
+        targets = [u for u in self.units if u.id in wants]
+        self.refresh(targets)
+        results = {}
+
+        def run(u):
+            try:
+                results[u.id] = (u, u.apply(wants[u.id], dry), u.error or None)
+            except ThinQError as e:
+                results[u.id] = (u, [], str(e))
+        threads = [threading.Thread(target=run, args=(u,)) for u in targets if not u.error]
+        for u in targets:
+            if u.error:
+                results[u.id] = (u, [], u.error)
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return [results[u.id] for u in targets] + [(name, [], "no such air conditioner") for name in missing]
 
     def find(self, name):
         """The units a name means: an id, a name (case and accents aside), "all"; a unique start of a name."""
@@ -348,7 +492,7 @@ def word(text):
     return text.lower().replace("_", " ")
 
 
-def screen(home, sel, note, pending, width):
+def screen(home, sel, note, pending, width, scenes=()):
     """The selected unit in large digits, then every device of the account, the selected one marked, then the keys."""
     if not home.units:
         out = ["", f"  {D}no air conditioner in this account{R}", ""]
@@ -385,6 +529,8 @@ def screen(home, sel, note, pending, width):
             state = f"{A}●{R} {word(d.mode):<8} {B}{t:<5}{R} {D}room{R} {fmt(d.room)}°"
         out.append(f"  {lead}{style}{name}{R}  {state}")
     out += ["", f"  {D}j k unit  space power  +- temp  m mode  f fan  r refresh{R}"]
+    if scenes:
+        out.append(f"  {D}scenes{R}  " + "  ".join(f"{A}{i}{R} {sc['name']}" for i, sc in enumerate(scenes[:9], 1)))
     if note:
         out += ["", f"  {WARN}{note}{R}"]
     return out
@@ -517,13 +663,26 @@ class Widget:
             self.act(u, "set_mode", nextof(u.modes, u.mode))
         elif k == "f":
             self.act(u, "set_fan", nextof(u.fans, u.fan))
+        elif k in "123456789" and len(k) == 1 and int(k) <= len(self.conf["scenes"]):
+            self.flush()
+            self.run_scene(self.conf["scenes"][int(k) - 1])
+
+    def run_scene(self, scene):
+        def job():
+            results = self.home.scene(scene)
+            errors = [f"{u.name if isinstance(u, Device) else u}: {e}" for u, _, e in results if e]
+            time.sleep(2)   # the units take a moment to report what they were told
+            self.home.refresh()
+            self.note = "; ".join(errors) if errors else f"{scene['name']}: done"
+        self.note = f"{scene['name']}..."
+        self.submit(job)
 
     def lines(self):
         if self.home is None:
             return [""] + [f"  {x}" for x in self.note.split("\n")]
         pending = self.pending[1] if self.pending and self.pending[0] is self.unit() else None
         width = os.get_terminal_size().columns if sys.stdout.isatty() else 80
-        return screen(self.home, self.sel, self.note, pending, width)
+        return screen(self.home, self.sel, self.note, pending, width, self.conf["scenes"])
 
     def run(self):
         fd = sys.stdin.fileno()
@@ -561,13 +720,44 @@ class Widget:
 
 # ---- the command line ----
 
-USAGE = ("usage: carbonian-home widget [--once] | devices\n"
+USAGE = ("usage: carbonian-home widget [--once] | devices | scene [NAME [--dry-run]]\n"
          "       carbonian-home aircon [NAME | all] [status | on | off | temp N | mode NAME | fan NAME]")
+
+
+def scene_report(results, dry):
+    """A line per unit of a scene that ran; True if one failed."""
+    failed = False
+    for u, steps, err in results:
+        name = u.name if isinstance(u, Device) else u
+        if err:
+            print(f"{name}: {err}", file=sys.stderr)
+            failed = True
+        elif dry:
+            print(f"{name}: " + ("; ".join(json.dumps(p, ensure_ascii=False) for p in steps) or "nothing to change"))
+        else:
+            print(f"{name}: " + ("ok" if steps else "already so"))
+    return failed
 VERBS = ("status", "on", "off", "temp", "mode", "fan")
 
 
 def command(args):
     conf = config()
+    for line in conf["bad"]:
+        print(f"carbonian-home: not a scene, ignored: {line}", file=sys.stderr)
+    if args[0] == "scene":
+        dry = "--dry-run" in args
+        name = " ".join(a for a in args[1:] if a != "--dry-run")
+        if not name:   # the scenes of home.conf: no call to LG
+            for sc in conf["scenes"]:
+                print(sc["name"])
+                for _, _, text in sc["lines"]:
+                    print(f"  {text}")
+            if not conf["scenes"]:
+                print("no scene: see home.conf(5)")
+            return
+        scene = next((sc for sc in conf["scenes"] if fold(sc["name"]) == fold(name)), None)
+        if scene is None:
+            raise ThinQError(f"no scene {name}: " + (", ".join(sc["name"] for sc in conf["scenes"]) or "none in home.conf"))
     pat = token()
     if not pat:
         sys.exit(f"carbonian-home: no token in {TOKEN_FILE} (a PAT from connect-pat.lgthinq.com, mode 600)")
@@ -575,6 +765,10 @@ def command(args):
     if args[0] == "devices":
         for d in (Device(x) for x in api.call("GET", "devices") or []):
             print(f"{d.id}  {d.kind}  {d.name}  {d.model}")
+        return
+    if args[0] == "scene":
+        if scene_report(Home(api).scene(scene, dry), dry):
+            sys.exit(1)
         return
     if args[0] != "aircon":
         sys.exit(USAGE)

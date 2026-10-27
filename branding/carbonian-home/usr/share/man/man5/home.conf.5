@@ -21,6 +21,34 @@ there are several.
 .TP
 .B country BR
 The account's country, two letters. It picks LG's region: the Americas, Asia or Europe.
+.TP
+.BI "scene " "NAME WHICH SETTINGS"
+A scene: several units set at once, by
+.B carbonian\-home scene
+.I NAME
+or a number key in the widget (1 the first scene, 2 the next, up to 9).
+.RS
+.TP
+.I WHICH
+.B all
+or names as in the ThinQ app, comma separated (\fBsala de jantar, quarto\fR); case and accents do not matter.
+.TP
+.I SETTINGS
+.BR on ", " off ;
+a mode:
+.BR heat ", " cool ", " auto ", " dry ", " fan ;
+a target in \(deC:
+.BR 23\(deC ", " 21.5 " or " 21,5 ;
+.BR "fan low" ", " mid ", " high " or " auto .
+A mode, a target or a fan speed turns the unit on.
+The target goes to the mode the scene sets (or the unit is in), rounded to the unit's step; a value out of its range
+stops that unit before anything is sent to it.
+.RE
+.IP
+The lines of one name add up; for a unit two lines name, the later one wins.
+A scene in ~/.config/carbonian/home.conf replaces the one of the same name in /etc/carbonian/home.conf.
+What a unit already is (on, the mode, the fan) is not sent again.
+A line that cannot be read is ignored, and said on the command line.
 .SH FILES
 .I /etc/carbonian/home.conf
 .br
@@ -29,6 +57,14 @@ The account's country, two letters. It picks LG's region: the Americas, Asia or 
 .nf
 refresh 2m
 aircon Suite
+
+# coming home on a cold day
+scene inverno   all                     heat 23\(deC fan low
+# summer
+scene verao     all                     cool 19\(deC fan mid
+# the night: the bedrooms cool, the rest off
+scene noite     quarto, su\('ite           cool 22\(deC fan low
+scene noite     sala, sala de jantar    off
 .fi
 .SH SEE ALSO
 .BR carbonian\-home (1)

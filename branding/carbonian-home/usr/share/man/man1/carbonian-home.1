@@ -7,6 +7,10 @@ carbonian\-home \- the house's devices from the terminal and the widgets
 .br
 .B carbonian\-home devices
 .br
+.B carbonian\-home scene
+.RI [ NAME
+.RB [ \-\-dry\-run ]]
+.br
 .B carbonian\-home aircon
 .RI [ NAME " | " \fBall\fR ]
 .RB [ status " | " on " | " off " | " temp
@@ -54,13 +58,28 @@ aircon   62%    carbonian\-home widget
 With the pane in focus: j and k (the up and down arrows, tab) choose the air conditioner; what follows acts on
 that one only: space turns it on or off, + and \- (the left and right arrows) change its target by the unit's
 step, in the mode it is in (sent once the keys stop, or when another unit is chosen), m steps through the modes it
-accepts, f through the fan speeds; r reads them all again.
+accepts, f through the fan speeds; r reads them all again. The scenes of
+.BR home.conf (5)
+are listed under the keys: 1 runs the first, 2 the next, up to 9.
 While the widgets are hidden it reads nothing.
 .B \-\-once
 draws it once and exits.
 .TP
 .B devices
 The ThinQ devices of the account: id, kind, name, model.
+.TP
+.B scene
+The scenes of
+.BR home.conf (5)
+and their lines (no call to LG).
+.TP
+.BI "scene " NAME
+Run the scene: every unit it names at once, a line for each (ok, already so, or why not).
+With
+.B \-\-dry\-run
+the payloads it would send, and nothing sent.
+From another machine:
+.B ssh carbonian\-dell carbonian\-home scene inverno
 .TP
 .BR aircon " [\fINAME\fR] [" status ]
 A line for each air conditioner, or for the one named: on or off, the mode, the target, the fan, the room.
@@ -95,6 +114,7 @@ carbonian\-home aircon
 carbonian\-home aircon suite temp 23
 carbonian\-home aircon sala de jantar mode cool
 carbonian\-home aircon all off
+carbonian\-home scene inverno \-\-dry\-run
 .fi
 .SH EXIT STATUS
 0 when it was done; 1 with a line on standard error when not (no token, the unit offline, a value it refuses).

@@ -386,5 +386,110 @@ class HomeTest(unittest.TestCase):
             DEVICES[:] = saved
 
 
+    # ---- scenes ----
+
+    def write_conf(self, text, path=None):
+        with open(path or self.h.CONF_FILES[0], 'w') as f:
+            f.write(text)
+
+    def test_scene_syntax(self):
+        st = self.h.settings
+        self.assertEqual(st(['heat', '23°C', 'fan', 'low']), {'mode': 'HEAT', 'temp': 23.0, 'fan': 'LOW', 'power': True})
+        self.assertEqual(st(['cool', '19', 'fan', 'medium']), {'mode': 'COOL', 'temp': 19.0, 'fan': 'MID', 'power': True})
+        self.assertEqual(st(['21,5c']), {'temp': 21.5, 'power': True})
+        self.assertEqual(st(['fan']), {'mode': 'FAN', 'power': True})   # fan alone is the mode
+        self.assertEqual(st(['off']), {'power': False})
+        self.assertIsNone(st(['warm']))
+        line = self.h.scene_line
+        self.assertEqual(line(['all', 'heat', '23°C']), ('all', {'mode': 'HEAT', 'temp': 23.0, 'power': True}))
+        self.assertEqual(line(['sala', 'de', 'jantar,', 'quarto', 'off']), (['sala de jantar', 'quarto'], {'power': False}))
+        self.assertIsNone(line(['quarto']))
+
+    def test_scenes_in_the_files(self):
+        system, user = os.path.join(self.tmp.name, 'system.conf'), self.h.CONF_FILES[0]
+        self.h.CONF_FILES = [system, user]
+        self.write_conf('scene inverno all heat 25°C\nscene sair all off\n', system)
+        self.write_conf('# mine\nscene inverno all heat 23°C fan low   # cold days\n'
+                        'scene Noite quarto, suíte cool 22 fan low\nscene noite sala off\n'
+                        'scene broken all warm\nscene alone\n', user)
+        c = self.h.config()
+        self.assertEqual([sc['name'] for sc in c['scenes']], ['inverno', 'sair', 'Noite'])
+        inverno = c['scenes'][0]['lines']
+        self.assertEqual(inverno, [('all', {'mode': 'HEAT', 'temp': 23.0, 'fan': 'LOW', 'power': True},
+                                    'all heat 23°C fan low')])   # the user's replaces the system's
+        self.assertEqual(len(c['scenes'][2]['lines']), 2)        # the lines of a name add up
+        self.assertEqual(len(c['bad']), 2)                        # a bad line is ignored, and said
+        self.assertTrue(c['bad'][0].endswith(':5: scene broken all warm'))
+
+    def test_scene_plan(self):
+        self.write_token()
+        home = self.home()
+        on, off = home.units[0], home.units[2]   # Suíte on in heat at 25, fan mid; Sala de Jantar off
+        self.assertEqual(on.plan({'power': True, 'mode': 'HEAT', 'temp': 23, 'fan': 'MID'}),
+                         [{'temperatureInUnits': {'heatTargetTemperature': 23, 'unit': 'C'}}])   # what is so, left out
+        self.assertEqual(off.plan({'power': True, 'mode': 'COOL', 'temp': 19, 'fan': 'MID'}), [
+            {'operation': {'airConOperationMode': 'POWER_ON'}},
+            {'airConJobMode': {'currentJobMode': 'COOL'}},
+            {'temperatureInUnits': {'coolTargetTemperature': 19, 'unit': 'C'}}])   # the target of the new mode
+        self.assertEqual(off.plan({'power': False}), [])
+        self.assertEqual(on.plan({'power': False}), [{'operation': {'airConOperationMode': 'POWER_OFF'}}])
+        with self.assertRaisesRegex(self.h.ThinQError, '18 to 30°C in cool'):
+            on.plan({'power': True, 'mode': 'COOL', 'temp': 17})   # checked before anything is sent
+
+    def test_scene_runs(self):
+        self.write_token()
+        self.write_conf('scene noite all cool 22 fan low\nscene noite sala off\nscene noite quarto heat 20\n')
+        scene = self.h.config()['scenes'][0]
+        with mock.patch.object(self.h.time, 'sleep'):
+            results = self.home().scene(scene)
+        by = {(u.name if hasattr(u, 'name') else u): (steps, err) for u, steps, err in results}
+        self.assertEqual(by['Sala'], ([{'operation': {'airConOperationMode': 'POWER_OFF'}}], None))   # a later line wins
+        self.assertEqual(by['Sala de Jantar'][0][0], {'operation': {'airConOperationMode': 'POWER_ON'}})
+        self.assertEqual(by['quarto'], ([], 'no such air conditioner'))
+        sent = [(c[1], c[3]) for c in FakeThinQ.calls if c[0] == 'POST']
+        self.assertIn(('/devices/ac-1/control', {'airConJobMode': {'currentJobMode': 'COOL'}}), sent)
+        self.assertIn(('/devices/ac-1/control', {'temperatureInUnits': {'coolTargetTemperature': 22, 'unit': 'C'}}), sent)
+        self.assertNotIn('/devices/fr-1/control', [c[0] for c in sent])
+        suite = [b for path, b in sent if path == '/devices/ac-1/control']
+        self.assertEqual(suite[0], {'airConJobMode': {'currentJobMode': 'COOL'}})   # already on: the mode first
+
+    def test_scene_command_line(self):
+        self.write_conf('scene inverno all heat 23°C fan low\nscene verao all cool 19°C fan mid\n')
+        code, out, _ = self.run_cli('scene')   # the list needs no token and no call
+        self.assertEqual((code, out), (0, 'inverno\n  all heat 23°C fan low\nverao\n  all cool 19°C fan mid\n'))
+        self.assertEqual(FakeThinQ.calls, [])
+        self.write_token()
+        code, out, _ = self.run_cli('scene', 'verão', '--dry-run')   # accents aside
+        self.assertEqual(code, 0)
+        self.assertIn('Sala de Jantar: {"operation": {"airConOperationMode": "POWER_ON"}}', out)
+        self.assertFalse(self.posts())                                  # a dry run sends nothing
+        with mock.patch.object(self.h.time, 'sleep'):
+            code, out, _ = self.run_cli('scene', 'inverno')
+        self.assertEqual(code, 0)
+        self.assertIn('Suíte: ok', out)
+        with self.assertRaisesRegex(self.h.ThinQError, 'no scene praia: inverno, verao'):
+            self.run_cli('scene', 'praia')
+
+    def test_scene_failures_exit_1(self):
+        self.write_token()
+        self.write_conf('scene gelo all cool 10\n')   # below every unit's range
+        code, _, err = self.run_cli('scene', 'gelo')
+        self.assertEqual(code, 1)
+        self.assertIn('Suíte: 18 to 30°C in cool', err)
+        self.assertFalse(self.posts())
+
+    def test_widget_scenes(self):
+        self.write_token()
+        self.write_conf('scene inverno all heat 23°C fan low\nscene verao all cool 19°C fan mid\n')
+        w = self.h.Widget(self.h.config())
+        w.load()
+        self.assertIn('scenes  1 inverno  2 verao', plain(w.lines()))
+        with mock.patch.object(w, 'run_scene') as run:
+            w.key('2')
+            w.key('3')   # no third scene: nothing
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0]['name'], 'verao')
+
+
 if __name__ == '__main__':
     unittest.main()
