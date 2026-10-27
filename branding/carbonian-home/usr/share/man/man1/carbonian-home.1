@@ -202,6 +202,11 @@ carbonian\-home scene inverno \-\-dry\-run
 .fi
 .SH EXIT STATUS
 0 when it was done; 1 with a line on standard error when not (no token, the unit offline, a value it refuses).
+Ctrl+C, SIGTERM or SIGHUP cancel it at any moment: it says so, puts the terminal back (the progress line wiped,
+the cursor shown) and leaves with 128 plus the signal (130, 143, 129).
+A sign-in cancelled keeps nothing of itself: no session is written, and its server is closed
+(carbonian\-home's app, once registered in the account, stays, since SmartThings shows its secret only once).
+Nothing pasted (Ctrl+D) cancels it too.
 .SH SEE ALSO
 .BR home.conf (5),
 .BR widgets.conf (5)

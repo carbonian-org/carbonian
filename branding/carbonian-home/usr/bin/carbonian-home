@@ -55,6 +55,15 @@ class HomeError(Exception):
 ThinQError = HomeError   # the name of the first version, when LG was the only maker
 
 
+class Cancelled(KeyboardInterrupt):
+    """Ctrl+C, or SIGTERM / SIGHUP turned into the same thing: every finally runs (the spinner wiped, the cursor
+    back, the sign-in's server closed), and main says so and leaves with the shell's code for the signal."""
+
+    def __init__(self, signum=signal.SIGINT):
+        super().__init__()
+        self.signum = signum
+
+
 # ---- the configuration: /etc/carbonian/home.conf, the user's file winning key by key ----
 
 def duration(text, default):
@@ -217,10 +226,14 @@ def write_json_secret(path, data):
     """Written whole or not at all (a new file renamed over the old), mode 600 from its first byte."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):   # interrupted before the rename: no half file left behind
+            os.remove(tmp)
 
 
 def client_id():
@@ -444,9 +457,12 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open, redirect=None):
         got.update({k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(line.strip()).query).items()})
     if urllib.parse.urlsplit(redirect).hostname not in ("localhost", "127.0.0.1"):
         out("Allow carbonian-home in the browser (it opens now), or open this address:\n\n  " + url +
-            "\n\nThen paste here the address the browser ends at (it has code= in it):")
+            "\n\nThen paste here the address the browser ends at (it has code= in it); Ctrl+C cancels:")
         browser(url)
-        pasted(sys.stdin.readline())
+        line = sys.stdin.readline()
+        if not line.strip():   # Ctrl+D, or an empty line: nothing to sign in with
+            raise Cancelled()
+        pasted(line)
         return st_finish(got, state, client, redirect, out)
 
     class Callback(http.server.BaseHTTPRequestHandler):
@@ -470,7 +486,7 @@ def st_login(out=print, wait=300.0, browser=webbrowser.open, redirect=None):
         raise HomeError(f"port {port} is in use: SmartThings sends the browser back there") from None
     server.timeout = 0.5
     out("Allow carbonian-home in the browser (it opens now), or open this address:\n\n  " + url +
-        "\n\nIf the browser is on another machine, paste here the address it ends at.")
+        "\n\nIf the browser is on another machine, paste here the address it ends at. Ctrl+C cancels.")
     browser(url)
     end = time.monotonic() + wait
     try:
@@ -897,7 +913,7 @@ class Home:
                 found[name] = fetch()
             except HomeError as e:
                 self.errors.append((name, str(e)))
-        threads = [threading.Thread(target=get, args=m) for m in makers]
+        threads = [threading.Thread(target=get, args=m, daemon=True) for m in makers]
         for t in threads:
             t.start()
         for t in threads:
@@ -920,7 +936,7 @@ class Home:
             u.refresh()
             if done:
                 done(u)
-        threads = [threading.Thread(target=one, args=(u,)) for u in (self.controls if units is None else units)]
+        threads = [threading.Thread(target=one, args=(u,), daemon=True) for u in (self.controls if units is None else units)]
         for t in threads:
             t.start()
         for t in threads:
@@ -961,7 +977,7 @@ class Home:
                 results[u.id] = (u, [], str(e))
             if done:
                 done(u)
-        threads = [threading.Thread(target=run, args=(u,)) for u in targets if not u.error]
+        threads = [threading.Thread(target=run, args=(u,), daemon=True) for u in targets if not u.error]
         for u in targets:
             if u.error:
                 results[u.id] = (u, [], u.error)
@@ -1584,9 +1600,15 @@ def tv_command(rest, st, spin, house):
         sys.exit(1)
 
 
+def on_signal(signum, frame):
+    raise Cancelled(signum)
+
+
 def main():
     args = [a for a in sys.argv[1:] if a not in ("-q", "--quiet")]
     quiet = len(args) != len(sys.argv) - 1
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
     try:
         if not args or args[0] in ("-h", "--help"):
             sys.exit(USAGE)
@@ -1603,6 +1625,13 @@ def main():
         w.run()
     except HomeError as e:
         sys.exit(f"carbonian-home: {e}")
+    except KeyboardInterrupt as e:   # Ctrl+C, SIGTERM, SIGHUP: every finally has run on the way here
+        signum = getattr(e, "signum", signal.SIGINT)
+        if sys.stderr.isatty():
+            sys.stderr.write("\r\033[K\033[?25h")
+        what = "the sign-in is cancelled; nothing of it is kept" if args[:1] == ["login"] else "cancelled"
+        print(f"carbonian-home: {what}", file=sys.stderr)
+        sys.exit(128 + signum)
 
 
 if __name__ == "__main__":

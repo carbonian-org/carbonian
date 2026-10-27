@@ -10,7 +10,9 @@ import json
 import os
 import pathlib
 import re
+import signal
 import socket
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -979,6 +981,81 @@ class SamsungTest(HomeTest):
         self.assertEqual(widget.bearer(), 'access-2')
         self.assertEqual(command.bearer(), 'access-2')             # it reads the file again: no second refresh
         self.assertEqual([g['grant_type'] for g in FakeST.grants], ['authorization_code', 'refresh_token'])
+
+
+
+class CancelTest(unittest.TestCase):
+    """carbonian-home login samsung as its own process, cancelled while it waits: Ctrl+C, SIGTERM, SIGHUP, or nothing
+    pasted. It must say so, leave with the shell's code, close its server and keep no session."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = dict(os.environ, XDG_CONFIG_HOME=os.path.join(self.tmp.name, 'config'),
+                        XDG_STATE_HOME=os.path.join(self.tmp.name, 'state'), BROWSER='true')
+        conf = os.path.join(self.env['XDG_CONFIG_HOME'], 'carbonian')
+        os.makedirs(conf)
+        app = os.path.join(conf, 'smartthings-app')   # registered already, no PAT: nothing asked of SmartThings first
+        with open(app, 'w') as f:
+            json.dump({'app_id': 'app-1', 'client_id': 'cid', 'client_secret': 'csecret'}, f)
+        os.chmod(app, 0o600)
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            self.port = probe.getsockname()[1]
+        self.conf = os.path.join(conf, 'home.conf')
+        self.session = os.path.join(self.env['XDG_STATE_HOME'], 'carbonian', 'smartthings-session')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def login(self, callback, sig=None, stdin_text=None):
+        with open(self.conf, 'w') as f:
+            f.write(f'samsung-callback {callback}\n')
+        proc = subprocess.Popen([sys.executable, '-u', str(PROGRAM), 'login', 'samsung'], env=self.env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        out = ''
+        while 'cancels' not in out:            # it waits for the browser now
+            line = proc.stdout.readline()
+            if not line:                       # its stderr only now: read before, it waits for the end
+                self.fail('the sign-in ended before it waited: ' + proc.stderr.read())
+            out += line
+        if sig:
+            proc.send_signal(sig)
+            _, err = proc.communicate(timeout=10)
+        else:                                  # what is typed, then the end of the input (Ctrl+D)
+            _, err = proc.communicate(input=stdin_text, timeout=10)
+        return proc.returncode, err
+
+    def assert_cancelled(self, code, err, expect):
+        self.assertEqual(code, expect)
+        self.assertIn('the sign-in is cancelled; nothing of it is kept', err)
+        self.assertNotIn('Traceback', err)
+        self.assertFalse(os.path.exists(self.session))
+
+    def test_signals_while_the_server_waits(self):
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            code, err = self.login(f'http://localhost:{self.port}/callback', sig=sig)
+            self.assert_cancelled(code, err, 128 + sig)
+            with socket.socket() as again:     # the server is closed: its port is free
+                again.bind(('127.0.0.1', self.port))
+
+    def test_cancel_while_waiting_for_the_paste(self):
+        code, err = self.login('https://carbonian.org/home/callback', sig=signal.SIGTERM)
+        self.assert_cancelled(code, err, 128 + signal.SIGTERM)
+        code, err = self.login('https://carbonian.org/home/callback', stdin_text='')   # Ctrl+D: nothing pasted
+        self.assert_cancelled(code, err, 128 + signal.SIGINT)
+
+    def test_a_secret_written_whole_or_not_at_all(self):
+        loader = importlib.machinery.SourceFileLoader('carbonian_home_w', str(PROGRAM))
+        spec = importlib.util.spec_from_loader('carbonian_home_w', loader)
+        h = importlib.util.module_from_spec(spec)
+        loader.exec_module(h)
+        path = os.path.join(self.tmp.name, 'secret')
+        h.write_json_secret(path, {'v': 1})
+        with mock.patch.object(h.json, 'dump', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                h.write_json_secret(path, {'v': 2})
+        self.assertFalse([f for f in os.listdir(self.tmp.name) if f.endswith('.tmp')])   # no half file left
+        self.assertEqual(h.read_json_secret(path), {'v': 1})                              # the old one whole
 
 
 if __name__ == '__main__':
