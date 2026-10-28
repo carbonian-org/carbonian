@@ -20,6 +20,14 @@ A="-o Dir::Etc::SourceList=$C/sources.list -o Dir::Etc::SourceParts=$C/parts \
    -o Dir::Etc::PreferencesParts=/nonexistent -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache="
 sudo chroot $T apt-get -q $A update >/dev/null 2>&1
 
+# every name must resolve: apt's simulation below hides its errors, and a name it cannot find
+# (mesa-utils is not in Raspbian) used to give an empty, complete-looking answer
+bad=0
+for p in "$@"; do
+  sudo chroot $T apt-cache $A show "$p" >/dev/null 2>&1 || { echo "unknown $p" >&2; bad=1; }
+done
+[ $bad = 0 ] || exit 2
+
 sudo chroot $T apt-get -s -q $A -o Dir::State::status=/dev/null -o APT::Install-Recommends=false \
   install "$@" 2>/dev/null | awk '/^Inst / && !/Carbonian/ {print $2}' | sort -u |
   while read -r b; do
