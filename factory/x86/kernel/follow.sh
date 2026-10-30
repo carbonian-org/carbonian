@@ -29,6 +29,9 @@ ours=$(reprepro -b $R --list-format '${version}' list carbonian-x86 linux-image-
 want="${src_ver}carbonian1"
 echo "debian: $src_ver ($deb_img); carbonian: ${ours:-none}"
 if [ "$ours" = "$want" ] && [ "${1:-}" != "--force" ]; then echo "up to date"; exit 0; fi
+# --force on the same Debian version: the next carbonian revision, since the archive refuses a different
+# package under a version it already has (a config change rebuilds 6.12.113-1carbonian1 as ...carbonian2)
+case "$ours" in "${src_ver}carbonian"*) [ "${1:-}" = --force ] && want="${src_ver}carbonian$(( ${ours##*carbonian} + 1 ))" ;; esac
 
 # the source and Debian's config for that very version
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-source-6.12=$src_ver" build-essential bc bison flex \
