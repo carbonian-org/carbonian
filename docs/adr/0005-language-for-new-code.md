@@ -1,6 +1,6 @@
 # 0005: The language of new code is chosen by what the code is
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-10-29
 
 ## Context
