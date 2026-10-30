@@ -1,0 +1,64 @@
+.TH CARBONIAN-NET 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-net \- choose, join and edit network connections in the terminal
+.SH SYNOPSIS
+.B carbonian\-net
+.SH DESCRIPTION
+A terminal screen for NetworkManager. It is the "more" action of the Wi-Fi tile of the quick settings (it replaces
+.BR nmtui (1)
+there), and runs in any terminal. It takes no arguments and uses the terminal's colours, so the palette colours it.
+.PP
+One list, in sections: the Wi-Fi networks in range (the one in use first, then by signal; a network heard on several
+access points is one row), the saved Wi-Fi connections out of range, the wired interfaces, and the VPN connections
+(NetworkManager's vpn and wireguard types). A dot marks what is connected. Under the list, the focused row's details:
+for the connection in use its address, gateway, DNS and hardware address.
+.SH KEYS
+.TP
+.B up, down, j, k
+Move. The mouse works too: a click picks a row, a second click connects, the wheel moves.
+.TP
+.B Enter, space
+Connect. A saved connection is brought up. An open network is joined at once. A secured one asks for the password
+first; if the connection fails, the profile that was made for it is removed again, so a wrong password leaves nothing behind.
+.TP
+.B d
+Disconnect the connection in use.
+.TP
+.B n
+A network by name, for one that is hidden or not in the list: name, security (WPA2, WPA3 or open), password, hidden.
+.TP
+.B e
+Edit the saved connection: autoconnect, IPv4 (automatic or a fixed address with gateway), DNS, and a new password for a
+Wi-Fi network. Only what was changed is written. A connection in use is brought up again to apply it.
+.TP
+.B f
+Forget the saved connection (press twice).
+.TP
+.B r
+Scan again. The list also refreshes by itself every few seconds.
+.TP
+.B w
+Turn Wi-Fi on or off.
+.TP
+.B q, Escape
+Close. While a connection is being made, Escape cancels it. In a form, Tab moves between fields, Left and Right change a
+choice, Ctrl+R shows or hides the password, Enter on the last line saves, Escape cancels.
+.SH NOTES
+Everything goes through
+.BR nmcli (1).
+Passwords are never put in its arguments (they would show in
+.BR ps (1)):
+they are written to
+.B nmcli connection edit
+on its standard input.
+Enterprise networks (802.1X) and WEP are not handled; set them up with
+.BR nmcli (1)
+or
+.BR nmtui (1).
+.PP
+Started by a panel with
+.B CARBONIAN_PANEL
+set (the quick settings do), the screen reads and draws nothing while the compositor says that panel is hidden.
+.SH SEE ALSO
+.BR nmcli (1),
+.BR carbonian (7)

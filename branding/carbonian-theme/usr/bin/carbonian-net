@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+# carbonian-net: the network screen, a terminal client for NetworkManager (the "more" action of the quick settings'
+# Wi-Fi tile). One list: the Wi-Fi networks in range (strongest first, the one in use on top), the saved ones out of range,
+# the cable, and the VPNs. The colours are the terminal's own, so the palette colours it.
+# Keys: up/down or j/k move, Enter connects (asks the password of a network it does not know), d disconnects,
+# n a network by name (a hidden one), e edits the saved connection (address, DNS, password, autoconnect),
+# f forgets it (twice), r scans again, w turns Wi-Fi on or off, q or Escape closes. The mouse works: a click
+# picks, a second click connects, the wheel moves.
+# Everything goes through nmcli. Passwords never travel in its arguments (they would show in ps): they are
+# written to `nmcli connection edit` on its standard input.
+# Started by a panel (CARBONIAN_PANEL=quick), it reads nothing while the compositor says that panel is hidden.
+import curses
+import dataclasses
+import os
+import select
+import shutil
+import subprocess
+import sys
+import time
+import uuid as uuidlib
+from typing import Callable, Optional
+
+ACC, FRAME, DIM, OK, ERR, NORM = 1, 2, 3, 4, 5, 6
+
+BARS = ['\U000f092f', '\U000f091f', '\U000f0922', '\U000f0925', '\U000f0928']   # none, weak ... full
+LOCK = '\U000f033e'
+CABLE = '\U000f0200'
+VPN = '\U000f0582'
+DOT = '●'
+
+Step = tuple[list[str], Optional[str]]   # nmcli arguments, what to write on its standard input
+
+
+def split_t(line: str) -> list[str]:
+    """a line of `nmcli -t`: fields split at the colons that are not escaped, the escapes undone"""
+    out: list[str] = []
+    cur = ''
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == '\\' and i + 1 < len(line):
+            cur += line[i + 1]
+            i += 2
+            continue
+        if c == ':':
+            out.append(cur)
+            cur = ''
+        else:
+            cur += c
+        i += 1
+    out.append(cur)
+    return out
+
+
+def nm(*args: str, stdin: Optional[str] = None, timeout: float = 15) -> tuple[int, str, str]:
+    """nmcli, waited for: (return code, output, error); (127, '', why) when it cannot run"""
+    try:
+        if stdin is None:   # never the terminal's: curses owns it
+            r = subprocess.run(('nmcli',) + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        else:
+            r = subprocess.run(('nmcli',) + args, input=stdin, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, '', str(e)
+
+
+def nm_t(*args: str) -> list[list[str]]:
+    rc, out, _ = nm('-t', *args)
+    return [split_t(ln) for ln in out.splitlines() if ln] if rc == 0 else []
+
+
+def bars(signal: int) -> str:
+    return BARS[0 if signal < 5 else 1 if signal < 30 else 2 if signal < 55 else 3 if signal < 80 else 4]
+
+
+# ---- the system, read ----
+
+@dataclasses.dataclass
+class Row:
+    kind: str                  # wifi, saved (out of range), eth, vpn
+    title: str
+    uuid: Optional[str] = None
+    dev: Optional[str] = None
+    sec: str = ''
+    signal: int = 0
+    active: bool = False
+    note: str = ''
+    chan: str = ''
+    rate: str = ''
+
+
+_ssids: dict[str, str] = {}   # saved Wi-Fi profile uuid -> its SSID (asked once)
+
+
+def saved_ssid(uuid: str, name: str) -> str:
+    if uuid not in _ssids:
+        rc, out, _ = nm('-g', '802-11-wireless.ssid', 'con', 'show', 'uuid', uuid)
+        _ssids[uuid] = out.strip() if rc == 0 and out.strip() else name
+    return _ssids[uuid]
+
+
+def read_all(rescan: bool = False) -> tuple[list[Row], Optional[str], bool, str]:
+    """(rows, wifi device, radio on, header text)"""
+    devs = nm_t('-f', 'DEVICE,TYPE,STATE,CONNECTION', 'dev')
+    wdev = next((d[0] for d in devs if d[1] == 'wifi'), None)
+    radio = nm('radio', 'wifi')[1].strip() == 'enabled'
+    profiles = nm_t('-f', 'NAME,UUID,TYPE,DEVICE', 'con', 'show')
+    active = {p[0] for p in nm_t('-f', 'UUID', 'con', 'show', '--active')}
+    by_ssid: dict[str, str] = {}
+    for name, uuid, typ, _dev in profiles:
+        if typ == '802-11-wireless':
+            by_ssid[saved_ssid(uuid, name)] = uuid
+    rows: list[Row] = []
+    seen: set[str] = set()
+    if wdev and radio:
+        nets: dict[str, Row] = {}
+        scan = nm_t('-f', 'IN-USE,SSID,SIGNAL,SECURITY,CHAN,RATE', 'dev', 'wifi', 'list', '--rescan', 'yes' if rescan else 'no')
+        for f in scan:
+            if len(f) < 6 or not f[1]:
+                continue
+            use, ssid, sig_s, sec, chan, rate = f[:6]
+            sig = int(sig_s) if sig_s.isdigit() else 0
+            cur = nets.get(ssid)
+            if cur is None or use == '*' or (not cur.active and sig > cur.signal):
+                nets[ssid] = Row('wifi', ssid, signal=sig, sec=sec if sec != '--' else '', active=use == '*',
+                                 chan=chan, rate=rate, dev=wdev)
+        for ssid, r in nets.items():
+            r.uuid = by_ssid.get(ssid)
+            seen.add(ssid)
+            rows.append(r)
+        rows.sort(key=lambda r: (not r.active, -r.signal, r.title.lower()))
+    for name, uuid, typ, _dev in profiles:
+        if typ == '802-11-wireless' and saved_ssid(uuid, name) not in seen:
+            rows.append(Row('saved', name, uuid=uuid, active=uuid in active, note='saved, out of range' if radio else 'saved'))
+    for dev, typ, state, conn in devs:
+        if typ == 'ethernet':
+            wired = [p for p in profiles if p[2] == '802-3-ethernet']
+            wuuid: Optional[str] = next((p[1] for p in wired if p[0] == conn), None)
+            if wuuid is None and wired:
+                wuuid = wired[0][1]
+            up = state.startswith('connected')
+            note = {'unavailable': 'cable unplugged', 'disconnected': 'not connected'}.get(state, state)
+            rows.append(Row('eth', dev + (f'  {conn}' if conn else ''), uuid=wuuid, dev=dev, active=up, note='' if up else note))
+    for name, uuid, typ, _dev in profiles:
+        if typ in ('vpn', 'wireguard'):
+            rows.append(Row('vpn', name, uuid=uuid, active=uuid in active, note=typ))
+    head = 'Wi-Fi off' if not radio else 'no Wi-Fi adapter' if not wdev else ''
+    return rows, wdev, radio, head
+
+
+def details(row: Row) -> list[str]:
+    """the lines the bottom of the screen shows for a row"""
+    out: list[str] = []
+    if row.kind == 'wifi':
+        out.append(f'{row.title}   {row.signal}%   {row.sec or "open"}' + (f'   channel {row.chan}' if row.chan else '') +
+                   (f'   {row.rate}' if row.rate else ''))
+    if row.active and row.dev:
+        info: dict[str, list[str]] = {}
+        text = nm('-t', '-f', 'IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,GENERAL.HWADDR', 'dev', 'show', row.dev)[1]
+        for ln in text.splitlines():
+            if ':' in ln:
+                k, v = ln.split(':', 1)
+                info.setdefault(k.split('[')[0], []).append(v.replace('\\', ''))
+        for label, key in (('address', 'IP4.ADDRESS'), ('gateway', 'IP4.GATEWAY'), ('dns', 'IP4.DNS'), ('mac', 'GENERAL.HWADDR')):
+            if info.get(key):
+                out.append(f'{label:<8}{", ".join(info[key])}')
+    elif row.active and row.kind == 'vpn':
+        out.append('connected')
+    elif row.note:
+        out.append(row.note)
+    return out
+
+
+# ---- the system, changed ----
+
+def secured(sec: str) -> bool:
+    return bool(sec) and sec != '--'
+
+
+def key_mgmt(sec: str) -> str:
+    return 'sae' if 'WPA3' in sec and 'WPA2' not in sec else 'wpa-psk'
+
+
+def steps_new_wifi(ssid: str, dev: Optional[str], sec: str, password: str, hidden: bool = False,
+                   uuid: Optional[str] = None) -> tuple[list[Step], list[Step]]:
+    """a profile for a network the system does not know, then up; (steps, undo steps). The profile has an uuid
+    of its own, so the undo never touches another one with the same name."""
+    uuid = uuid or str(uuidlib.uuid4())
+    add = ['con', 'add', 'type', 'wifi', 'con-name', ssid, 'ssid', ssid, 'connection.uuid', uuid]
+    if dev:
+        add += ['ifname', dev]
+    if hidden:
+        add += ['802-11-wireless.hidden', 'yes']
+    steps: list[Step] = [(add, None)]
+    if secured(sec) and password:
+        steps.append((['connection', 'edit', 'uuid', uuid],
+                      f'set wifi-sec.key-mgmt {key_mgmt(sec)}\nset wifi-sec.psk {password}\nsave\nquit\n'))
+    steps.append((['--wait', '25', 'con', 'up', 'uuid', uuid], None))
+    return steps, [(['con', 'delete', 'uuid', uuid], None)]
+
+
+def steps_edit(uuid: str, vals: dict[str, str], password: str, wifi: bool) -> list[Step]:
+    """the changes of the edit form; vals are the nmcli properties"""
+    args: list[str] = []
+    for k, v in vals.items():
+        args += [k, v]
+    steps: list[Step] = [(['con', 'modify', 'uuid', uuid] + args, None)] if args else []
+    if password and wifi:
+        steps.append((['connection', 'edit', 'uuid', uuid], f'set wifi-sec.psk {password}\nsave\nquit\n'))
+    return steps
+
+
+def nice_error(text: str) -> str:
+    t = text.lower()
+    if 'secrets were required' in t or 'password' in t or '(7)' in t:
+        return 'wrong password, or none given'
+    if 'no network with ssid' in t or ('not found' in t and 'ssid' in t):
+        return 'network not found'
+    if 'timeout' in t or 'timed out' in t:
+        return 'no answer in time'
+    if 'not available' in t or 'no suitable' in t:
+        return 'not available now'
+    line = text.splitlines()[-1] if text else 'failed'
+    return line.replace('Error: ', '')[:120]
+
+
+class Job:
+    """steps run one after the other without blocking the screen; a failure runs the undo steps"""
+
+    def __init__(self, label: str, steps: list[Step], undo: Optional[list[Step]] = None, ok: str = '') -> None:
+        self.label, self.steps, self.undo, self.ok = label, list(steps), list(undo or []), ok
+        self.proc: Optional['subprocess.Popen[str]'] = None
+        self.failed: Optional[str] = None
+        self.done = False
+
+    def _start_next(self) -> None:
+        args, stdin = self.steps.pop(0)
+        self.proc = subprocess.Popen(['nmcli'] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+        assert self.proc.stdin is not None
+        try:
+            if stdin:
+                self.proc.stdin.write(stdin)
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        self.proc.stdin = None   # closed: communicate() would flush it
+
+    def _undo(self) -> None:
+        for args, stdin in self.undo:
+            nm(*args, stdin=stdin)
+
+    def poll(self) -> bool:
+        """advance; True when the job is over (done or failed)"""
+        while not self.done:
+            if self.proc is None:
+                if not self.steps:
+                    self.done = True
+                    break
+                try:
+                    self._start_next()
+                except OSError as e:
+                    self.failed, self.done = str(e), True
+                    break
+            if self.proc is not None and self.proc.poll() is None:
+                return False
+            if self.proc is not None:
+                out, err = self.proc.communicate()
+                rc = self.proc.returncode
+                self.proc = None
+                if rc != 0:
+                    self.failed = nice_error((err or out).strip())
+                    self._undo()
+                    self.done = True
+        return True
+
+    def cancel(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+        self._undo()
+        self.done = True
+
+
+# ---- the screen ----
+
+@dataclasses.dataclass
+class Field:
+    key: str
+    kind: str                  # text, secret, choice, button
+    label: str
+    value: str = ''
+    choices: list[str] = dataclasses.field(default_factory=list)
+
+
+class Form:
+    """a box of fields; the last one is the button that saves"""
+
+    def __init__(self, title: str, fields: list[Field]) -> None:
+        self.title, self.fields, self.focus, self.reveal = title, fields, 0, False
+        self.done: Optional[bool] = None   # True saved, False cancelled
+
+    def value(self, key: str) -> str:
+        return next((f.value for f in self.fields if f.key == key), '')
+
+    def key(self, k: int) -> None:
+        f = self.fields[self.focus]
+        if k == 27:
+            self.done = False
+        elif k in (curses.KEY_DOWN, 9):
+            self.focus = (self.focus + 1) % len(self.fields)
+        elif k in (curses.KEY_UP, curses.KEY_BTAB):
+            self.focus = (self.focus - 1) % len(self.fields)
+        elif k in (10, 13, curses.KEY_ENTER):
+            if self.focus == len(self.fields) - 1:
+                self.done = True
+            else:
+                self.focus += 1
+        elif k == 18:   # Ctrl+R
+            self.reveal = not self.reveal
+        elif f.kind == 'choice':
+            if k in (curses.KEY_LEFT, curses.KEY_RIGHT, ord(' ')):
+                f.value = f.choices[(f.choices.index(f.value) + (-1 if k == curses.KEY_LEFT else 1)) % len(f.choices)]
+        elif f.kind in ('text', 'secret'):
+            if k in (curses.KEY_BACKSPACE, 127, 8):
+                f.value = f.value[:-1]
+            elif k == 21:   # Ctrl+U
+                f.value = ''
+            elif 32 <= k < curses.KEY_MIN:
+                f.value += chr(k)
+
+
+class App:
+    def __init__(self, scr: 'curses.window') -> None:
+        self.scr = scr
+        self.rows: list[Row] = []
+        self.wdev: Optional[str] = None
+        self.radio, self.head = True, ''
+        self.focus = 0
+        self.read_at = 0.0
+        self.status, self.status_kind = '', DIM
+        self.job: Optional[Job] = None
+        self.form: Optional[Form] = None
+        self.form_do: Optional[Callable[[Form], None]] = None
+        self.armed: Optional[str] = None
+        self.hits: dict[int, int] = {}
+        self.detail_cache: dict[tuple[str, str], list[str]] = {}
+        self.top = 0
+
+    def say(self, text: str, kind: int = DIM) -> None:
+        self.status, self.status_kind = text, kind
+
+    def read(self, rescan: bool = False) -> None:
+        keep = (self.rows[self.focus].kind, self.rows[self.focus].title) if self.rows else None
+        self.rows, self.wdev, self.radio, self.head = read_all(rescan)
+        self.read_at = time.time()
+        self.detail_cache.clear()
+        if keep:
+            for i, r in enumerate(self.rows):
+                if (r.kind, r.title) == keep:
+                    self.focus = i
+                    break
+        self.focus = max(0, min(self.focus, len(self.rows) - 1))
+
+    @property
+    def cur(self) -> Optional[Row]:
+        return self.rows[self.focus] if self.rows else None
+
+    # ---- drawing
+
+    def put(self, y: int, x: int, text: str, attr: int = 0) -> None:
+        h, w = self.scr.getmaxyx()
+        if 0 <= y < h and x < w:
+            try:
+                self.scr.addstr(y, x, text[:max(0, w - x - (1 if y == h - 1 else 0))], attr)
+            except curses.error:
+                pass
+
+    def draw(self) -> None:
+        s = self.scr
+        s.erase()
+        h, w = s.getmaxyx()
+        self.hits = {}
+        c = curses.color_pair
+        self.put(0, 1, '\U000f05a9  Network', c(ACC) | curses.A_BOLD)
+        if self.head:
+            self.put(0, w - len(self.head) - 2, self.head, c(ERR))
+        self.put(1, 0, '─' * w, c(DIM))
+        cur = self.cur
+        det: list[str] = []
+        if cur:
+            key = (cur.kind, cur.title)
+            if key not in self.detail_cache:
+                self.detail_cache[key] = details(cur)
+            det = self.detail_cache[key]
+        room = max(1, h - 4 - (len(det) + 1 if det else 0))   # head, rule, status, hints
+        lines: list[tuple[Optional[int], str]] = []
+        last = None
+        titles = {'wifi': 'Wi-Fi', 'saved': 'Wi-Fi', 'eth': 'Wired', 'vpn': 'VPN'}
+        for i, r in enumerate(self.rows):
+            if titles[r.kind] != last:
+                last = titles[r.kind]
+                lines.append((None, last))
+            lines.append((i, r.title))
+        if not lines:
+            lines = [(None, 'nothing found' + ('' if self.radio else ': w turns Wi-Fi on'))]
+        fpos = next((n for n, (i, _) in enumerate(lines) if i == self.focus), 0)
+        if fpos < self.top:
+            self.top = fpos
+        if fpos >= self.top + room:
+            self.top = fpos - room + 1
+        if self.top > 0 and lines[self.top][0] is not None and lines[self.top - 1][0] is None:
+            self.top -= 1
+        wide = w >= 56
+        y = 2
+        for n in range(self.top, min(len(lines), self.top + room)):
+            li, title = lines[n]
+            if li is None:
+                self.put(y, 1, title, c(FRAME) | curses.A_BOLD)
+                y += 1
+                continue
+            r = self.rows[li]
+            foc = li == self.focus
+            self.hits[y] = li
+            if foc:
+                self.put(y, 0, ' ' * w, c(FRAME) | curses.A_REVERSE)
+            base = (c(FRAME) | curses.A_REVERSE | curses.A_BOLD) if foc else c(NORM)
+            dim = (c(FRAME) | curses.A_REVERSE) if foc else c(DIM)
+            self.put(y, 1, DOT if r.active else ' ', (base if foc else c(OK)) | curses.A_BOLD)
+            icon = bars(r.signal) if r.kind == 'wifi' else BARS[0] if r.kind == 'saved' else CABLE if r.kind == 'eth' else VPN
+            self.put(y, 3, icon, base if r.kind != 'saved' else dim)
+            right = ''
+            if r.kind == 'wifi':
+                right = f'{r.signal:3d}%' + (f'  {LOCK}' if r.sec else '')
+                if wide:
+                    right = f'{r.sec or "open":<10}' + right
+                if r.uuid and not r.active:
+                    right = 'saved  ' + right
+            elif r.note:
+                right = r.note
+            self.put(y, 5, r.title[:max(4, w - 7 - len(right) - 1)], base if r.kind != 'saved' else dim)
+            self.put(y, max(5, w - len(right) - 1), right, dim)
+            y += 1
+        if det:
+            y = h - 3 - len(det)
+            self.put(y, 0, '─' * w, c(DIM))
+            for k, ln in enumerate(det):
+                self.put(y + 1 + k, 1, ln, c(NORM))
+        if self.job:
+            self.put(h - 2, 1, f'{"|/-\\"[int(time.time() * 8) % 4]} {self.job.label}  (Esc cancels)', c(ACC))
+        else:
+            self.put(h - 2, 1, self.status, c(self.status_kind))
+        hint = ('⏎ connect  n network  e edit  d off  f forget  r scan  w wifi  q close' if w >= 70 else
+                '⏎ connect  n new  e edit  d off  f forget  q close')
+        self.put(h - 1, 1, hint, c(DIM))
+        if self.form:
+            self.draw_form(self.form)
+        s.refresh()
+
+    def draw_form(self, f: Form) -> None:
+        h, w = self.scr.getmaxyx()
+        c = curses.color_pair
+        bw = min(w - 2, 58)
+        bh = len(f.fields) + 4
+        y0, x0 = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
+        for y in range(y0, min(h, y0 + bh)):
+            self.put(y, x0, ' ' * bw, 0)
+        self.put(y0, x0, '┌' + '─' * (bw - 2) + '┐', c(FRAME))
+        for y in range(y0 + 1, y0 + bh - 1):
+            self.put(y, x0, '│', c(FRAME))
+            self.put(y, x0 + bw - 1, '│', c(FRAME))
+        self.put(y0 + bh - 1, x0, '└' + '─' * (bw - 2) + '┘', c(FRAME))
+        self.put(y0, x0 + 2, f' {f.title} ', c(ACC) | curses.A_BOLD)
+        lab = max(len(x.label) for x in f.fields) + 2
+        for n, x in enumerate(f.fields):
+            y = y0 + 1 + n
+            foc = n == f.focus
+            v = x.value
+            if x.kind == 'secret' and not f.reveal:
+                v = '•' * len(v)
+            if x.kind == 'choice' and foc:
+                v = f'‹ {v} ›'
+            self.put(y, x0 + 2, f'{x.label:<{lab}}', c(FRAME) | (curses.A_BOLD if foc else 0))
+            cursor = '▁' if foc and x.kind in ('text', 'secret') else ''
+            self.put(y, x0 + 2 + lab, (v + cursor)[-(bw - lab - 5):], c(NORM) | (curses.A_BOLD if foc else 0))
+        self.put(y0 + bh - 2, x0 + 2, 'Tab next  Enter on the last saves  Ctrl+R shows the password  Esc cancels'[:bw - 4], c(DIM))
+
+    # ---- acting
+
+    def run_job(self, label: str, steps: list[Step], undo: Optional[list[Step]] = None, ok: str = '') -> None:
+        if not steps:
+            self.say('nothing to change')
+            return
+        self.job = Job(label, steps, undo, ok)
+
+    def finish_job(self) -> None:
+        j, self.job = self.job, None
+        if j is None:
+            return
+        if j.failed:
+            self.say(j.failed, ERR)
+        else:
+            self.say(j.ok or 'done', OK)
+        self.read()
+
+    def open_form(self, title: str, fields: list[Field], do: Callable[[Form], None]) -> None:
+        fields.append(Field('_save', 'button', '[ save ]'))
+        self.form, self.form_do = Form(title, fields), do
+
+    def connect(self) -> None:
+        r = self.cur
+        if r is None:
+            return
+        if r.active:
+            self.say('already connected: d disconnects')
+            return
+        if r.kind in ('saved', 'eth', 'vpn') or r.uuid:
+            if not r.uuid:
+                self.say('no connection saved for this: plug the cable in', ERR)
+                return
+            self.run_job(f'connecting to {r.title}', [(['--wait', '25', 'con', 'up', 'uuid', r.uuid], None)],
+                         ok=f'connected to {r.title}')
+        elif not secured(r.sec):
+            st, undo = steps_new_wifi(r.title, self.wdev, '', '')
+            self.run_job(f'connecting to {r.title}', st, undo, f'connected to {r.title}')
+        elif '802.1X' in r.sec:
+            self.say('enterprise (802.1X) networks: set them up with nmcli for now', ERR)
+        elif 'WEP' in r.sec and 'WPA' not in r.sec:
+            self.say('WEP is not supported', ERR)
+        else:
+            title, sec = r.title, r.sec
+            self.open_form(title, [Field('pw', 'secret', 'password')],
+                           lambda f: self.run_new(title, sec, f.value('pw'), False))
+
+    def run_new(self, ssid: str, sec: str, password: str, hidden: bool) -> None:
+        if secured(sec) and not password:
+            self.say('a password is needed', ERR)
+            return
+        st, undo = steps_new_wifi(ssid, self.wdev, sec, password, hidden)
+        self.run_job(f'connecting to {ssid}', st, undo, f'connected to {ssid}')
+
+    def new_network(self) -> None:
+        def go(f: Form) -> None:
+            ssid = f.value('ssid').strip()
+            if not ssid:
+                self.say('a name is needed', ERR)
+                return
+            sec = {'open': '', 'WPA2': 'WPA2', 'WPA3': 'WPA3'}[f.value('sec')]
+            self.run_new(ssid, sec, f.value('pw'), f.value('hidden') == 'yes')
+        self.open_form('New Wi-Fi network', [
+            Field('ssid', 'text', 'name'),
+            Field('sec', 'choice', 'security', 'WPA2', ['WPA2', 'WPA3', 'open']),
+            Field('pw', 'secret', 'password'),
+            Field('hidden', 'choice', 'hidden', 'yes', ['yes', 'no'])], go)
+
+    def disconnect(self) -> None:
+        r = self.cur
+        if r is None or not r.active:
+            self.say('not connected')
+        elif r.uuid:
+            self.run_job(f'disconnecting {r.title}', [(['con', 'down', 'uuid', r.uuid], None)], ok=f'{r.title} disconnected')
+        elif r.dev:
+            self.run_job(f'disconnecting {r.title}', [(['dev', 'disconnect', r.dev], None)], ok=f'{r.title} disconnected')
+
+    def forget(self) -> None:
+        r = self.cur
+        if r is None or not r.uuid:
+            self.say('nothing saved to forget')
+        elif self.armed != r.uuid:
+            self.armed = r.uuid
+            self.say(f'f again forgets {r.title}', ERR)
+        else:
+            self.armed = None
+            self.run_job(f'forgetting {r.title}', [(['con', 'delete', 'uuid', r.uuid], None)], ok=f'{r.title} forgotten')
+
+    def edit(self) -> None:
+        r = self.cur
+        if r is None or not r.uuid:
+            self.say('connect once first: only a saved connection is edited')
+            return
+        uuid, title, is_active = r.uuid, r.title, r.active
+        props = ['connection.autoconnect', 'ipv4.method', 'ipv4.addresses', 'ipv4.gateway', 'ipv4.dns']
+        rc, out, _ = nm('-t', '-g', ','.join(props), 'con', 'show', 'uuid', uuid)
+        got = [split_t(ln)[0] if ln else '' for ln in out.splitlines()] if rc == 0 else []
+        got += [''] * (len(props) - len(got))
+        auto, method, addr, gw, dns = got[:5]
+        wifi = r.kind in ('wifi', 'saved')
+        fields = [Field('auto', 'choice', 'autoconnect', 'yes' if auto == 'yes' else 'no', ['yes', 'no']),
+                  Field('method', 'choice', 'IPv4', 'manual' if method == 'manual' else 'auto', ['auto', 'manual']),
+                  Field('addr', 'text', 'address', addr if addr != '--' else ''),
+                  Field('gw', 'text', 'gateway', gw if gw != '--' else ''),
+                  Field('dns', 'text', 'DNS', (dns if dns != '--' else '').replace(',', ' '))]
+        if wifi:
+            fields.append(Field('pw', 'secret', 'new password'))
+        orig = {f.key: f.value for f in fields}
+
+        def go(f: Form) -> None:
+            v = {k: f.value(k) for k in orig}
+            vals: dict[str, str] = {}
+            if v['auto'] != orig['auto']:
+                vals['connection.autoconnect'] = v['auto']
+            ip_changed = (v['method'], v['addr'], v['gw']) != (orig['method'], orig['addr'], orig['gw'])
+            if v['method'] == 'manual' and not v['addr'].strip():
+                self.say('manual needs an address like 192.168.1.20/24', ERR)
+                return
+            if ip_changed:
+                if v['method'] == 'auto':
+                    vals.update({'ipv4.method': 'auto', 'ipv4.addresses': '', 'ipv4.gateway': ''})
+                else:
+                    vals.update({'ipv4.method': 'manual', 'ipv4.addresses': v['addr'].strip(), 'ipv4.gateway': v['gw'].strip()})
+            if v['dns'] != orig['dns']:
+                vals['ipv4.dns'] = ' '.join(v['dns'].replace(',', ' ').split())
+            st = steps_edit(uuid, vals, v.get('pw', ''), wifi)
+            if st and is_active:
+                st.append((['--wait', '25', 'con', 'up', 'uuid', uuid], None))
+            self.run_job(f'saving {title}', st, ok=f'{title} saved')
+        self.open_form(f'Edit {title}', fields, go)
+
+    def wifi_toggle(self) -> None:
+        rc, _, err = nm('radio', 'wifi', 'off' if self.radio else 'on')
+        self.say('Wi-Fi ' + ('off' if self.radio else 'on') if rc == 0 else err, OK if rc == 0 else ERR)
+        time.sleep(0.5)
+        self.read()
+
+    def move(self, d: int) -> None:
+        if self.rows:
+            self.focus = max(0, min(len(self.rows) - 1, self.focus + d))
+        self.armed = None
+
+    def mouse(self) -> None:
+        try:
+            _, _x, y, _, b = curses.getmouse()
+        except curses.error:
+            return
+        if b & curses.BUTTON4_PRESSED:
+            self.move(-1)
+        elif b & getattr(curses, 'BUTTON5_PRESSED', 0):
+            self.move(1)
+        elif b & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED) and y in self.hits:
+            i = self.hits[y]
+            if i == self.focus:
+                self.connect()
+            else:
+                self.focus, self.armed = i, None
+
+    def key(self, k: int) -> bool:
+        """False: close"""
+        if self.form is not None:
+            self.form.key(k)
+            if self.form.done is not None:
+                f, do, self.form = self.form, self.form_do, None
+                if f.done and do is not None:
+                    do(f)
+            return True
+        if self.job is not None:
+            if k in (27, ord('q')):
+                self.job.cancel()
+                self.job = None
+                self.say('cancelled')
+            return True
+        if k in (ord('q'), 27):
+            return False
+        if k in (curses.KEY_UP, ord('k')):
+            self.move(-1)
+        elif k in (curses.KEY_DOWN, ord('j')):
+            self.move(1)
+        elif k in (10, 13, curses.KEY_ENTER, ord(' ')):
+            self.connect()
+        elif k == ord('d'):
+            self.disconnect()
+        elif k == ord('n'):
+            self.new_network()
+        elif k == ord('e'):
+            self.edit()
+        elif k == ord('f'):
+            self.forget()
+        elif k == ord('r'):
+            self.say('scanning')
+            self.draw()
+            self.read(rescan=True)
+            self.say('')
+        elif k == ord('w'):
+            self.wifi_toggle()
+        elif k == curses.KEY_MOUSE:
+            self.mouse()
+        return True
+
+
+def panel_hidden(panel: Optional[str]) -> bool:
+    if not panel:
+        return False
+    try:
+        from carbonian import panelstate   # type: ignore[import-untyped]
+        return not panelstate.shown(panel)
+    except ImportError:
+        return False
+
+
+def main(scr: 'curses.window') -> None:
+    curses.curs_set(0)
+    curses.use_default_colors()
+    for n, (fg, bg) in enumerate([(13, -1), (5, -1), (8, -1), (2, -1), (1, -1), (-1, -1)], 1):
+        curses.init_pair(n, fg, bg)
+    curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
+    panel = os.environ.get('CARBONIAN_PANEL')
+    app = App(scr)
+    app.say('looking...')
+    app.draw()
+    app.read(rescan=True)
+    app.say('')
+    was_hidden = False
+    while True:
+        hidden = panel_hidden(panel)
+        if hidden:   # nobody sees it: no reading, no drawing; a key or the panel coming back wakes it
+            was_hidden = True
+            wfd = None
+            try:
+                from carbonian import panelstate
+                wfd = panelstate.watch_fd()
+            except ImportError:
+                pass
+            select.select([sys.stdin] + ([wfd] if wfd is not None else []), [], [], 60 if wfd is not None else 1)
+            scr.timeout(0)
+            scr.getch()   # a key that comes anyway is dropped
+            continue
+        if was_hidden:
+            was_hidden = False
+            app.read()
+        if app.job is not None and app.job.poll():
+            app.finish_job()
+        elif app.job is None and app.form is None and time.time() - app.read_at > 5:
+            app.read()
+        app.draw()
+        scr.timeout(100 if app.job else 1000)
+        k = scr.getch()
+        if k in (-1, curses.KEY_RESIZE):
+            continue
+        if not app.key(k):
+            break
+
+
+if __name__ == '__main__':
+    if not shutil.which('nmcli'):
+        sys.exit('carbonian-net: NetworkManager (nmcli) is not installed')
+    os.environ.setdefault('ESCDELAY', '25')
+    curses.wrapper(main)

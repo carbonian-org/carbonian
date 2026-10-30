@@ -407,7 +407,7 @@ def mute():
     run('wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle')
 
 # the terminal app behind a tile, if it is installed: it runs in this pane, the panel after it
-MORE = {'wifi': ['nmtui-connect', 'nmtui'], 'bluetooth': ['bluetuith', 'bluetoothctl'],
+MORE = {'wifi': ['carbonian-net', 'nmtui-connect', 'nmtui'], 'bluetooth': ['bluetuith', 'bluetoothctl'],
         'volume': ['wiremix', 'pulsemixer', 'alsamixer']}
 
 TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U000f00af', bluetooth),
@@ -587,7 +587,7 @@ class Panel:
         for prog in MORE.get(key, []):
             if have(prog):
                 curses.endwin()
-                subprocess.run([prog])
+                subprocess.run([prog], env={**os.environ, 'CARBONIAN_PANEL': 'quick'})   # it sleeps while this panel is hidden
                 self.scr.refresh()
                 self.read()
                 return True
