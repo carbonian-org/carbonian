@@ -7,6 +7,7 @@ to_sixel() uses carbonian-sixel, the same quantiser and encoder in Rust (byte fo
 about seven times faster), when it is installed, and the Python here otherwise; CARBONIAN_SIXEL=python keeps
 the Python one.
 """
+import base64
 import itertools
 import os
 import re
@@ -157,6 +158,28 @@ def to_sixel(rgb, ncolors=256):
             pass
     buf, pal, w, h = quantize(rgb, ncolors)
     return encode_sixel(buf, w, h, pal)
+
+# ---- the kitty graphics protocol: the PNG itself, when the terminal draws it ------------------------
+
+def graphics():
+    """'kitty' when the picture can go as a PNG (the kitty graphics protocol: carbonian-org/foot with
+    [tweak] kitty-graphics=yes, kitty, Ghostty), else 'sixel'. CARBONIAN_GRAPHICS=kitty|sixel says which;
+    inside tmux it is sixel (tmux keeps kitty pictures only as unicode placeholders, not drawn here yet)."""
+    if os.environ.get('TMUX'):
+        return 'sixel'
+    return 'kitty' if os.environ.get('CARBONIAN_GRAPHICS') == 'kitty' else 'sixel'
+
+
+def kitty_picture(png, cols=0, rows=0):
+    """A PNG as kitty graphics escapes (a=T, f=100, in 4096-byte chunks), drawn at the cursor; cols and rows
+    fit it into that many cells (the terminal scales it, keeping its aspect ratio)."""
+    data = base64.b64encode(png)
+    keys = 'a=T,f=100,q=2' + (',c=%d' % cols if cols else '') + (',r=%d' % rows if rows else '')
+    out = []
+    for i in range(0, max(len(data), 1), 4096):
+        more = 1 if i + 4096 < len(data) else 0
+        out.append(b'\x1b_G' + ((keys + ',') if i == 0 else '').encode() + b'm=%d;' % more + data[i:i + 4096] + b'\x1b\\')
+    return b''.join(out)
 
 # ---- the terminal ------------------------------------------------------------------------------
 

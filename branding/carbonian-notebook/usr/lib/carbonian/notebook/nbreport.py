@@ -154,6 +154,16 @@ def show(path):
         import carbonian_sixel
     except (ImportError, TypeError):
         return False
+    if carbonian_sixel.graphics() == 'kitty':
+        # the PNG as it is; the terminal scales it into the columns the pane gives (as fit() would)
+        fd, _ = carbonian_sixel.tty_fd()
+        pp = carbonian_sixel.pane_pixels(fd) if fd is not None else None
+        im = Image.open(path)
+        max_w, max_h, cell_w = (pp[0], int(pp[1] * 0.7), pp[2]) if pp else (900, 600, 10)
+        scale = min(max_w / im.width, max_h / im.height, 1.0)
+        cols = max(1, int(im.width * scale / cell_w)) if scale < 1.0 else 0
+        carbonian_sixel.write_all(1, carbonian_sixel.kitty_picture(open(path, 'rb').read(), cols) + b'\n')
+        return True
     rgb = np.asarray(Image.open(fit(path)).convert('RGB'))
     data = carbonian_sixel.to_sixel(rgb, int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
     carbonian_sixel.write_all(1, data + b'\n')
