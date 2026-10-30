@@ -36,6 +36,8 @@ GNUPG=$B/carbonian/gnupg; NAS=$NAS_HOST; NASDIR=$NAS_DIR
 CONTROL=$CONTROL_REPO
 ports_debian() { awk '!/^#/ && NF >= 5 && $5 == "debian" {print $3}' "$R/factory/ports.conf" 2>/dev/null | tr '\n' ' '; }
 CHROOT_ARCHES=${CHROOT_ARCHES:-$(ports_debian)}; CHROOT_ARCHES=${CHROOT_ARCHES:-amd64 arm64}
+# shellcheck source=ports.sh
+PORTS_CONF=$R/factory/ports.conf; . "$R/factory/ports.sh"   # rust_target, rust_pins
 REPOS="carbonian shell packaging website"
 # /srv/build/<name> links: required for sync.sh (the Windows task runs /srv/build/sync.sh) and for
 # every factory file a script calls as $B/<name>; the other top-level files may have a link (old
@@ -298,6 +300,27 @@ chroots() {
 	sudo -n test -d $C/dev 2>/dev/null && info "chroots/dev ($(sudo -n du -sh $C/dev 2>/dev/null | cut -f1)): devchroot.sh's, now in factory/attic; can be removed"
 }
 
+# --- 6b. Rust (docs/adr/0006; README.md, "Rust") ---------------------------------------------
+# rustup in ~/.cargo, and every toolchain a rust-toolchain.toml of the carbonian repository pins,
+# with the Rust target of every port's architecture (ports.sh: rust_target)
+rust_toolchains() {
+	section "Rust (rustup: the pinned toolchains, a target per port)"
+	local ru=${CARGO_HOME:-$HOME/.cargo}/bin/rustup pin have t miss targets
+	if [ -x "$ru" ]; then ok "rustup $("$ru" --version 2>/dev/null | awk '{print $2}')"
+	else miss "rustup ($ru)"
+		fix "rustup" sh -c 'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none --no-modify-path' || return 0
+		[ -x "$ru" ] || return 0
+	fi
+	targets=$(for a in $(port_table | awk '{print $3}' | sort -u); do rust_target "$a" || info "no Rust target for $a (ports.sh: rust_target)"; done)
+	for pin in $(rust_pins "$R"); do
+		have=$("$ru" target list --installed --toolchain "$pin" 2>/dev/null)
+		miss=$(for t in $targets; do grep -qx "$t" <<< "$have" || echo "$t"; done)
+		if [ -n "$have" ] && [ -z "$miss" ]; then ok "Rust $pin, targets: $(echo $targets)"
+		else miss "Rust $pin: $([ -z "$have" ] && echo "not installed" || echo "targets $(echo $miss)")"
+			fix "Rust $pin" "$ru" toolchain install "$pin" --profile minimal -c clippy,rustfmt -t "$(echo $targets | tr ' ' ,)"; fi
+	done
+}
+
 # --- 7. the archive ------------------------------------------------------------------------
 restore_keys() {   # restore_keys DIR DATE: key-backup.md "Restoring for real", step 2
 	local dir=$1 d=$2 f
@@ -410,7 +433,7 @@ windows() {
 }
 
 echo "rebuild.sh $([ $CHECK = 1 ] && echo --check || echo make) at $(date -Is); contents from $R, links into $SRC"
-os; packages; system; disk; clones; layout; services; chroots; archive; access
+os; packages; system; disk; clones; layout; services; chroots; rust_toolchains; archive; access
 if [ "$HOST_KIND" = native ]; then timers; else windows; fi
 if [ $CHECK = 0 ] && mountpoint -q $B && [ -x "$R/factory/doctor.sh" ]; then
 	section "doctor"; "$R/factory/doctor.sh" || true

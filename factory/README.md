@@ -17,6 +17,7 @@ too, chosen by the host configuration (below, "Running on native Linux").
 | `mk-chroot.sh`, `mk-xgcc.sh`, `mk-baked.sh`, `raspbian-sequoia.config`, `keys/` | the chroot recipes |
 | `sbuildrc` | `~/.sbuildrc` |
 | `doctor.sh` | health checks; `--track` raises an inbox entry |
+| `../branding/rust-deb.sh` | the Rust programs' packages, per port (below, "Rust") |
 | `key-backup.sh`, `key-restore-drill.sh`, `key-backup.md` | backing up and restoring the signing keys and reprepro's state |
 | `rebuild.sh`, `INVENTORY.md` | making the factory again (below) |
 | `host.sh`, `host.conf.example` | what differs between hosts (WSL or native): read from `/etc/carbonian-factory.conf` (below) |
@@ -73,6 +74,34 @@ Who reads it (`ports.sh` is the reader):
 
 A Raspbian-style port (its own baked chroot and toolchain) needs the armhf factory's path instead
 (`queue-one` backend); there is only the Pi today.
+
+## Rust
+
+Rust programs (docs/adr/0006) are built on the factory host with rustup, not in a chroot: cargo
+cross-compiles each port's binary and links it with the port's cross gcc (ports.conf `cross`), so
+no port needs a Rust toolchain from its archive, and the program's `rust-toolchain.toml` pin is
+what builds it (Debian trixie's rustc 1.85 is too old for them).
+
+- **The toolchain**: rustup in `~/.cargo` (not on the PATH of the factory's shells; the scripts add
+  `~/.cargo/bin`), and every toolchain a `rust-toolchain.toml` of the carbonian repository pins,
+  with one target per port: `ports.sh`'s `rust_target` (amd64 `x86_64-unknown-linux-gnu`, armhf
+  `armv7-unknown-linux-gnueabihf`, arm64 `aarch64-unknown-linux-gnu`, riscv64
+  `riscv64gc-unknown-linux-gnu`) and `rust_flags` (armhf: `-C target-cpu=cortex-a7`, the Pi 2).
+  `rebuild.sh` installs them (section "Rust") and `doctor.sh` checks them (check `rust`), so moving
+  a pin forward is a commit plus `rebuild.sh` (or `rustup toolchain install <pin> -t ...`) before
+  the sync builds with it. A new port's architecture needs a line in `rust_target`.
+- **The packages**: a branding package with a file `rust` (`branding/carbonian-sixel/`: `source
+  notebook/sixel`, `test python3 tests/differential.py {}`). `branding/rust-deb.sh <port> <package>`
+  runs `cargo build --release --locked --offline` for the port's target, runs the test (foreign
+  binaries through `qemu-<arch> -L /usr/<cross>`; the package is published only when it passes),
+  and makes an architecture-dependent .deb with dpkg-deb: the binary in `/usr/bin`, Depends from the
+  binary itself (`libc6 (>= <newest GLIBC_ symbol>)`, `libgcc-s1`). The branding step of the sync
+  calls it for every port (`branding/build.sh` for pi2, `publish-port.sh` for the others), so a
+  new Version in the package's `DEBIAN/control` is built and published everywhere on the next
+  sync; a change to the program without a new Version is not. The crates come vendored beside the
+  source (`cargo vendor`), since the build is offline; carbonian-sixel has none.
+  Logs: `/srv/build/logs/rust-<package>-<port>.log`; the cargo target dirs: `/srv/build/work-rust/`.
+  `RUST_DEB_OUT=<dir> sh branding/rust-deb.sh <port> <package>` builds and tests without publishing.
 
 ## Rebuilding the factory
 

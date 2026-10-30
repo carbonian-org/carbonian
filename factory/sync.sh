@@ -6,7 +6,8 @@
 # (pi2, x86, arm64, riscv64...; see README.md, "Ports"):
 #   shell repo   carbonian-shell, -notify, -tray, -gears (and carbonian's devtools): the version in
 #                debian/changelog, built with factory/build.sh <port> <dsc>
-#   carbonian    branding (theme, splash, release, desktop...), per port when the repository moved:
+#   carbonian    branding (theme, splash, release, desktop..., and the Rust programs through
+#                branding/rust-deb.sh: carbonian-sixel), per port when the repository moved:
 #                branding/build.sh for pi2 (it builds the arch-all packages), branding/publish-port.sh
 #                <port> for the others; both skip what is published
 #   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by apply-patches.sh,

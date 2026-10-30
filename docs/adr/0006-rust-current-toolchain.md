@@ -36,3 +36,13 @@ The programs use what upstream supports now and their security fixes, and no Rus
 The factory needs a rustup toolchain per pin and the vendored crates beside each source; the Debian rule of
 building with Debian's own rustc and crates is not followed for now. Revisit when Carbonian packages go to
 Debian or are built by a third party, or if keeping several pins becomes a burden.
+
+How the factory does it (30/10, factory/README.md "Rust"): rustup on the factory host, outside the sbuild
+chroots, with every pinned toolchain and one target per port (x86_64, armv7 with `-C target-cpu=cortex-a7`,
+aarch64, riscv64gc), installed by factory/rebuild.sh and checked by factory/doctor.sh. Each port's binary is
+cross-compiled there (`cargo build --release --locked --offline`), linked by the port's cross gcc against
+Debian's cross libc, tested (under qemu-user for the foreign ports) and packaged with dpkg-deb by
+branding/rust-deb.sh, as an architecture-dependent package per port, its Depends read from the binary
+(`libc6 (>= 2.34)`, `libgcc-s1` for carbonian-sixel). The armhf binary links against Debian's armhf libc
+and runs on the Pi's Raspbian, whose glibc is the same version. These packages have no Debian source
+package in the archive: the source is the carbonian repository at the published commit.

@@ -8,7 +8,9 @@
 # sbuild's max_age kept off), clone:<repo> (no modified tracked file, can fast-forward), disk
 # (/srv/build mounted, enough free space), archive-http (the local server answers), nas (ssh
 # carbonian-nas, BatchMode), key (every SignWith key of reprepro has its secret key and can sign;
-# nothing secret is printed), synclog (the same FAIL/WARN item in several recent sync runs).
+# nothing secret is printed), synclog (the same FAIL/WARN item in several recent sync runs), rust
+# (rustup, every toolchain the carbonian clone's rust-toolchain.toml files pin, with the Rust target
+# of every port of factory/ports.conf).
 #
 # doctor.sh --track also keeps a count of consecutive failures per check in
 # $DOCTOR_STATE and, at the 3rd failure in a row, appends ONE entry to the control repository's
@@ -35,6 +37,8 @@
 set -uo pipefail
 # shellcheck source=host.sh
 . "$(dirname "$(readlink -f "$0")")/host.sh"
+# shellcheck source=ports.sh
+PORTS_CONF=${PORTS_CONF:-$(dirname "$(readlink -f "$0")")/ports.conf}; . "$(dirname "$(readlink -f "$0")")/ports.sh"
 B=$BUILD_ROOT
 export GNUPGHOME=${GNUPGHOME:-$B/carbonian/gnupg}
 SKIP=" ${DOCTOR_SKIP:-} "
@@ -158,8 +162,21 @@ check_synclog() {
 	[ -z "$rep" ] && ok synclog || bad synclog "repeated: ${rep%; }"
 }
 
+check_rust() {
+	skipped rust && return
+	local ru=${CARGO_HOME:-$HOME/.cargo}/bin/rustup pin have t miss='' targets
+	[ -x "$ru" ] || { bad rust "no rustup ($ru): factory/rebuild.sh installs it"; return; }
+	targets=$(for a in $(port_table | awk '{print $3}' | sort -u); do rust_target "$a"; done)
+	for pin in $(rust_pins "$CARBONIAN_SRC/carbonian"); do
+		have=$("$ru" target list --installed --toolchain "$pin" 2>/dev/null)
+		[ -n "$have" ] || { miss="$miss $pin"; continue; }
+		for t in $targets; do grep -qx "$t" <<< "$have" || miss="$miss $pin:$t"; done
+	done
+	[ -z "$miss" ] && ok rust || bad rust "missing toolchains or targets:$miss (factory/rebuild.sh installs them)"
+}
+
 run_checks() {
-	check_tools; check_chroots; check_clones; check_disk; check_http; check_nas; check_key; check_synclog
+	check_tools; check_chroots; check_clones; check_disk; check_http; check_nas; check_key; check_synclog; check_rust
 }
 
 # --track: counters, and the inbox entry at the threshold

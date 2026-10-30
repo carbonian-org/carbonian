@@ -7,6 +7,8 @@
 #     branding/build.sh builds them; the sync runs it first);
 #   - the packages with C (src/*.c: carbonian-greet, carbonian-splash): compiled here with the
 #     build machine's gcc (cross field "-") or with <cross>-gcc (installed on first use);
+#   - the Rust programs (a package with a file "rust": carbonian-sixel), built for the port by
+#     rust-deb.sh with the pinned rustup toolchain and the port's cross linker;
 #   - carbonian-desktop for the port (desktop-deb.sh, carbonian-desktop/platform-<platform>);
 #   - extra .debs given as arguments.
 # A version already in the suite is left alone (a rebuilt .deb differs in its bytes). Nothing is
@@ -62,6 +64,12 @@ for src in $D/*/src; do
   dpkg-deb --root-owner-group --build $root $OUT/${P}_${V}_$A.deb >/dev/null
   rm -rf $root
   reprepro -b $REPO includedeb $SUITE $OUT/${P}_${V}_$A.deb
+done
+
+# Rust: before the metapackage, which may depend on them
+for r in $D/*/rust; do
+  [ -f $r ] && [ -f $(dirname $r)/DEBIAN/control ] || continue
+  sh $D/rust-deb.sh $PORT $(basename $(dirname $r))
 done
 
 # the metapackage, with the port's own packages (carbonian-desktop/platform-<platform>)

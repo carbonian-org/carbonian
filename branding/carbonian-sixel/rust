@@ -1,0 +1,3 @@
+# carbonian-sixel is built from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust")
+source notebook/sixel
+test python3 tests/differential.py {}

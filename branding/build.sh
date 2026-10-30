@@ -2,6 +2,7 @@
 # Build branding packages (default: all of them) and add them to the repo.
 # A package with src/*.c is compiled for Cortex-A7 with the cross gcc into usr/lib/carbonian.
 # carbonian-desktop is built per platform (desktop-deb.sh armhf).
+# A package with a file "rust" is a Rust program: rust-deb.sh pi2 builds it (armv7, Cortex-A7).
 # Usage: build.sh [carbonian-release|carbonian-theme|carbonian-splash ...]
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
@@ -17,6 +18,7 @@ for P in "$@"; do
     GNUPGHOME=$BUILD_ROOT/carbonian/gnupg reprepro -b $BUILD_ROOT/carbonian/repo includedeb carbonian-pi2 $($D/desktop-deb.sh armhf $BUILD_ROOT/work)
     continue
   fi
+  if [ -f $D/$P/rust ]; then sh $D/rust-deb.sh pi2 $P; continue; fi
   V=$(awk '/^Version:/{print $2}' $D/$P/DEBIAN/control)
   A=$(awk '/^Architecture:/{print $2}' $D/$P/DEBIAN/control)
   # Architecture: all, already in the pool (published for x86 first): the very same file

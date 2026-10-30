@@ -1,0 +1,12 @@
+Package: carbonian-sixel
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: graphics
+Priority: optional
+Description: Sixel encoder for the notebooks' figures, in Rust
+ carbonian-sixel turns RGB pixels into a sixel picture: the colours that cover a share of the
+ picture are kept exact (a plot's background and the palette's colours stay the terminal's own),
+ the rest median-cut. It is carbonian_sixel.py's quantiser and encoder, with the same output byte
+ for byte, about eight times faster: carbonian-notebook and carbonian-view use it when it is
+ installed, and fall back to the Python otherwise.

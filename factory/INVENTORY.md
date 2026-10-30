@@ -26,6 +26,7 @@ git; **backup** = only from a backup; **manual** = a step a person does (printed
 | sudo without password | `/etc/sudoers.d/90-orian-nopasswd`; the scripts sudo for chroots and mounts | manual (one line, printed) |
 | subuid/subgid, group `sbuild` | sbuild's unshare mode | recipe |
 | binfmt | `qemu-user-binfmt`: qemu-arm, -aarch64, -riscv64 | repo (package) |
+| rustup, `~/.cargo`, `~/.rustup` | rustup (from sh.rustup.rs, `--no-modify-path`); the toolchain each `rust-toolchain.toml` of the carbonian repo pins (1.99.1 on 30/10), with the targets of every port: x86_64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf, aarch64-unknown-linux-gnu, riscv64gc-unknown-linux-gnu. branding/rust-deb.sh builds with them (README.md, "Rust"); the doctor checks them | recipe (rebuild.sh) |
 | `~/.sbuildrc` | link to `factory/sbuildrc` (unshare, `/srv/build/work`, max_age -1) | repo (link) |
 | `build-mirror.service` | `python3 -m http.server 8088` on `/srv/build/mirror` | repo (`host/build-mirror.service`) |
 | `carbonian-repo-http.service` | `python3 -m http.server 8089` on the archive, for the amd64/arm64 builds and the doctor | repo (`host/carbonian-repo-http.service`, **new in git with H5**) |

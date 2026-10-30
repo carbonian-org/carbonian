@@ -29,6 +29,8 @@ libstdc++-14-dev-armhf-cross
 libc6-dev-armhf-cross
 gcc-aarch64-linux-gnu
 libc6-dev-arm64-cross
+gcc-riscv64-linux-gnu
+libc6-dev-riscv64-cross
 patchelf
 
 # the archive, signing, transfer
@@ -44,6 +46,11 @@ xz-utils
 
 # scripts: palette/gen.py, the archive server, stats; the doctor's and R6's checks
 python3
+# Rust programs' tests before they are packaged (branding/rust-deb.sh: carbonian-sixel's
+# differential.py against carbonian_sixel.py); rustup itself is not a Debian package here
+# (rebuild.sh installs it in ~/.cargo, README.md "Rust")
+python3-numpy
+python3-pil
 shellcheck
 
 # the live ISO (live/build.sh)
