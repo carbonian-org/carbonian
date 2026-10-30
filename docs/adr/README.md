@@ -30,3 +30,4 @@ What gets easier, what gets harder, what must now be true; what would make us re
 | [0002](0002-no-app-code-keys-rule.md) | An app keeps a key through a window rule, not through code | accepted |
 | [0003](0003-test-net-before-refactor.md) | The test net comes before splitting the shell | accepted |
 | [0004](0004-no-rust-rewrite.md) | No rewrite of the compositor in Rust; Rust for new isolated parts | proposed |
+| [0005](0005-language-for-new-code.md) | The language of new code is chosen by what the code is | proposed |
