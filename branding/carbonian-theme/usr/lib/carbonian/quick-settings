@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Carbonian quick settings: the panel carbonian-quick shows over the status line's right end (Super+A,
 # Ctrl+Alt+A, a click on the system figures in the status line). Tiles toggle, sliders slide,
-# Enter on a tile with more (Wi-Fi, Bluetooth, sound) opens its own terminal app in this pane.
+# Enter on a tile with more (Wi-Fi, Bluetooth, sound) opens its own terminal app in this pane; on Wi-Fi a click or
+# Enter opens carbonian-net, and the right button or w turns the radio on or off.
 # Each part asks the system through the usual tools and says so when one is missing:
 #   Wi-Fi, airplane      nmcli (NetworkManager), rfkill
 #   Bluetooth            bluetoothctl (BlueZ)
@@ -542,9 +543,11 @@ class Panel:
         except curses.error:
             pass
 
-    def act(self, idx):
+    def act(self, idx, flip=False):
         if idx < len(TILES):
             key = TILES[idx][0]
+            if key == 'wifi' and not flip and self.more(idx):
+                return   # Wi-Fi opens its own screen; the right button (or w) turns the radio on or off
             if self.state.get(key) is not None:
                 self.press(idx)
                 toggle(key, self.state.get(key))
@@ -635,9 +638,10 @@ class Panel:
             if y0 <= y <= y1 and x0 <= x < x1:
                 if kind == 'tile':
                     self.focus = i
-                    if button & curses.BUTTON3_PRESSED and self.more(i):
+                    right = bool(button & curses.BUTTON3_PRESSED)
+                    if right and TILES[i][0] != 'wifi' and self.more(i):
                         return
-                    self.act(i)
+                    self.act(i, flip=right)
                 elif kind == 'slider':
                     self.focus = len(TILES) + i
                     key = SLIDERS[i][0]
@@ -699,6 +703,8 @@ def main(scr):
             panel.act(panel.focus)
         elif k == ord('o'):
             panel.more(panel.focus)
+        elif k == ord('w') and panel.focus < len(TILES) and TILES[panel.focus][0] == 'wifi':
+            panel.act(panel.focus, flip=True)
         elif k == curses.KEY_MOUSE:
             try:
                 _, x, y, _, b = curses.getmouse()
