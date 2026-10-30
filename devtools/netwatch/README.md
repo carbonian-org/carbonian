@@ -173,7 +173,9 @@ python3 devtools/netwatch/tests/selftest.py [--apt] # live, on this machine: nee
 `selftest.py` starts the service, runs `dig`, `curl` (http and https), `getent`, a 50 ms `nc` connection, a
 connect-and-close, UDP 443 packets, malformed packets to port 53 and to a local listener, and checks each
 in the log with its process; `--apt` also runs `sudo apt-get update` and prints what apt reached.
-It needs `dnsutils` (dig) and `netcat-openbsd` (nc), not part of the monitor.
+It uses `dnsutils` (dig), `curl` and `netcat-openbsd` (nc), not part of the monitor: a missing one skips its checks
+(the Pi 2 has no dig: dnsutils comes from bind9). The service is stopped at the end, also after a failure,
+unless it was running before.
 
 ## Files
 
