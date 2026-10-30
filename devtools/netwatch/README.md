@@ -126,7 +126,8 @@ as the **reference**: it is not installed, and the differential test holds the R
 | | Python (reference) | Rust |
 |---|---|---|
 | live self-test on the Dell (29/10, Tailscale DNS on) | 13 of 16 | 16 of 16 |
-| resident memory during the self-test | 24.0 MB | 4.3 MB |
+| live self-test on the Pi 2 (30/10, armv7 binary) | | 16 of 16 |
+| resident memory during the self-test | 24.0 MB | 4.3 MB (Pi 2: 3.6 MB) |
 | binary | script + python3 + python3-cryptography | 1.8 MB x86-64, 1.4 MB armv7, glibc 2.34 |
 
 Toolchain: Rust 1.99.1, edition 2024 (`rust-toolchain.toml`; rustup installs it), crates at their current
@@ -145,8 +146,9 @@ cargo test --target armv7-unknown-linux-gnueabihf                # the same, run
   VFPv4), linked by Debian's `gcc-arm-linux-gnueabihf`; `.cargo/config.toml` sets the linker and the qemu
   runner (`qemu-user`, `libc6-dev-armhf-cross`). Nothing crosses the libc boundary with a `time_t` but
   `localtime_r`, whose 32-bit symbol matches the libc crate's 32-bit `time_t`; timeouts go through poll and
-  std. The tests caught one 32-bit difference already (`tm_gmtoff` is i32 there). It has not run on the Pi
-  itself (the PC reaches it); arm64 and riscv64 pass `cargo check`.
+  std. The tests caught one 32-bit difference already (`tm_gmtoff` is i32 there). On the Pi 2 itself
+  (30/10, the cross-built binary installed by `install.sh`): live self-test 16 of 16, RSS 3.6 MB flat, 3-4%
+  of one core during the test, nothing in its journal. arm64 and riscv64 pass `cargo check`.
 - **Differential test**: `tests/gen_vectors.py` makes about 22,000 inputs (the canned packets of
   `../tests/test_parsers.py`, every truncation, byte mutations, random bytes, QUIC Initials encrypted with
   python3-cryptography, addresses, command lines, durations, configurations) and asks `netwatchlib.py`;
@@ -180,5 +182,4 @@ log reading; the reference parsers), `carbonian-netwatchd` (the Python reference
 (`--remove` to undo; the log is kept), `BASELINE.md`.
 
 Not done: a `docs/configuration.md` row and `tweaks` schema (it is a dev tool, the PC decides); packaging;
-reading the TLS version of connections; a run on the Pi itself (built and tested for it under qemu only);
-reassembling a QUIC ClientHello split into several CRYPTO frames.
+reading the TLS version of connections; reassembling a QUIC ClientHello split into several CRYPTO frames.
