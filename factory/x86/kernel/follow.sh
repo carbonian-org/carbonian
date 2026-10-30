@@ -4,7 +4,7 @@
 #
 # Debian's 6.12 (trixie, with trixie-security) built again with Debian's own config for that
 # version plus Carbonian's fragment (config.carbonian: the console takes the screen only when there
-# is text to show, so the boot never clears the firmware's picture; no debug info). Published to
+# is text to show, so the boot never clears the firmware's picture; every module signed; BTF). Published to
 # carbonian-x86 as linux-image-<release>-carbonian and linux-headers-<release>-carbonian, with the
 # metapackage linux-image-carbonian pointing at the newest, so apt upgrade brings each new kernel.
 #
@@ -40,10 +40,10 @@ tar xf /usr/src/linux-source-6.12.tar.xz; cd linux-source-6.12
 cp ../boot/config-* .config
 scripts/kconfig/merge_config.sh -m .config $HERE/config.carbonian >/dev/null
 make olddefconfig >/dev/null
-for o in FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER DEBUG_INFO_NONE; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o did not take"; exit 1; }; done
+for o in FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER DEBUG_INFO_BTF MODULE_SIG_ALL; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o did not take"; exit 1; }; done
 kv=$(make -s kernelversion); rel="$kv-carbonian"
 echo "building $rel ($want)"
-make -j"$(nproc)" bindeb-pkg LOCALVERSION=-carbonian KDEB_PKGVERSION="$want" >/dev/null 2>$K/make.err || { tail -30 $K/make.err; exit 1; }
+make -j"$(nproc)" bindeb-pkg LOCALVERSION=-carbonian KDEB_PKGVERSION="$want" INSTALL_MOD_STRIP=1 >/dev/null 2>$K/make.err || { tail -30 $K/make.err; exit 1; }
 cd $w
 img=$(ls linux-image-${rel}_*.deb); hdr=$(ls linux-headers-${rel}_*.deb)
 
