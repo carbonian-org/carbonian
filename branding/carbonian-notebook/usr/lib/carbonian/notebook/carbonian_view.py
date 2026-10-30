@@ -40,7 +40,7 @@ import urllib.request
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from carbonian_sixel import encode_sixel, pane_pixels, quantize, tmux_wrap, tty_fd, write_all  # noqa: E402
+from carbonian_sixel import encode_sixel, pane_pixels, quantize, tmux_wrap, to_sixel, tty_fd, write_all  # noqa: E402
 
 IMAGE_EXT = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff')
 IMG_MD = re.compile(r'!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)')
@@ -224,8 +224,7 @@ def image_sixel(path, box):
     w, h = max(1, int(im.width * k)), max(1, int(im.height * k))
     if (w, h) != im.size:
         im = im.resize((w, h), Image.LANCZOS)
-    buf, pal, w, h = quantize(np.ascontiguousarray(np.asarray(im)), int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
-    data = encode_sixel(buf, w, h, pal)
+    data = to_sixel(np.asarray(im), int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
     kb = (len(path) if isinstance(path, bytes) else os.path.getsize(path)) / 1024.0
     return data, (w, h), '%s  %dx%d px  %.0f KB  shown at %dx%d' % (fmt, size0[0], size0[1], kb, w, h)
 

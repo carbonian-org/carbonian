@@ -1,0 +1,30 @@
+[package]
+name = "carbonian-sixel"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian's sixel encoder: RGB pixels in, a sixel picture out, the palette's flat colours kept exact"
+license = "GPL-3.0-or-later"
+publish = false
+
+# No dependencies: the callers (carbonian_sixel.py) hand over decoded pixels, so nothing is
+# vendored and every port builds it with the toolchain alone.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+many_single_char_names = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -31,8 +31,8 @@ import numpy as np
 from matplotlib.backend_bases import FigureManagerBase, _Backend
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-from carbonian_sixel import (encode_sixel, pane_pixels, pane_size, quantize, sixel_rle,  # noqa: F401
-                             tmux_wrap, tty_fd, write_all)
+from carbonian_sixel import (encode_sixel, pane_pixels, pane_size, quantize, sixel_encoder, sixel_rle,  # noqa: F401
+                             tmux_wrap, to_sixel, tty_fd, write_all)
 
 # ---- the backend -------------------------------------------------------------------------------
 
@@ -61,11 +61,9 @@ def render(fig, reserve=2, grow=False):
     rgb = np.ascontiguousarray(rgba[:, :, :3])
     h, w = rgb.shape[:2]
     t1 = time.perf_counter()
-    buf, pal, w, h = quantize(rgb, int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
+    data = to_sixel(rgb, int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
     t2 = time.perf_counter()
-    data = encode_sixel(buf, w, h, pal)
-    t3 = time.perf_counter()
-    return data, (w, h), dict(draw=t1 - t0, quantize=t2 - t1, encode=t3 - t2, bytes=len(data), colors=len(pal))
+    return data, (w, h), dict(draw=t1 - t0, sixel=t2 - t1, bytes=len(data), encoder='rust' if sixel_encoder() else 'python')
 
 
 HISTORY = 20
@@ -290,8 +288,7 @@ if _style:
 def png_to_sixel(path):
     from PIL import Image
     rgb = np.asarray(Image.open(path).convert('RGB'))
-    buf, pal, w, h = quantize(rgb, int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
-    return encode_sixel(buf, w, h, pal)
+    return to_sixel(rgb, int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
 
 
 if __name__ == '__main__':

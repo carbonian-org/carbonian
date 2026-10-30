@@ -2,12 +2,18 @@
 
 Quantiser (flat colours kept exact), the sixel encoder of carbonian-map, and the terminal helpers (the tty,
 the pane's size in pixels, writes that wait for a busy tty). Stdlib + numpy; no matplotlib.
+
+to_sixel() uses carbonian-sixel, the same quantiser and encoder in Rust (byte for byte the same output,
+about seven times faster), when it is installed, and the Python here otherwise; CARBONIAN_SIXEL=python keeps
+the Python one.
 """
 import itertools
 import os
 import re
 import select
+import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -27,7 +33,7 @@ def quantize(rgb, ncolors=256, pin_share=0.002):
     if len(uniq) <= ncolors:
         pal = cols
     else:
-        order = np.argsort(-cnt)
+        order = np.argsort(-cnt, kind='stable')   # ties by colour: the same palette on every machine (and in carbonian-sixel)
         pinned = [i for i in order[:ncolors // 2] if cnt[i] >= pin_share * len(key)]
         pal_list = [cols[i] for i in pinned]
         rest = np.ones(len(uniq), bool)
@@ -119,6 +125,38 @@ def encode_sixel(buf, w, h, rgb):
 
 def tmux_wrap(data):
     return b'\x1bPtmux;' + data.replace(b'\x1b', b'\x1b\x1b') + b'\x1b\\'
+
+# ---- the picture to sixel: the Rust encoder when there is one --------------------------------------
+
+_encoder = []
+
+
+def sixel_encoder():
+    """The carbonian-sixel binary, or None (not installed, or CARBONIAN_SIXEL=python)."""
+    if not _encoder:
+        found = None
+        if os.environ.get('CARBONIAN_SIXEL') != 'python':
+            found = shutil.which('carbonian-sixel') or next(
+                (p for p in ('/usr/lib/carbonian/carbonian-sixel',) if os.access(p, os.X_OK)), None)
+        _encoder.append(found)
+    return _encoder[0]
+
+
+def to_sixel(rgb, ncolors=256):
+    """rgb: (h, w, 3) uint8. The sixel picture: quantize + encode_sixel, by carbonian-sixel when it is there."""
+    rgb = np.ascontiguousarray(rgb, dtype=np.uint8)
+    h, w = rgb.shape[:2]
+    exe = sixel_encoder()
+    if exe:
+        try:
+            r = subprocess.run([exe, '--rgb', '%dx%d' % (w, h), '--colors', str(ncolors)], input=rgb.tobytes(),
+                               capture_output=True, timeout=60)
+            if r.returncode == 0:
+                return r.stdout
+        except (OSError, subprocess.SubprocessError):
+            pass
+    buf, pal, w, h = quantize(rgb, ncolors)
+    return encode_sixel(buf, w, h, pal)
 
 # ---- the terminal ------------------------------------------------------------------------------
 

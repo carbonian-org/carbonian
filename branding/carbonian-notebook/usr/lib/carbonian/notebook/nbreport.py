@@ -5,7 +5,7 @@ Markdown cells, a line `In [n] first line of the cell`, the cell's text output, 
 --print  to the terminal, in order, the figures as sixel (carbonian_mplsixel.py); --md  write TMPDIR/report.md for carbonian-view.
 --code   also show each cell's code.   --figs  only the figures: no text, no cell titles.   --extract  write the stored figures and stop.   --save  write this run's outputs back into the notebook file (atomically) and stop.   --stored  no run: the outputs saved in the notebook file itself (its last run).
 """
-import base64, glob, json, os, re, subprocess, sys
+import base64, glob, json, os, re, sys
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 flags = {a for a in sys.argv[1:] if a.startswith('--')}
@@ -144,6 +144,22 @@ if '--save' in flags:
     sys.exit(0)
 
 stored_note = '(the output saved in the file: its last run, nothing was run)' if '--stored' in flags else ''
+def show(path):
+    """The figure as sixel on the terminal, converted here (carbonian_sixel.to_sixel: the Rust encoder when it
+    is installed) instead of a new python3 per figure. False when it cannot be shown (no PIL, no sixel core)."""
+    try:
+        import numpy as np
+        from PIL import Image
+        sys.path.insert(0, os.path.dirname(sixel))
+        import carbonian_sixel
+    except (ImportError, TypeError):
+        return False
+    rgb = np.asarray(Image.open(fit(path)).convert('RGB'))
+    data = carbonian_sixel.to_sixel(rgb, int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
+    carbonian_sixel.write_all(1, data + b'\n')
+    return True
+
+
 def fit(path):
     """A copy of the figure no bigger than the pane (width, 70% of its height), so it is drawn whole instead of at its own size."""
     try:
@@ -205,9 +221,7 @@ for c in cells:
                 print(out)
         for f in figs:
             sys.stdout.flush()
-            if sixel:
-                subprocess.run([sys.executable, sixel, fit(f)])
-            else:
+            if not show(f):
                 print('[figure: %s]' % f)
 if '--md' in flags:
     open(os.path.join(tmp, 'report.md'), 'w').write('\n\n'.join(md) + '\n')
