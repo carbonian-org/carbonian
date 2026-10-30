@@ -1,0 +1,39 @@
+[package]
+name = "carbonian-netwatchd"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian network-egress monitor daemon: observes and logs locally, sends nothing"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Current stable releases (crates.io, 29/10/2026); Cargo.lock pins them. Builds are
+# `--locked`; an offline build (the factory) vendors them first: README.md, "Building".
+[dependencies]
+libc = "0.2.191"
+regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+aes = "0.9"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+hmac = "0.13"
+sha2 = { version = "0.11", default-features = false }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+module_name_repetitions = "allow"
+too_many_lines = "allow"
+similar_names = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind" # a bad packet is caught (catch_unwind) and counted, never stops the monitor
+strip = true

@@ -1,0 +1,7 @@
+# The Raspberry Pi 2 (port pi2): Cortex-A7, ARMv7-A with NEON and VFPv4, hard float.
+# Linked with Debian's cross gcc (gcc-arm-linux-gnueabihf); `cargo test --target
+# armv7-unknown-linux-gnueabihf` runs the tests under qemu-arm (qemu-user).
+[target.armv7-unknown-linux-gnueabihf]
+linker = "arm-linux-gnueabihf-gcc"
+runner = "qemu-arm -L /usr/arm-linux-gnueabihf"
+rustflags = ["-C", "target-cpu=cortex-a7"]

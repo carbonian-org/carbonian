@@ -677,11 +677,12 @@ def parse_when(s, events_loader=None, now=None):
 BLIND_SPOTS = [
     "HTTPS: only the host name (the TLS server name) is visible, never the path or query. Plain HTTP shows the request line and Host.",
     "Encrypted ClientHello (ECH) hides the server name; the log says 'encrypted' for those. DNS over HTTPS and DNS over TLS hide the names asked: they show as a connection to port 443/853 only.",
-    "QUIC (UDP 443): the name is read from the first packet when python3-cryptography is installed and the version is QUIC v1; otherwise it is unknown.",
+    "QUIC (UDP 443): the name is read from the first packet when the version is QUIC v1 and the ClientHello starts in its first CRYPTO frame (Chromium often splits it); otherwise it is unknown.",
     "A name taken from an earlier DNS answer is a guess when many names share an address (CDNs). A server name seen in TLS is exact.",
     "Process attribution is made when the packet is seen. A socket that closed within a millisecond or two, or a process that exited at once, shows 'unresolved'. The user id is kept when it could be read.",
     "DNS asked of systemd-resolved over D-Bus/varlink (getent, NSS 'resolve') never touches the stub address; only its upstream query is seen, as the resolver's process.",
     "Connections that were open before the monitor started are listed once as 'preexisting' at start; their later traffic is not new.",
+    "Interfaces without a link header (WireGuard, tailscale0, PPP) are read from their IP header by the daemon (the Rust one; the Python reference does not).",
     "Traffic that does not cross this machine's network stack (other network namespaces, containers with their own, a VM's own stack, offloaded or hardware-timestamped paths) is not seen.",
     "Packets are not decoded when the kernel's capture buffer overflows; the monitor logs the drop count in 'stats' events.",
     "A program that hides its own command line (rewritten argv) shows what /proc shows. Secrets in command lines are masked on a best-effort basis.",

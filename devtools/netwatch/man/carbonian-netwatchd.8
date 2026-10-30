@@ -12,7 +12,8 @@ machine. It is a development tool: no package ships it. Use
 to start, stop and read it.
 .PP
 It reads copies of packets from one read\-only AF_PACKET socket (every interface, or those named in
-netwatch.conf, and the loopback) and records:
+netwatch.conf, and the loopback; interfaces without a link header, such as WireGuard and tailscale0, from
+their IP header) and records:
 .IP \(bu 2
 every DNS message (UDP and TCP port 53, mDNS, LLMNR): the question, the answers (A, AAAA, CNAME, HTTPS/SVCB,
 PTR, MX, TXT and the rest), the resolver, the process that asked, the delay. A query to a local stub such as
@@ -27,7 +28,7 @@ first ICMP and other protocols per destination, with the process id, name, full 
 tokens and keys masked), user, destination, the name that address was resolved from, and its scope
 (loopback, lan, multicast, wan). Connections open when it started are listed once as preexisting;
 .IP \(bu
-the server name in a TLS ClientHello (and in a QUIC v1 Initial when python3\-cryptography is installed), or
+the server name in a TLS ClientHello (and in a QUIC v1 Initial, which it decrypts itself), or
 that the ClientHello is encrypted (ECH); for plain HTTP, the request line and the Host header.
 .PP
 The process is found at capture time: the source port in /proc/net/{tcp,udp}{,6}, then the owner of the
@@ -47,6 +48,11 @@ Its only sockets are the capture socket and the control socket.
 The unit runs as root with only CAP_NET_RAW, CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH (to read other users'
 sockets and command lines in /proc), CAP_CHOWN and CAP_FOWNER (the group and mode of the log); no new
 privileges; a read\-only file system except the log directory; only AF_PACKET and AF_UNIX sockets.
+.SH IMPLEMENTATION
+A native program in Rust (devtools/netwatch/netwatchd in the carbonian repository), built for x86\-64 and for
+the Raspberry Pi 2 (armv7, Cortex\-A7). A packet that would make it fail is counted and logged as an
+.B error
+event at most once a minute; the daemon goes on.
 .SH FILES
 .TP
 .I /etc/systemd/system/carbonian\-netwatch.service

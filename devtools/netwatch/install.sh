@@ -18,12 +18,17 @@ if [ "${1:-}" = "--remove" ]; then
     exit 0
 fi
 
-# Debian packages used: python3 only. python3-cryptography (optional) lets it read the server name of QUIC.
-python3 -c 'import cryptography' 2>/dev/null || echo "note: python3-cryptography is not installed: QUIC (UDP 443) server names will be unknown"
+# The daemon is Rust (netwatchd/): built here when the binary is missing or older than its sources.
+# The command needs python3 only.
+BIN=netwatchd/target/release/carbonian-netwatchd
+if [ ! -x "$BIN" ] || [ -n "$(find netwatchd/src netwatchd/Cargo.toml netwatchd/Cargo.lock -newer "$BIN" 2>/dev/null | head -n1)" ]; then
+    command -v cargo >/dev/null || { echo "cargo is missing: install Rust (README.md, \"The daemon in Rust\")" >&2; exit 1; }
+    (cd netwatchd && cargo build --release --locked)
+fi
 
 $S install -d -m755 "$LIB"
 $S install -m644 netwatchlib.py "$LIB/netwatchlib.py"
-$S install -m755 carbonian-netwatchd "$LIB/carbonian-netwatchd"
+$S install -m755 "$BIN" "$LIB/carbonian-netwatchd"
 $S install -m755 carbonian-netwatch /usr/local/bin/carbonian-netwatch
 $S install -m644 carbonian-netwatch.service /etc/systemd/system/carbonian-netwatch.service
 $S install -d -m755 /etc/carbonian

@@ -48,11 +48,11 @@ A plain-HTTP request line can carry a query string; that is why the log is mode 
 ## Design
 
 ```
- AF_PACKET (read only, every interface + lo)
+ AF_PACKET (read only, every interface + lo; Ethernet, or raw IP on tun/WireGuard/Tailscale/PPP)
         |
- netwatchlib.parse_packet -> parse_dns / parse_client_hello / parse_http_request / parse_quic_initial
+ parse.rs: parse_packet | parse_raw_ip -> parse_dns / parse_client_hello / parse_http_request / parse_quic_initial
         |
- carbonian-netwatchd: tables (pending DNS queries, flows, UDP endpoints, address-to-name)
+ carbonian-netwatchd (Rust, netwatchd/): tables (pending DNS queries, flows, UDP endpoints, address-to-name)
         |  new TCP SYN / UDP endpoint / DNS query -> find the process at once:
         |  /proc/net/{tcp,udp}{,6} (source port -> socket inode, uid) -> /proc/*/fd (inode -> pid) -> /proc/PID
         v
@@ -71,9 +71,9 @@ A plain-HTTP request line can carry a query string; that is why the log is mode 
   daemon looks it up. Nothing is lost between polls: a 50 ms `nc` connection is found and named. The
   process lookup is done at capture time, from the source port, and later `tls` / `http` events reuse
   it through the flow.
-- It needs only Python 3 and its standard library. `python3-cryptography` (a Debian package, present on the
-  Dell) is optional: it lets the daemon decrypt a QUIC v1 Initial (its keys derive from the packet itself,
-  RFC 9001) to read the server name.
+- The daemon is one native binary (Rust, below); it decrypts a QUIC v1 Initial itself (its keys derive from
+  the packet, RFC 9001) to read the server name. The command `carbonian-netwatch` is Python 3, standard
+  library only.
 - tcpdump is not needed either, so nothing was installed for the capture.
 
 ### Loopback and the resolver stub
@@ -103,22 +103,69 @@ Printed at the end of every `report`; the list is `BLIND_SPOTS` in `netwatchlib.
 - HTTPS: only the server name, never the path or the query. Plain HTTP shows the request line.
 - DNS over HTTPS and over TLS (853) hide the names asked: a connection to 443/853 with no name is flagged
   `encrypted, name unknown` / `DNS over TLS`, never guessed. Encrypted ClientHello: flagged `ECH: name hidden`.
-- QUIC: the name only for v1 with python3-cryptography; otherwise `QUIC, name unknown`. A QUIC ClientHello
-  split over several packets is read when the SNI is in the first.
+- QUIC: the name only for v1; otherwise `QUIC, name unknown`. Only the CRYPTO frame at offset 0 of the first
+  packet is read, so a ClientHello that Chromium splits into several frames or packets often gives no name.
 - A name from DNS is a guess for shared addresses (marked `~`).
 - A socket that lives for microseconds (connect and close at once) or a process that exits at once may be
   `unresolved` (seen in the self-test: the event is kept, with no process). Datagrams sent and closed at once
   likewise. No event source in this kernel would do better without BPF.
 - Connections open before the start are one `preexisting` line each.
+- Interfaces without a link header (tun: WireGuard, `tailscale0`; PPP) are read from the IP header. With
+  Tailscale's DNS (100.100.100.100) the application's query is seen on `tailscale0` with its process, and
+  tailscaled's own query out as `forwarded`. The Python reference daemon does not read them.
 - Other network namespaces, VM and container stacks, or traffic that bypasses the host stack are not seen.
 - Capture buffer overflow drops packets (counted in `stats`).
 - IPv6 extension headers are skipped only in the usual cases; fragmented packets after the first are ignored.
 
+## The daemon in Rust (`netwatchd/`)
+
+The first Rust program of Carbonian, by docs/adr/0005 (a daemon that stays running and parses outside input)
+and 0006 (the current stable toolchain). The Python daemon, `carbonian-netwatchd` in this directory, is kept
+as the **reference**: it is not installed, and the differential test holds the Rust parsers to it.
+
+| | Python (reference) | Rust |
+|---|---|---|
+| live self-test on the Dell (29/10, Tailscale DNS on) | 13 of 16 | 16 of 16 |
+| resident memory during the self-test | 24.0 MB | 4.3 MB |
+| binary | script + python3 + python3-cryptography | 1.8 MB x86-64, 1.4 MB armv7, glibc 2.34 |
+
+Toolchain: Rust 1.99.1, edition 2024 (`rust-toolchain.toml`; rustup installs it), crates at their current
+releases pinned by `Cargo.lock`: libc, regex, and RustCrypto's aes, aes-gcm, hmac, sha2 (the QUIC Initial).
+Lints: clippy pedantic, no warning on x86-64 or armv7; every `unsafe` is in `src/sys.rs`.
+
+```
+cd devtools/netwatch/netwatchd
+cargo build --release --locked                                   # x86-64
+cargo build --release --locked --target armv7-unknown-linux-gnueabihf   # the Pi 2 (Cortex-A7)
+cargo test                                                       # unit + differential tests
+cargo test --target armv7-unknown-linux-gnueabihf                # the same, run under qemu-arm
+```
+
+- **The Pi 2** (port pi2): target `armv7-unknown-linux-gnueabihf` with `-C target-cpu=cortex-a7` (NEON,
+  VFPv4), linked by Debian's `gcc-arm-linux-gnueabihf`; `.cargo/config.toml` sets the linker and the qemu
+  runner (`qemu-user`, `libc6-dev-armhf-cross`). Nothing crosses the libc boundary with a `time_t` but
+  `localtime_r`, whose 32-bit symbol matches the libc crate's 32-bit `time_t`; timeouts go through poll and
+  std. The tests caught one 32-bit difference already (`tm_gmtoff` is i32 there). It has not run on the Pi
+  itself (the PC reaches it); arm64 and riscv64 pass `cargo check`.
+- **Differential test**: `tests/gen_vectors.py` makes about 22,000 inputs (the canned packets of
+  `../tests/test_parsers.py`, every truncation, byte mutations, random bytes, QUIC Initials encrypted with
+  python3-cryptography, addresses, command lines, durations, configurations) and asks `netwatchlib.py`;
+  `cargo test` checks the Rust answer to each (skipped when python3 is missing). All agree, on x86-64 and
+  under qemu-arm.
+- **Offline builds** (the factory): `cargo vendor` puts the crates beside the source; the PC decides how
+  the factory gets the toolchain (inbox/pc.md, 30/10).
+- A panic in the packet path (none known: every read is checked, a fuzz test feeds 20,000 random frames) is
+  caught, counted in `errors`, and written at most once a minute as `{"ev":"error","kind":"panic","at":FILE:LINE}`.
+- Differences from the reference: raw-IP interfaces are read; `tailscaled` counts as a resolver; the
+  `start` event says `"version":2,"impl":"rust"` and `status` answers `"impl":"rust"`. Every other event
+  has the same fields in the same order (checked on the live log of both).
+
 ## Tests
 
 ```
-python3 devtools/netwatch/tests/test_parsers.py     # canned packets: DNS, TLS SNI, HTTP, QUIC, malformed, fuzz
+python3 devtools/netwatch/tests/test_parsers.py     # the Python parsers: canned packets, malformed, fuzz
 python3 devtools/netwatch/tests/selftest.py [--apt] # live, on this machine: needs install.sh and sudo
+(cd devtools/netwatch/netwatchd && cargo test)      # the Rust daemon: unit tests and the differential test
 ```
 
 `selftest.py` starts the service, runs `dig`, `curl` (http and https), `getent`, a 50 ms `nc` connection, a
@@ -128,9 +175,10 @@ It needs `dnsutils` (dig) and `netcat-openbsd` (nc), not part of the monitor.
 
 ## Files
 
-`carbonian-netwatchd` (daemon), `carbonian-netwatch` (command), `netwatchlib.py` (parsers, config, /proc,
-log reading), `carbonian-netwatch.service`, `netwatch.conf`, `man/`, `tests/`, `install.sh`
+`netwatchd/` (the daemon, Rust), `carbonian-netwatch` (command), `netwatchlib.py` (the command's config and
+log reading; the reference parsers), `carbonian-netwatchd` (the Python reference daemon, not installed), `carbonian-netwatch.service`, `netwatch.conf`, `man/`, `tests/`, `install.sh`
 (`--remove` to undo; the log is kept), `BASELINE.md`.
 
 Not done: a `docs/configuration.md` row and `tweaks` schema (it is a dev tool, the PC decides); packaging;
-reading the TLS version of connections; Pi support was not tried (the Pi is frozen).
+reading the TLS version of connections; a run on the Pi itself (built and tested for it under qemu only);
+reassembling a QUIC ClientHello split into several CRYPTO frames.

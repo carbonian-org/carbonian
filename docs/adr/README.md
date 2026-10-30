@@ -31,3 +31,4 @@ What gets easier, what gets harder, what must now be true; what would make us re
 | [0003](0003-test-net-before-refactor.md) | The test net comes before splitting the shell | accepted |
 | [0004](0004-no-rust-rewrite.md) | No rewrite of the compositor in Rust; Rust for new isolated parts | proposed |
 | [0005](0005-language-for-new-code.md) | The language of new code is chosen by what the code is | accepted |
+| [0006](0006-rust-current-toolchain.md) | Rust is built with the current stable toolchain and current crates, for every port | accepted |

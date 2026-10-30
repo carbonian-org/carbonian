@@ -1,0 +1,38 @@
+# 0006: Rust is built with the current stable toolchain and current crates, for every port
+
+- Status: accepted
+- Date: 2026-10-30
+
+## Context
+The first Rust program (carbonian-netwatchd, by 0005) was started on Debian trixie's toolchain and crates,
+which 0005 named first ("Debian's `librust-*` first"). On 29/10 they were far behind upstream:
+
+| | trixie | current stable |
+|---|---|---|
+| rustc / cargo | 1.85.1 | 1.99.1 |
+| aes / aes-gcm / hmac / sha2 | 0.8 / 0.10 / 0.12 / 0.10 | 0.9 / 0.11 / 0.13 / 0.11 |
+| regex / libc | 1.11 / 0.2.169 | 1.13 / 0.2.191 |
+
+The user asked that Rust work not repeat the errors of earlier phases (old versions that later had to be
+backported by hand, as wlroots 0.20 was): the newest versions, language features and tooling, and the
+Raspberry Pi 2 kept in mind from the start.
+
+## Decision
+- A Rust program pins the current stable toolchain in its `rust-toolchain.toml` (rustup), with edition
+  2024, and its crates at their current releases in a committed `Cargo.lock`; builds are `--locked`. The
+  pin moves forward when a new stable is out and the program still passes its tests and lints.
+- It is built and tested for every port of factory/ports.conf it is meant for. For the Pi 2 that is
+  `armv7-unknown-linux-gnueabihf` with `-C target-cpu=cortex-a7`, linked by Debian's cross gcc, and its tests
+  run under qemu-arm on the build machine; arm64 and riscv64 at least pass `cargo check`.
+- No struct with a `time_t` or `timeval` crosses into libc where std or poll's milliseconds can do instead
+  (Debian armhf moved to a 64-bit `time_t`; the libc crate's default there is 32-bit).
+- clippy pedantic with no warning on x86-64 and on armv7 (a lint fix made on 64-bit can break 32-bit: it
+  happened once, `tm_gmtoff`); every `unsafe` in one module, each with a SAFETY note.
+- Offline builds (the factory) get the crates with `cargo vendor`, never from the network during the
+  build. This replaces 0005's "Debian's `librust-*` first".
+
+## Consequences
+The programs use what upstream supports now and their security fixes, and no Rust package waits for Debian.
+The factory needs a rustup toolchain per pin and the vendored crates beside each source; the Debian rule of
+building with Debian's own rustc and crates is not followed for now. Revisit when Carbonian packages go to
+Debian or are built by a third party, or if keeping several pins becomes a burden.
