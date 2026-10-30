@@ -54,6 +54,8 @@ if not was_active:
     atexit.register(run, "sudo", "systemctl", "stop", "carbonian-netwatch")
 run("sudo", "systemctl", "start", "carbonian-netwatch")
 time.sleep(1.5)
+if not os.access(LOG, os.R_OK | os.X_OK):
+    sys.exit("%s is not readable (root:adm 750): join the adm group or run the test with sudo" % LOG)
 check("service active", run("systemctl", "is-active", "carbonian-netwatch").stdout.strip() == "active")
 run("carbonian-netwatch", "mark", "selftest begin")
 t0 = time.time() - 0.5
