@@ -5,7 +5,7 @@
 #   j k / arrows  move     space or x  done     a  add (Taskwarrior syntax: "call Ana due:tomorrow +work")
 #   D  delete (asks)       v  the full VIT, if installed     r  refresh
 # Taskwarrior asks to create ~/.taskrc the first time: it is made quietly, with the 16-colour theme.
-import datetime, json, os, select, shutil, signal, subprocess, sys, termios, threading, tty
+import datetime, json, os, shutil, signal, subprocess, sys, termios, tty
 from carbonian import panelstate
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
@@ -136,12 +136,15 @@ def main():
             if once:
                 draw()
                 return
-            if not panelstate.shown('widgets'):   # nobody sees it: no task export, a look again in a second
-                select.select([sys.stdin], [], [], 1.0)
+            if not panelstate.shown('widgets'):   # nobody sees it: no task export, asleep until the widgets are shown
+                panelstate.wait('widgets', 5, [sys.stdin])
+                if panelstate.shown('widgets'):
+                    items = load()   # opened: the tasks as they are now
                 continue
             draw()
-            r, _, _ = select.select([sys.stdin], [], [], 5.0)
-            if not r:
+            if not panelstate.wait('widgets', 5, [sys.stdin]):   # no key in 5 s (or the panel changed): read the tasks again
+                items = load()
+                continue
                 items = load()
                 continue
             k = os.read(fd, 8).decode(errors="ignore")

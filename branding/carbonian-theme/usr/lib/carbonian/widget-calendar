@@ -2,18 +2,14 @@
 # A Carbonian widget: the month, today lit, the days with something planned in bold, and what comes
 # next (calcurse's appointments and events, 14 days). Only the terminal's ANSI colours, so the
 # palette decides them.   widget-calendar [--once]
-import calendar, datetime, os, re, shutil, signal, subprocess, sys, threading
+import calendar, datetime, os, re, shutil, signal, subprocess, sys
 from carbonian import panelstate
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"   # the accent, bold, grey, reset
 REV = "\033[7;35m"                                            # today: the accent, inverted
 DAYS = 14
-woke = threading.Event()
 resized = [False]
-def _winch(*a):
-    resized[0] = True
-    woke.set()
-signal.signal(signal.SIGWINCH, _winch)
+signal.signal(signal.SIGWINCH, lambda *a: resized.__setitem__(0, True))   # it also ends panelstate.wait()
 
 _prev = []
 def paint(lines, full=False):
@@ -113,13 +109,11 @@ def draw():
 def main():
     once = "--once" in sys.argv
     while True:
-        shown = once or panelstate.shown('widgets')
-        if shown:   # hidden, nothing is read or run: a look again in a second
+        if once or panelstate.shown('widgets'):   # hidden, nothing is read or run
             draw()
         if once:
             return
-        woke.wait(30 if shown else 1)
-        woke.clear()
+        panelstate.wait('widgets', 30)   # shown: a new look in 30 s; hidden: asleep until the widgets are shown
 
 if __name__ == "__main__":
     main()

@@ -2,16 +2,13 @@
 # A Carbonian widget: the machine at a glance, in a few lines and no graphs (the hardware monitor
 # is for that): the battery, the temperature, the disk, the memory, the uptime. Only the terminal's
 # ANSI colours, so the palette decides them.   widget-glance [--once]
-import glob, os, shutil, signal, sys, threading, time
+import glob, os, shutil, signal, sys, time
+from carbonian import panelstate
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"
 WARN, BAD = "\033[33m", "\033[31m"
-woke = threading.Event()
 resized = [False]
-def _winch(*a):
-    resized[0] = True
-    woke.set()
-signal.signal(signal.SIGWINCH, _winch)
+signal.signal(signal.SIGWINCH, lambda *a: resized.__setitem__(0, True))   # it also ends panelstate.wait()
 
 _prev = []
 def paint(lines, full=False):
@@ -111,11 +108,11 @@ def draw():
 def main():
     once = "--once" in sys.argv
     while True:
-        draw()
+        if once or panelstate.shown('widgets'):   # hidden, nothing is read
+            draw()
         if once:
             return
-        woke.wait(5)
-        woke.clear()
+        panelstate.wait('widgets', 5)   # shown: a new look in 5 s; hidden: asleep until the widgets are shown
 
 if __name__ == "__main__":
     main()

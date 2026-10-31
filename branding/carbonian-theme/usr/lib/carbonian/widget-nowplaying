@@ -2,7 +2,7 @@
 # A Carbonian widget: what plays now (any MPRIS player: Spotatui, a browser, mpv), its progress, and
 # the keys: space play/pause, n next, p previous (when the pane has the keyboard). Only the
 # terminal's ANSI colours, so the palette decides them.   widget-nowplaying [--once]
-import json, os, select, shutil, signal, subprocess, sys, termios, threading, tty
+import json, os, shutil, signal, subprocess, sys, termios, tty
 from carbonian import panelstate
 
 A, B, D, R = "\033[35m", "\033[1m", "\033[90m", "\033[0m"
@@ -105,13 +105,12 @@ def main():
     sys.stdout.write("\033[?25l")
     try:
         while True:
-            if not panelstate.shown('widgets'):   # nobody sees it: no D-Bus questions, a look again in a second
-                select.select([sys.stdin], [], [], 1.0)
+            if not panelstate.shown('widgets'):   # nobody sees it: no D-Bus questions, asleep until the widgets are shown
+                panelstate.wait('widgets', 1, [sys.stdin])
                 continue
             cur = pick()
             draw(cur)
-            r, _, _ = select.select([sys.stdin], [], [], 1.0)
-            if r:
+            if panelstate.wait('widgets', 1, [sys.stdin]):   # shown: the progress bar moves every second
                 k = os.read(fd, 8).decode(errors="ignore")
                 if " " in k:
                     command(cur, "PlayPause")
