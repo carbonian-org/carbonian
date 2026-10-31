@@ -84,7 +84,8 @@ if [ $DRY = 1 ]; then
 	echo "doctor (not tracked): $(DOCTOR_SKIP=nas DOCTOR_NOFETCH=1 timeout 300 "$F/doctor.sh" | grep -E '^FAIL ' | tr '\n' ' ')"
 	DOUT=/dev/null
 else
-	dskip=nas; [ -n "$(find $S/doctor.nas-stamp -mmin -60 2>/dev/null)" ] || { dskip=; touch $S/doctor.nas-stamp; }
+	# the NAS and the X11 closure (x11-closure.sh, a minute of apt) once an hour
+	dskip="nas x11"; [ -n "$(find $S/doctor.nas-stamp -mmin -60 2>/dev/null)" ] || { dskip=; touch $S/doctor.nas-stamp; }
 	DOCTOR_SKIP="$dskip" DOCTOR_NOFETCH=1 DOCTOR_STRICT_HEAD=1 timeout 300 "$F/doctor.sh" --track > $S/doctor.out 2>&1
 	echo "doctor: $(grep -c '^ok ' $S/doctor.out) ok, $(grep -c '^FAIL ' $S/doctor.out) failing"
 	grep -E '^(FAIL |doctor: )' $S/doctor.out | sed 's/^FAIL /doctor: FAIL /'

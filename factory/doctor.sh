@@ -10,7 +10,9 @@
 # carbonian-nas, BatchMode), key (every SignWith key of reprepro has its secret key and can sign;
 # nothing secret is printed), synclog (the same FAIL/WARN item in several recent sync runs), rust
 # (rustup, every toolchain the carbonian clone's rust-toolchain.toml files pin, with the Rust target
-# of every port of factory/ports.conf).
+# of every port of factory/ports.conf), x11:<port> (factory/x11-closure.sh: a fresh install of the
+# carbonian-* packages pulls no X11 package that factory/x11-allow.conf does not list; the sync runs it
+# once an hour, with the NAS check).
 #
 # doctor.sh --track also keeps a count of consecutive failures per check in
 # $DOCTOR_STATE and, at the 3rd failure in a row, appends ONE entry to the control repository's
@@ -175,8 +177,17 @@ check_rust() {
 	[ -z "$miss" ] && ok rust || bad rust "missing toolchains or targets:$miss (factory/rebuild.sh installs them)"
 }
 
+check_x11() {
+	local p any=0
+	for p in $(ports); do skipped "x11:$p" || any=1; done   # one counter per port, kept while skipped
+	[ $any = 1 ] || return
+	local out
+	out=$(timeout 240 "$(dirname "$(readlink -f "$0")")/x11-closure.sh" --check $(for p in $(ports); do case "$SKIP" in *" x11 "*|*" x11:$p "*) ;; *) echo "$p" ;; esac; done) 2>&1)
+	grep -E '^(ok|FAIL) x11:' <<< "$out" || bad x11 "x11-closure.sh gave no answer (timeout?): $(tail -1 <<< "$out")"
+}
+
 run_checks() {
-	check_tools; check_chroots; check_clones; check_disk; check_http; check_nas; check_key; check_synclog; check_rust
+	check_tools; check_chroots; check_clones; check_disk; check_http; check_nas; check_key; check_synclog; check_rust; check_x11
 }
 
 # --track: counters, and the inbox entry at the threshold
