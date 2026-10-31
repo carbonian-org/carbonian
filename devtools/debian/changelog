@@ -1,3 +1,10 @@
+carbonian-devtools (0.6.3) unstable; urgency=medium
+
+  * carbonian-dev-restart: end the session and restart the login typer from a system unit
+    (systemd-run); from a shell in the session's scope the typer was never restarted.
+
+ -- Carbonian Build <carbonian@localhost>  Sat, 31 Oct 2026 00:08:06 -0300
+
 carbonian-devtools (0.6.2) unstable; urgency=medium
 
   * Manual pages (man) for the programs and conf files of this package, installed with install_man.

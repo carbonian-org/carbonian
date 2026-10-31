@@ -8,6 +8,10 @@ uid=$(id -u)
 sid=$(loginctl list-sessions --no-legend | awk -v u="$uid" '$2 == u && $4 == "seat0" && $6 == "user" { print $1; exit }')
 [ -n "$sid" ] || { echo "no graphical session of this user"; exit 1; }
 [ -f /etc/carbonian/autologin-test ] || { echo "autologin is off: run carbonian-autologin-test on $(id -un)"; exit 1; }
-# detached: the shell this runs in may be a child of the session being ended
-setsid -f sh -c "loginctl terminate-session $sid; sudo systemctl restart --no-block carbonian-autologin-test.service" >/dev/null 2>&1
+# A system unit runs the pair: a shell started from here (even with setsid) stays in the session's
+# scope, so ending the session killed it before the typer was restarted, and the machine stayed at
+# the login screen. systemd-run puts both steps outside the session.
+sudo systemd-run --quiet --no-block --collect --unit="carbonian-dev-restart-$sid" \
+	sh -c "loginctl terminate-session $sid; sleep 1; systemctl restart carbonian-autologin-test.service" >/dev/null 2>&1 \
+	|| { echo "could not start the restart (sudo systemd-run)"; exit 1; }
 echo "restarting session $sid; the login is typed once the login screen is up"
