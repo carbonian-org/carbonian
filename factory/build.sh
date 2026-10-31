@@ -10,6 +10,9 @@
 #              --publish includes the <version>_<arch>.debs (no dbgsym) and, for archall ports, the
 #              <version>_all.debs: the pool's file when the archive already has one of that name
 #              (another port published it first), else the one just built.
+#              A patched source can override the port's archall: packaging patches/<source>/ARCHALL
+#              (yes|no). "no" for a source whose arch-all half only makes documentation (r-base's
+#              TeX manuals, matplotlib's Sphinx) and that no binary needs at the same version.
 #   queue-one  the Pi's armhf factory: the dsc must already be staged in /srv/build/src/<source>/
 #              (sync.sh's stage_src); its build-deps go into the local mirror (mirror-add-bd.sh),
 #              then queue-one.sh (patches, binNMU +carbonian, emulated fallback). Log:
@@ -25,6 +28,10 @@ pub=0; [ "${1:-}" = --publish ] && { pub=1; shift; }
 pv=$(port_vars "$1") || die "no port $1 in $PORTS_CONF"; eval "$pv"
 dsc=$(readlink -f "$2"); [ -f "$dsc" ] || die "no such dsc: $2"
 s=$(awk '/^Source:/{print $2; exit}' "$dsc"); v=$(awk '/^Version:/{print $2; exit}' "$dsc"); uv=${v#*:}
+case $v in *+carbonian*)   # a patched source (apply-patches.sh): its ARCHALL wins over the port's
+	aao=$(cat "$CARBONIAN_SRC/packaging/patches/$s/ARCHALL" 2>/dev/null || true)
+	case $aao in yes|no) P_ARCHALL=$aao ;; esac ;;
+esac
 listv() { reprepro -b $R --list-format '${version}\n' list "$1" "$2" | head -1; }
 # The source next to the binaries. Another port may have put a source of the same name in the pool
 # (the pi2 sync, or a dpkg-source run whose tarball differs only in its compression bytes): that one
