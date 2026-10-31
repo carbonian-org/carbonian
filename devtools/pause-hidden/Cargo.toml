@@ -1,0 +1,28 @@
+[package]
+name = "carbonian-pause-hidden"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Stops a program (SIGSTOP) while its Carbonian panel is not on screen, and lets it go on when it is"
+license = "GPL-3.0-or-later"
+publish = false
+
+# No dependencies: the few libc calls (signalfd, poll, kill, prctl) are declared in main.rs, so nothing is vendored and
+# every port builds it with the toolchain alone.
+[dependencies]
+
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

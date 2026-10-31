@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Tests carbonian-theme's pause-hidden against a fake compositor socket: the command runs while the panel is shown, is stopped (state T) while it is hidden, runs again when
-shown, ends with the wrapper (SIGKILL of the wrapper takes it along; SIGTERM too, even stopped) and its exit status is passed on. Usage: test.py [PATH-TO-pause-hidden [legacy]]"""
+"""Tests carbonian-pause-hidden (carbonian-theme's /usr/lib/carbonian/pause-hidden; a Python script until theme 122, Rust since) against a fake compositor socket: the command runs while the panel is shown, is stopped (state T) while it is hidden, runs again when
+shown, ends with the wrapper (SIGKILL of the wrapper takes it along; SIGTERM too, even stopped) and its exit status is passed on. Usage: test.py [PATH-TO-pause-hidden [legacy]]; a Python script given as the path runs under this Python"""
 import os, signal, socket, subprocess, sys, tempfile, threading, time
-WRAP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'branding', 'carbonian-theme', 'usr', 'lib', 'carbonian', 'pause-hidden')
+HERE = os.path.dirname(os.path.abspath(__file__))
+# default: cargo's build here (cargo build --release), else the installed one
+BUILT = os.path.join(HERE, 'target', 'release', 'carbonian-pause-hidden')
+WRAP = sys.argv[1] if len(sys.argv) > 1 else BUILT if os.path.exists(BUILT) else '/usr/bin/carbonian-pause-hidden'
 LEGACY = 'legacy' in sys.argv[2:]   # a shell older than 0.24.64: `watch` is an error, `state` is polled
+# a script runs under this Python (PYTHONPATH: the repository's python3-carbonian); a binary (carbonian-pause-hidden) by itself
+RUN = [sys.executable, WRAP] if b'python' in open(WRAP, 'rb').readline() else [WRAP]
 LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'branding', 'python3-carbonian', 'usr', 'lib', 'python3', 'dist-packages')
 work = tempfile.mkdtemp(prefix='pause-hidden.')
 sock = os.path.join(work, 'shell.sock')
@@ -41,7 +46,7 @@ def stat(pid):
 def child_of(pid):
     kids = subprocess.run(['pgrep', '-P', str(pid)], capture_output=True, text=True).stdout.split()
     return int(kids[0]) if kids else None
-p = subprocess.Popen([sys.executable, WRAP, 'widgets', 'sh', '-c', 'while :; do echo x; sleep 0.05; done >> %s' % out], env=env)
+p = subprocess.Popen([*RUN, 'widgets', 'sh', '-c', 'while :; do echo x; sleep 0.05; done >> %s' % out], env=env)
 time.sleep(5)
 kid = child_of(p.pid)
 a = size(); time.sleep(1.5); check('runs while the panel is shown', size() > a)
@@ -55,13 +60,13 @@ check('hidden again: stopped', stat(kid) == 'T')
 p.terminate(); p.wait(timeout=5); time.sleep(0.5)
 check('SIGTERM of the wrapper ends a STOPPED command too', stat(kid) is None)
 # the wrapper killed hard takes the command along
-p = subprocess.Popen([sys.executable, WRAP, 'widgets', 'sleep', '60'], env=env); time.sleep(2); kid = child_of(p.pid)
+p = subprocess.Popen([*RUN, 'widgets', 'sleep', '60'], env=env); time.sleep(2); kid = child_of(p.pid)
 p.kill(); p.wait(); time.sleep(0.7)
 check('SIGKILL of the wrapper takes the command along', stat(kid) is None)
-r = subprocess.run([sys.executable, WRAP, 'widgets', 'sh', '-c', 'exit 7'], env=env)
+r = subprocess.run([*RUN, 'widgets', 'sh', '-c', 'exit 7'], env=env)
 check('the exit status is passed on', r.returncode == 7)
 state['text'] = b''     # no answer from the compositor: counts as shown
-p = subprocess.Popen([sys.executable, WRAP, 'widgets', 'sleep', '60'], env=env); time.sleep(6); kid = child_of(p.pid)
+p = subprocess.Popen([*RUN, 'widgets', 'sleep', '60'], env=env); time.sleep(6); kid = child_of(p.pid)
 check('no answer from the compositor counts as shown', stat(kid) != 'T')
 p.terminate(); p.wait(timeout=5)
 srv.close()
