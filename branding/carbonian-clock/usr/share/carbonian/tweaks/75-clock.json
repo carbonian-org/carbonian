@@ -1,0 +1,17 @@
+{
+  "title": "Clock",
+  "file": "clock.conf",
+  "applies": "the next time the widgets open",
+  "items": [
+    {"key": "format", "type": "choice", "values": ["24h", "12h"], "default": "24h",
+     "desc": "24 hours, or 12 with am and pm"},
+    {"key": "seconds", "type": "choice", "values": ["no", "yes"], "default": "no",
+     "desc": "the seconds too (it then wakes once a second while the widgets are open)"},
+    {"key": "date", "type": "choice", "values": ["yes", "no"], "default": "yes",
+     "desc": "the date under the digits, when the pane has room for it"},
+    {"key": "size", "type": "choice", "values": ["auto", "large", "small", "text"], "default": "auto",
+     "desc": "auto: the largest that fits the pane; large and small fall back to a smaller one when they do not fit"},
+    {"key": "color", "type": "choice", "values": ["accent", "default", "red", "green", "yellow", "blue", "magenta", "cyan", "white"], "default": "accent",
+     "desc": "the digits' colour, from the palette; accent follows it"}
+  ]
+}

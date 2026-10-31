@@ -1,0 +1,13 @@
+Package: carbonian-clock
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: utils
+Priority: optional
+Description: Big-digit clock for the Carbonian widgets, in Rust
+ carbonian-clock draws the time in large block digits, centred in its terminal pane and
+ sized to it, in the palette's accent colour, with the date in the locale's words under
+ it. It writes only when the time it shows changes, on one timer, and while the widgets
+ panel is hidden it sleeps on the compositor's watch socket with no timer at all. The
+ settings are in /etc/carbonian/clock.conf and ~/.config/carbonian/clock.conf: 24 or
+ 12 hours, seconds, the date and its format, the size and the colour.

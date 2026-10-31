@@ -1,0 +1,74 @@
+.TH CLOCK.CONF 5 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+clock.conf \- the widgets' big clock
+.SH DESCRIPTION
+One \fBkey value\fR per line; \fB#\fR starts a comment.
+/etc/carbonian/clock.conf is read first, then ~/.config/carbonian/clock.conf, which wins, then the
+\fB\-\-key value\fR options on the command line of
+.BR carbonian\-clock (1),
+which win over both (the "time" slot of
+.BR widgets.conf (5)
+can set them there).
+The clock reads the files when it starts and again each time the widgets panel opens, so a change shows
+the next time the widgets are opened.
+The shipped file lists every key with its default, commented.
+A bad value is ignored, never fatal.
+.SH KEYS
+What it shows:
+.TP
+.B format 24h
+\fB24h\fR (21:07) or \fB12h\fR (9:07, with the locale's am or pm beside the digits).
+.TP
+.B seconds no
+\fByes\fR shows the seconds too; the clock then wakes once a second while its panel is on screen
+(once a minute otherwise, and never while the panel is hidden).
+.TP
+.B date yes
+The date under the digits, when the pane has room for it.
+.TP
+.B date\-format %a %\-d %b
+The date's
+.BR strftime (3)
+format, in the language of LC_TIME ("sáb 31 out" in pt_BR, "Sat 31 Oct" in English).
+The rest of the line is the format: \fBdate\-format %A, %\-d de %B\fR.
+.PP
+How it looks:
+.TP
+.B size auto
+\fBauto\fR is the largest that fits the pane: the digits twice their size (10 rows), the large digits (5 rows),
+the small ones (3 rows), or the plain time.
+\fBlarge\fR, \fBsmall\fR and \fBtext\fR choose one, and fall back to a smaller one when it does not fit.
+.TP
+.B color accent
+The digits' colour, one of the terminal's 16, so that the palette decides it and
+.B carbonian\-palette set
+recolours the clock at once: \fBaccent\fR (ANSI magenta, the accent of every Carbonian palette),
+\fBdefault\fR (the foreground), \fBblack\fR, \fBred\fR, \fBgreen\fR, \fByellow\fR, \fBblue\fR, \fBmagenta\fR,
+\fBcyan\fR, \fBwhite\fR, or \fBansi N\fR (0 to 15).
+.SH FILES
+.I /etc/carbonian/clock.conf
+.br
+.I ~/.config/carbonian/clock.conf
+.SH EXAMPLES
+A 12\-hour clock with seconds and the weekday in full:
+.PP
+.nf
+.RS
+format 12h
+seconds yes
+date\-format %A %\-d
+.RE
+.fi
+.PP
+The same for one clock only, in widgets.conf:
+.PP
+.nf
+.RS
+time 20% /usr/bin/carbonian\-clock \-\-panel widgets \-\-format 12h \-\-seconds yes
+.RE
+.fi
+.SH SEE ALSO
+.BR carbonian\-clock (1),
+.BR widgets.conf (5),
+.BR strftime (3),
+.BR carbonian (7)

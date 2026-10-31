@@ -1,0 +1,88 @@
+.TH CARBONIAN\-CLOCK 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-clock \- a big\-digit clock for a terminal pane
+.SH SYNOPSIS
+.B carbonian\-clock
+.RB [ \-\-once ]
+.RB [ \-\-panel
+.IR NAME ]
+.RB [ \-\-format
+.BR 24h | 12h ]
+.RB [ \-\-seconds
+.BR yes | no ]
+.RB [ \-\-date
+.BR yes | no ]
+.RB [ \-\-date\-format
+.IR FORMAT ]
+.RB [ \-\-size
+.BR auto | large | small | text ]
+.RB [ \-\-color
+.IR COLOUR ]
+.SH DESCRIPTION
+The "time" widget of the widgets panel
+.RB ( widgets.conf (5)):
+the time in large digits drawn with block characters, centred in the terminal and as large as it fits,
+with the date under it, in the locale's words, when there is room.
+The digits are in one of the terminal's 16 colours (the palette's accent, ANSI magenta, by default), so a
+.B carbonian\-palette set
+recolours them without a redraw.
+A change of the terminal's size (SIGWINCH) draws them again at the new size.
+Keys typed into its pane are read and dropped.
+.PP
+It writes to the terminal only when the text it shows changes: one timer on the wall clock wakes it at the
+next minute (or second, with seconds on), so a suspend or a change of the clock cannot leave it late.
+With
+.B \-\-panel
+.I NAME
+it keeps the compositor's
+.B watch
+connection open
+.RB ( carbonian\-ctl (1)):
+while that panel is hidden the timer is off and nothing wakes it, and the moment the panel opens it draws the
+time and reads its settings again.
+Without the compositor's socket, or with a shell older than
+.BR watch ,
+it keeps its timer alone.
+A change of /etc/localtime is seen when the panel opens.
+.SH OPTIONS
+.TP
+.B \-\-once
+Print one frame for the terminal's size (COLUMNS and LINES when standard output is not a terminal) and exit,
+in colour only on a terminal.
+.TP
+.BI \-\-panel " NAME"
+The compositor's panel the clock is in
+.RB ( widgets ):
+it sleeps while that panel is hidden.
+Without it the clock keeps its timer.
+.TP
+.BI \-\- KEY " VALUE"
+A key of
+.BR clock.conf (5),
+which wins over its files: \fB\-\-format\fR, \fB\-\-seconds\fR, \fB\-\-date\fR, \fB\-\-date\-format\fR,
+\fB\-\-size\fR, \fB\-\-color\fR (also written \fB\-\-key=value\fR).
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SHELL_SOCK
+The compositor's control socket (default
+.IR $XDG_RUNTIME_DIR/carbonian\-shell.sock ).
+.TP
+.BR TZ ", " LC_TIME
+The time zone and the language of the date, as for any program.
+.TP
+.B CARBONIAN_CLOCK_NOW
+With \fB\-\-once\fR, the time to show, in seconds since 1970 (for tests).
+.SH FILES
+.I /etc/carbonian/clock.conf
+.br
+.I ~/.config/carbonian/clock.conf
+.SH EXAMPLES
+.nf
+time 20% /usr/bin/carbonian\-clock \-\-panel widgets
+carbonian\-clock \-\-once \-\-seconds yes
+.fi
+.SH SEE ALSO
+.BR clock.conf (5),
+.BR widgets.conf (5),
+.BR carbonian\-ctl (1),
+.BR carbonian (7)
