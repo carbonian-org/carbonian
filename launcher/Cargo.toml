@@ -1,0 +1,36 @@
+[package]
+name = "carbonian-launcher"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian's launcher picker: the apps and commands, fuzzy matched with nucleo, in the launcher panel"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Vendored (vendor/, .cargo/config.toml) for the factory's offline build: `cargo vendor --locked vendor`
+# after any change here. nucleo-matcher without unicode-segmentation (graphemes; the names are matched by
+# character) keeps the vendored tree to two crates; the C calls are declared in src/sys.rs instead of
+# vendoring the libc crate.
+[dependencies]
+nucleo-matcher = { version = "0.3", default-features = false, features = ["unicode-normalization", "unicode-casefold"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_possible_wrap = "allow"
+must_use_candidate = "allow"
+missing_panics_doc = "allow"
+many_single_char_names = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

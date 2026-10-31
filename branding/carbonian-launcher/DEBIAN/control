@@ -1,0 +1,14 @@
+Package: carbonian-launcher
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Recommends: qalc, wl-clipboard, xdg-utils
+Section: x11
+Priority: optional
+Description: the picker of Carbonian's launcher, in Rust
+ carbonian-launcher is what the launcher panel (Super+Space) shows: the applications
+ and the commands of the PATH, fuzzy matched as you type with nucleo (the Helix
+ editor's matcher, fzf's syntax), sums answered by qalc, web searches and paths. It
+ replaces fzf there: it starts in a few milliseconds, keeps its list between openings
+ and costs nothing while the panel is hidden (no timer: it waits on the terminal and
+ on the compositor's watch stream). carbonian-launch runs it.

@@ -1,0 +1,165 @@
+.TH CARBONIAN-LAUNCHER 1 "October 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-launcher \- the picker of the Carbonian launcher
+.SH SYNOPSIS
+.B carbonian\-launcher
+.br
+.B carbonian\-launcher \-\-list
+.br
+.B carbonian\-launcher \-\-rank
+.I QUERY
+.RI [ N ]
+.br
+.B carbonian\-launcher \-\-bench
+.I QUERY
+.SH DESCRIPTION
+.B carbonian\-launcher
+is what the launcher panel (Super+Space or Ctrl+Alt+Space) shows: the applications and the commands,
+fuzzy matched as you type.
+.BR carbonian\-launch (1)
+runs it in the panel's tmux session
+.BR launcher ;
+it is not meant to be started by hand.
+.PP
+It lists the applications of the .desktop files (their Name, each with a Nerd Font glyph by its icon or
+category; NoDisplay and Hidden ones left out) and then the commands of the PATH: the executable files of
+its directories and of /usr/games, never a directory, nothing from an sbin directory (daemons), and not
+the names that
+.BR launcher.conf (5)
+hides.
+.PP
+The query is matched with nucleo, the matcher of the Helix editor, in fzf's syntax: the words in any
+order, each must match;
+.BI ' word
+matches it exactly,
+.BI ^ word
+at the start of the name,
+.IB word $
+at its end,
+.BI ! word
+leaves out what matches it.
+Case counts only when the query has an upper\-case letter, and plain Latin letters match accented ones.
+The best match comes first; between equal scores the name typed whole, then the shorter name, then the
+list's order (applications before commands).
+.SS What Enter does
+.TP
+an application or a command
+It starts in a new pane of the space on screen, beside the active pane when that is wide, else below
+(a graphical application docks into it), through
+.BR "carbonian\-dgpu auto" .
+.TP
+a sum, such as \fB2+2\fR or \fB20% of 80\fR
+.BR qalc (1)
+answers as you type (in the background: typing never waits for it), in the header line.
+When nothing in the list matches, Enter copies the answer to the clipboard
+.RB ( wl\-copy (1)).
+.TP
+.BI = sum
+Copies the answer even when something matches.
+.TP
+.BI ? words
+Searches the web for them in the browser (the URL of
+.BR CARBONIAN_SEARCH ).
+.TP
+.BI > line
+Runs the line as typed, in a new pane.
+.TP
+a path, \fB/...\fR or \fB~/...\fR
+An executable file runs, any other file or directory opens
+.RB ( xdg\-open (1));
+the header says which.
+.TP
+anything else, when nothing matches
+Searches the web for it.
+.PP
+Then the panel closes.
+Closing it clears the query.
+.SH KEYS
+The keys are fzf's.
+.TP
+.B Enter
+What the selected line, or the query, says (above). A double click on a line does the same.
+.TP
+.B Tab
+Takes the query as typed: its answer when it is a sum, a web search otherwise.
+.TP
+.BR Esc ", " Ctrl+C ", " Ctrl+G ", " Ctrl+Q
+Close the panel.
+.TP
+.BR Up ", " Ctrl+K ", " Ctrl+P ", " Down ", " Ctrl+J ", " Ctrl+N ", " "Page Up" ", " "Page Down" ", the wheel"
+Move the selection.
+.TP
+.BR Left ", " Right ", " Ctrl+B ", " Ctrl+F ", " Home ", " End ", " Ctrl+A ", " Ctrl+E ", " Alt+B ", " Alt+F
+Move in the query.
+.TP
+.BR Backspace ", " Delete ", " Ctrl+D ", " Ctrl+U ", " Ctrl+W ", " Alt+D ", " Alt+Backspace ", " Ctrl+Y
+Delete a character, the line before the cursor, a word; Ctrl+Y puts back what was deleted.
+Ctrl+D on an empty query closes the panel.
+.SH LOOKS
+The rows are fzf's with Carbonian's colours: the header (the hint
+.BR "apps, commands \(md =sum \(md ?web \(md >run" ,
+or a sum's answer) in colour 8, the prompt, then the list; the selected row has the pointer (a left half block) in colour 13 and its text bold in colour 15, the others are in colour 7; the matched letters are in
+colour 5 (13 on the selected row).
+They are the terminal's 16 colours, so the palette
+.RB ( carbonian\-palette (1))
+applies to it as to every panel.
+.SH IDLE
+It runs for the whole session and costs nothing while the panel is hidden: it waits on the terminal and
+on the compositor's
+.B watch
+stream
+.RB ( carbonian\-ctl (1)),
+which sends a line only when a panel opens or closes, with no timer.
+When the panel closes it draws the fresh list, so the next opening shows it at once.
+The list is read once; at each opening only the directories and the launcher.conf files are looked at
+again (one stat each), and only a directory that changed is read again.
+When the compositor restarts it connects again.
+.SH OPTIONS
+.TP
+.B \-\-list
+Print the list, one line per entry:
+.BR app " or " cmd ,
+the glyph and the name, how it starts (tab\-separated).
+.TP
+.BI \-\-rank " QUERY" " \fR[\fPN\fR]\fP"
+Print the names of the best
+.I N
+matches (20).
+.TP
+.BI \-\-bench " QUERY"
+Time the list's reading and the ranking of each letter of
+.IR QUERY .
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SEARCH
+The search URL that the words are added to, as %XX where a URL needs it. Default
+.IR https://duckduckgo.com/?q= .
+.TP
+.B CARBONIAN_SHELL_SOCK
+The compositor's control socket; default
+.IR $XDG_RUNTIME_DIR/carbonian\-shell.sock .
+.TP
+.B CARBONIAN_LAUNCHER_LOG
+A file to append timings to (the opening, each key to its frame).
+.SH FILES
+.I /etc/carbonian/launcher.conf
+.br
+.I ~/.config/carbonian/launcher.conf
+.PP
+The applications:
+.IR ~/.local/share/applications ,
+.IR /usr/local/share/applications ,
+.IR /usr/share/applications ;
+for one name, the first directory's wins.
+.SH EXAMPLES
+How a query ranks:
+.PP
+.EX
+carbonian\-launcher \-\-rank cd 5
+.EE
+.SH SEE ALSO
+.BR carbonian\-launch (1),
+.BR launcher.conf (5),
+.BR carbonian\-dgpu (1),
+.BR carbonian\-ctl (1),
+.BR carbonian (7)
