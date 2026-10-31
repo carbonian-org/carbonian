@@ -36,7 +36,8 @@ published() {   # published <package> <version>: already in the port's suite?
 
 # Architecture: all, shared (the other suites list them under their own architecture only, so
 # "reprepro copy" does not see them: include the same files)
-ALL=$(for c in $D/*/DEBIAN/control; do awk '/^Architecture: all$/{f=1} END{exit !f}' $c && basename $(dirname $(dirname $c)); done)
+# (an "if", not "&&": with the last package not arch-all, the loop's status would stop set -e here)
+ALL=$(for c in $D/*/DEBIAN/control; do if awk '/^Architecture: all$/{f=1} END{exit !f}' $c; then basename $(dirname $(dirname $c)); fi; done)
 for P in $ALL foot-terminfo foot-themes foot-extra-terminfo; do
   V=$(reprepro -b $REPO --list-format '${version}' list $ALLSUITE $P | head -1)
   [ -n "$V" ] || continue
