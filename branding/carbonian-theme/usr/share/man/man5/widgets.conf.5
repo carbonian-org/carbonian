@@ -48,8 +48,16 @@ The machine at a glance: battery, temperature, disk, memory, uptime.
 .B widget\-notes
 A page of notes: ~/.local/share/carbonian/notes.md in neovim (or $EDITOR).
 .TP
+.B carbonian\-clock \-\-panel widgets
+The time in large digits with the date under it, in the palette's accent
+.RB ( carbonian\-clock (1),
+in /usr/bin; its settings are in
+.BR clock.conf (5)).
+It draws once a minute while the widgets are open, and sleeps while they are hidden.
+.TP
 .B widget\-clock
-tmux's big clock.
+tmux's big clock (clock mode), the time slot's widget before carbonian\-clock:
+widgets.conf has its line, commented.
 .TP
 .B widget\-weather
 The weather from wttr.in for the place named in ~/.config/carbonian/weather, refreshed every 30 minutes.
@@ -80,6 +88,7 @@ column 50%
 system    100% carbonian\-sysmon
 .fi
 .SH SEE ALSO
+.BR clock.conf (5),
 .BR carbonian\-widgets (1),
 .BR drawer.conf (5),
 .BR sysmon.conf (5)
