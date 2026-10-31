@@ -1,12 +1,12 @@
 Package: carbonian-dev-tools
-Version: 13.0+carbonian5
+Version: 13.0+carbonian6
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-survey, grim, wl-clipboard, swaylock, wlrctl, wayland-utils, wev, libinput-tools, evtest,
  python3-evdev, pciutils, usbutils, lshw, dmidecode, alsa-utils,
  rfkill, iw, smartmontools, strace, lsof, tcpdump, carbonian-devtools
-Recommends: mesa-utils, vulkan-tools, mesa-vulkan-drivers, nvme-cli, pipewire-bin, openssh-server, stress-ng, sysstat,
- ffmpeg, vainfo, intel-media-va-driver
+Recommends: vulkan-tools, mesa-vulkan-drivers, nvme-cli, pipewire-bin, openssh-server, stress-ng, sysstat,
+ intel-media-va-driver
 Section: devel
 Priority: optional
 Description: Carbonian's test and diagnostic tools, all at once
@@ -14,7 +14,11 @@ Description: Carbonian's test and diagnostic tools, all at once
  install: carbonian-survey (carbonian-hwcheck, the test battery), screen capture and clipboard
  (grim, wl-clipboard), the lock the battery undoes (swaylock), window and protocol inspection
  (wlrctl, wayland-info, wev), input (libinput, evtest, python3-evdev), and the hardware (pciutils,
- usbutils, lshw, dmidecode, mesa-utils, vulkan-tools, alsa-utils, pipewire, rfkill, iw, nvme-cli,
+ usbutils, lshw, dmidecode, vulkan-tools, alsa-utils, pipewire, rfkill, iw, nvme-cli,
  smartmontools), plus strace, lsof and tcpdump, and carbonian-devtools (carbonian-dev-restart, the
  autologin typer, carbonian-cast). Recommends an SSH server (to test a machine from
  another one: it listens as soon as it is installed), stress-ng and sysstat. Not part of the default system.
+ .
+ Nothing here brings the X client libraries (Carbonian is Wayland only): mesa-utils (glxinfo, and
+ eglinfo, which links libGL and libX11), vainfo (libva-x11) and ffmpeg (x11grab, SDL) are left out;
+ the screen recorder's devtools/rec/install.sh installs ffmpeg and vainfo when it is set up.
