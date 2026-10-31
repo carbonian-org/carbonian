@@ -12,8 +12,16 @@ fzf (Go) woke about 50 times a second in the hidden panel, all session long, and
 each choice. This program stays, and while the panel is hidden it is blocked in poll(2) on the terminal and
 on the compositor's `watch` stream (`carbonian-ctl watch`: a line only when a panel opens or closes), with
 no timer: no wakeup at all. It draws the fresh list as the panel closes, so the panel opens on it at once,
-and at an opening it only stats the directories again. The numbers against fzf, on the Pi 2, are in
-`reports/` of the control repository.
+and at an opening it only stats the directories again.
+
+Against the old pick() (`items | fzf` with the qalc header), on the Pi 2 (31/10, 1224 entries, in a pty):
+
+| | fzf | carbonian-launcher |
+|---|---|---|
+| first frame after the start | 343 ms | 80 ms (no cache yet), 30 ms (cached) |
+| a key to the end of its frame (median, max) | 36.5, 76 ms | 1.3, 1.9 ms |
+| PSS | 6.0 MB (fzf and sh) | 1.0 MB |
+| wakeups, untouched | 52 a second (0 when stopped by pause-hidden while hidden) | 0 |
 
 ## Pieces
 
