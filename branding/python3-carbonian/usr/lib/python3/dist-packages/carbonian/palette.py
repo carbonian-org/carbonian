@@ -4,9 +4,7 @@ Used twice: by branding/palette/gen.py when the packages are built (the default 
 into the package trees), and by carbonian-palette on an installed system (the chosen palette goes
 into /var/lib/carbonian/palette, which the packages read).
 """
-import json
-import pathlib
-import tomllib
+import os   # json and tomllib are imported where they are used: carbonian-palette current needs neither (about 100 ms on a Pi 2)
 
 ORDER = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
          'bright_black', 'bright_red', 'bright_green', 'bright_yellow',
@@ -29,8 +27,10 @@ def mix(a, b, k):   # from a towards b, k in 0..1
 
 class Palette:
     def __init__(self, path):
-        data = tomllib.loads(pathlib.Path(path).read_text())
-        self.name = data.get('name', pathlib.Path(path).stem)
+        import tomllib
+        with open(path, 'rb') as f:
+            data = tomllib.load(f)
+        self.name = data.get('name', os.path.splitext(os.path.basename(path))[0])
         self.label = data.get('label', self.name.capitalize())
         a = data['ansi']
         self.hex = [a[k] for k in ORDER]
@@ -177,6 +177,7 @@ class Palette:
     def chromium(self):
         """Chromium's managed policy: the browser's colours are made from a seed, dark scheme. The seed is
         the background with a little of the accent (12%): the frame stays near black, tinted by the accent."""
+        import json
         return json.dumps({'BrowserThemeColor': mix(self.bg, self.accent, 0.12), 'BrowserColorScheme': 'dark'}, indent=2) + '\n'
 
     def gtk(self):
@@ -213,6 +214,7 @@ class Palette:
         wt = {'name': f'Carbonian {self.label}' if self.name != 'oliva' else 'Carbonian', 'background': self.bg,
               'foreground': self.fg, 'cursorColor': self.highlight, 'selectionBackground': self.t['line']}
         wt.update({n: self.hex[i] for i, n in enumerate(names)})
+        import json
         return json.dumps(wt, indent=2) + '\n'
 
     def kitty(self):
