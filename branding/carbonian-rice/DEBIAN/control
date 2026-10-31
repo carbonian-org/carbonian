@@ -1,8 +1,8 @@
 Package: carbonian-rice
-Version: 13.0+carbonian8
+Version: 13.0+carbonian9
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
-Depends: carbonian-theme, carbonian-zsh, zsh, git, neovim, tmux, btop, htop, skim, fzf, ripgrep,
+Depends: carbonian-theme, carbonian-zsh, zsh, git, neovim, tmux, btop, htop, skim, ripgrep,
  fd-find, eza, bat, ncdu, curl, fastfetch, cmatrix, tty-clock, cbonsai, pipes-sh, calcurse,
  carbonian-notify, carbonian-tray, carbonian-wallpapers, fonts-carbonian-symbols, python3, qalc, wl-clipboard, xdg-utils
 Section: metapackages
@@ -14,8 +14,7 @@ Description: the Carbonian curation of terminal programs
  pipes.sh), and the drawer's slots: carbonian-notify
  (notifications) and calcurse (the calendar), and the tray
  (carbonian-tray, with the Nerd Font symbols); qalc for the launcher's sums,
- wl-clipboard and xdg-utils for what it copies and opens. fzf stays only while the launcher
- (carbonian-launch) still runs it; skim (sk) is the fuzzy finder of the rest.
+ wl-clipboard and xdg-utils for what it copies and opens.
  .
  The same on every platform. What depends on the hardware (networking, sound,
  brightness, power) comes with carbonian-desktop, which is built per platform.
