@@ -1,0 +1,14 @@
+Package: skim
+Version: 5.9.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: utils
+Priority: optional
+Homepage: https://github.com/skim-rs/skim
+Description: Fuzzy finder in Rust (sk), Carbonian's in place of fzf
+ skim (the command sk) filters a list of lines as you type: files, history, anything piped
+ in. It takes most of fzf's options. This is upstream's release, built by the Carbonian factory
+ with its crates vendored, for every port. Also here: the zsh and bash key bindings (Ctrl+T
+ files, Ctrl+R history, Alt+C directories, ** completion) in /usr/share/skim/shell/, the
+ completion of sk's own options, sk-tmux and the man pages. carbonian-zsh loads the zsh
+ bindings, and in interactive zsh the name fzf runs sk.

@@ -100,6 +100,16 @@ what builds it (Debian trixie's rustc 1.85 is too old for them).
   new Version in the package's `DEBIAN/control` is built and published everywhere on the next
   sync; a change to the program without a new Version is not. The crates come vendored beside the
   source (`cargo vendor`), since the build is offline; carbonian-sixel has none.
+- **Programs from upstream** (`branding/skim/`, sk in place of fzf): the `rust` file says `fetch <url>
+  <sha256>` (the release tarball) in place of `source`, and the package has its own
+  `rust-toolchain.toml` (the pin, which replaces upstream's). rust-deb.sh downloads the tarball once,
+  checks the sha256, unpacks it into `/srv/build/src-rust/<package>/<name>/` and runs `cargo vendor
+  --locked` there: the only step that reaches the network; the builds of every port are offline and
+  `--locked`. That tree is a cache (skim's crates take 560 MB, so they are not in git): a fresh factory
+  makes it again from the pins, and a new release (new url and sha256) replaces it. `bin <name>` names
+  the binary when it is not the cargo package's (sk), and `install <path> <dest> [<mode>]` lines put
+  more of the source into the .deb (key bindings, completions, man pages: a dest ending in `.gz` is
+  gzipped). To move skim forward: the new tag's url and sha256, a new Version in its control.
   Logs: `/srv/build/logs/rust-<package>-<port>.log`; the cargo target dirs: `/srv/build/work-rust/`.
   `RUST_DEB_OUT=<dir> sh branding/rust-deb.sh <port> <package>` builds and tests without publishing.
 

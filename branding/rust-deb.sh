@@ -5,9 +5,18 @@
 #   branding/<package>/DEBIAN/control   the control; Architecture, Depends and Installed-Size are set here
 #   branding/<package>/rust             one "key value" per line:
 #     source  <dir>        the cargo package, relative to the repository (e.g. notebook/sixel)
+#     fetch   <url> <sha256>   in place of source: a program from upstream, its release tarball (checked
+#                          against the sha256), unpacked once into $BUILD_ROOT/src-rust/<package>/<file>/
+#                          with its crates vendored there (cargo vendor --locked: the only step that
+#                          reaches the network; the build itself stays offline). The toolchain is the
+#                          one branding/<package>/rust-toolchain.toml pins (it replaces upstream's).
+#                          The vendored tree is a cache: a fresh factory makes it again from the pins.
+#     bin     <name>       optional: the binary, when it is not the cargo package's name (skim: sk)
+#     install <path> <dest> [<mode>]   optional, any number: a file of the source into the .deb (dest
+#                          relative to /; a dest ending in .gz is gzipped, as man pages are)
 #     test    <command>    optional: run in <dir> with {} replaced by the port's binary; the package
 #                          is published only when it passes
-#   anything else under branding/<package>/ goes into the .deb as it is.
+#   anything else under branding/<package>/ (but rust-toolchain.toml) goes into the .deb as it is.
 # The binary (the cargo package's name) is built with the toolchain its rust-toolchain.toml pins
 # (rustup, installed by factory/rebuild.sh and checked by factory/doctor.sh), cargo build --release
 # --locked --offline, for the port's Rust target (factory/ports.sh: rust_target, rust_flags), linked by
@@ -30,26 +39,50 @@ A=$(port_get $PORT arch); CROSS=$(port_get $PORT cross)
 REPO=$BUILD_ROOT/carbonian/repo
 export GNUPGHOME=$BUILD_ROOT/carbonian/gnupg
 conf() { sed -n "s/^$1[[:space:]]\{1,\}//p" $D/$P/rust | head -1; }
-SRC=$(dirname "$D")/$(conf source); TEST=$(conf test)
-[ -f "$SRC/Cargo.toml" ] && [ -f "$SRC/Cargo.lock" ] || die "$P: no Cargo.toml and Cargo.lock in $SRC"
+TEST=$(conf test); FETCH=$(conf fetch)
 V=$(awk '/^Version:/{print $2}' $D/$P/DEBIAN/control)
 if [ -z "${RUST_DEB_OUT:-}" ] && [ "$(reprepro -b $REPO --list-format '${version}' list $SUITE $P | head -1)" = "$V" ]; then
 	exit 0
 fi
-
-T=$(rust_target $A) || die "no Rust target for $A (factory/ports.sh: rust_target)"
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 command -v cargo >/dev/null || die "no cargo: factory/rebuild.sh installs rustup and the pinned toolchains"
+
+if [ -n "$FETCH" ]; then
+	set -- $FETCH; url=$1; sum=$2; file=$(basename "$url")
+	[ -n "$sum" ] && [ -f $D/$P/rust-toolchain.toml ] || die "$P: fetch needs <url> <sha256> and branding/$P/rust-toolchain.toml"
+	SRC=$BUILD_ROOT/src-rust/$P/${file%.tar.*}
+	if [ ! -f $SRC/.vendored ] || ! cmp -s $D/$P/rust-toolchain.toml $SRC/rust-toolchain.toml; then
+		mkdir -p $BUILD_ROOT/src-rust/$P; tmp=$(mktemp -d $BUILD_ROOT/src-rust/$P/.new.XXXXXX)
+		[ -f $BUILD_ROOT/src-rust/$P/$file ] || curl -fsSL -o $tmp/$file "$url" || die "$P: cannot fetch $url"
+		[ -f $tmp/$file ] && mv $tmp/$file $BUILD_ROOT/src-rust/$P/$file
+		echo "$sum  $BUILD_ROOT/src-rust/$P/$file" | sha256sum -c --quiet || die "$P: $file does not match its sha256"
+		tar -xf $BUILD_ROOT/src-rust/$P/$file -C $tmp --strip-components=1
+		cp $D/$P/rust-toolchain.toml $tmp/rust-toolchain.toml
+		mkdir -p $tmp/.cargo
+		(cd $tmp && cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml) 2>$tmp/.vendor.log ||
+			die "$P: cargo vendor failed ($(tail -1 $tmp/.vendor.log))"
+		touch $tmp/.vendored; rm -rf $SRC; mv $tmp $SRC
+		# an older release's tree and tarball go (the vendored crates are large)
+		for o in $BUILD_ROOT/src-rust/$P/*; do [ "$o" = $SRC ] || [ "$o" = $BUILD_ROOT/src-rust/$P/$file ] || rm -rf "$o"; done
+	fi
+else
+	SRC=$(dirname "$D")/$(conf source)
+fi
+[ -f "$SRC/Cargo.toml" ] && [ -f "$SRC/Cargo.lock" ] || die "$P: no Cargo.toml and Cargo.lock in $SRC"
+
+T=$(rust_target $A) || die "no Rust target for $A (factory/ports.sh: rust_target)"
 TV=$(echo $T | tr 'a-z-' 'A-Z_')
-[ "$CROSS" = - ] || eval "export CARGO_TARGET_${TV}_LINKER=$CROSS-gcc"
+# the linker, and the C compiler of crates with C in them (cc-rs: mimalloc in skim)
+[ "$CROSS" = - ] || eval "export CARGO_TARGET_${TV}_LINKER=$CROSS-gcc CC_$(echo $T | tr - _)=$CROSS-gcc"
 FLAGS=$(rust_flags $A); [ -z "$FLAGS" ] || eval "export CARGO_TARGET_${TV}_RUSTFLAGS=\"\$FLAGS\""
 W=$BUILD_ROOT/work-rust/$P; mkdir -p $W $BUILD_ROOT/logs
 LOG=$BUILD_ROOT/logs/rust-$P-$PORT.log
-NAME=$(awk -F'"' '/^\[package\]/{f=1} f && /^name[[:space:]]*=/{print $2; exit}' $SRC/Cargo.toml)
+NAME=$(conf bin)
+[ -n "$NAME" ] || NAME=$(awk -F'"' '/^\[package\]/{f=1} f && /^name[[:space:]]*=/{print $2; exit}' $SRC/Cargo.toml)
 BIN=$W/$T/release/$NAME
 echo "== $(date -Is) $P $V for $PORT ($T $FLAGS)" > $LOG
 # cd: rustup takes the toolchain from the source's rust-toolchain.toml
-(cd $SRC && cargo build --release --locked --offline --target $T --target-dir $W) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
+(cd $SRC && cargo build --release --locked --offline --target $T --target-dir $W --bin $NAME) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
 
 if [ -n "$TEST" ]; then
 	run=$BIN
@@ -73,9 +106,16 @@ dep="libc6 (>= ${glibc:-2.34})"
 readelf -d $BIN | grep -q 'NEEDED.*\[libgcc_s' && dep="$dep, libgcc-s1"
 
 root=$(mktemp -d); chmod 755 $root
-cp -a $D/$P/. $root/; rm -f $root/rust
+cp -a $D/$P/. $root/; rm -f $root/rust $root/rust-toolchain.toml
 install -D -m755 $BIN $root/usr/bin/$NAME
 [ -f $SRC/README.md ] && install -D -m644 $SRC/README.md $root/usr/share/doc/$P/README.md
+sed -n 's/^install[[:space:]]\{1,\}//p' $D/$P/rust | while read -r from to mode; do
+	[ -f "$SRC/$from" ] || die "$P: install: no $from in the source"
+	case $to in
+	*.gz) mkdir -p $root/$(dirname $to); gzip -9nc "$SRC/$from" > $root/$to; chmod ${mode:-644} $root/$to ;;
+	*) install -D -m${mode:-644} "$SRC/$from" $root/$to ;;
+	esac
+done
 c=$root/DEBIAN/control
 sed -i "/^Depends:/d; /^Installed-Size:/d; s/^Architecture: .*/Architecture: $A/" $c
 sed -i "/^Architecture:/a Depends: $dep\nInstalled-Size: $(du -sk --exclude=DEBIAN $root | cut -f1)" $c

@@ -1,0 +1,13 @@
+# skim is built from upstream's release by branding/rust-deb.sh, for every port (factory/README.md, "Rust"):
+# the tarball is pinned by its sha256, its crates are vendored on the factory (src-rust/skim), the build is offline
+fetch   https://github.com/skim-rs/skim/archive/refs/tags/v5.9.0.tar.gz ef0a254a8bdf5ffc52dd5ebf909e7ed0498976b445dfadb8c412c29c1279baed
+bin     sk
+install bin/sk-tmux                usr/bin/sk-tmux 755
+install shell/key-bindings.zsh     usr/share/skim/shell/key-bindings.zsh
+install shell/key-bindings.bash    usr/share/skim/shell/key-bindings.bash
+install shell/completion.zsh       usr/share/zsh/vendor-completions/_sk
+install shell/completion.bash      usr/share/bash-completion/completions/sk
+install man/man1/sk.1              usr/share/man/man1/sk.1.gz
+install man/man1/sk-tmux.1         usr/share/man/man1/sk-tmux.1.gz
+install LICENSE                    usr/share/doc/skim/copyright
+test    {} --version && [ "$(printf 'a\nb\n' | {} -f a)" = a ]

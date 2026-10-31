@@ -9,7 +9,7 @@
 #   foot         carbonian-org/foot, Carbonian's fork of foot: a native source whose debian/ is at the
 #                repository's root (1.21.0+carbonian<N>), built the same way
 #   carbonian    branding (theme, splash, release, desktop..., and the Rust programs through
-#                branding/rust-deb.sh: carbonian-sixel), per port when the repository moved:
+#                branding/rust-deb.sh: carbonian-sixel, skim), per port when the repository moved:
 #                branding/build.sh for pi2 (it builds the arch-all packages), branding/publish-port.sh
 #                <port> for the others; both skip what is published
 #   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by apply-patches.sh,
