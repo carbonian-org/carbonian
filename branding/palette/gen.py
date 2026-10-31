@@ -126,6 +126,9 @@ preferred=none
 
 [tweak]
 ligatures=yes
+# pictures sent with the kitty graphics protocol (carbonian-view, the notebooks' figures) drawn in full
+# colour; foot keeps at most 512 MB of them (64 MB on 32-bit, the Pi 2): kitty-graphics-max-stored-mb
+kitty-graphics=yes
 """)
 
     # 5. the GTK theme's own colours (Carbonian's), before the chosen palette's in its gtk.css
