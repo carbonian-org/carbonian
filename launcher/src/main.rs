@@ -26,6 +26,9 @@ use std::os::fd::AsRawFd;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+/// The rows above the list: the header, the prompt, the separator (as fzf draws them).
+const HEAD_ROWS: usize = 3;
+
 const USAGE: &str =
     "usage: carbonian-launcher [--list | --rank QUERY [N] | --bench QUERY | --version]";
 
@@ -229,7 +232,7 @@ impl Picker {
     }
 
     fn list_rows(&self) -> usize {
-        self.rows.saturating_sub(2)
+        self.rows.saturating_sub(HEAD_ROWS)
     }
 
     fn word_left(&self) -> usize {
@@ -303,8 +306,8 @@ impl Picker {
             Key::Redraw => {}
             Key::Click(y) => {
                 let y = y as usize;
-                if y >= 2 && self.top + y - 2 < self.matches.len() {
-                    let i = self.top + y - 2;
+                if y >= HEAD_ROWS && self.top + y - HEAD_ROWS < self.matches.len() {
+                    let i = self.top + y - HEAD_ROWS;
                     let double = self
                         .last_click
                         .is_some_and(|(t, j)| j == i && t.elapsed() < Duration::from_millis(400));
@@ -342,6 +345,10 @@ impl Picker {
         if rows >= 2 {
             out.push_str("\r\n");
             col = ui::prompt(&mut out, &self.query, self.cursor, cols);
+        }
+        if rows >= 3 {
+            out.push_str("\r\n");
+            ui::separator(&mut out, cols);
         }
         for r in 0..list {
             out.push_str("\r\n");

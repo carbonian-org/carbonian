@@ -81,9 +81,17 @@ pub fn row(out: &mut String, glyph: char, name: &str, hl: &[u32], selected: bool
 }
 
 /// The header row: the hint, or what Enter would do with the query (a sum's answer, a path).
+/// It starts after the two columns of the pointer, as fzf's.
 pub fn header(out: &mut String, text: &str, cols: usize) {
+    out.push_str("\x1b[0;90m  ");
+    clip(out, text, cols.saturating_sub(2));
+    out.push_str("\x1b[0m\x1b[K");
+}
+
+/// The line between the prompt and the list, across the row (fzf's separator), in colour 8.
+pub fn separator(out: &mut String, cols: usize) {
     out.push_str("\x1b[0;90m");
-    clip(out, text, cols);
+    out.extend(std::iter::repeat_n('─', cols));
     out.push_str("\x1b[0m\x1b[K");
 }
 
