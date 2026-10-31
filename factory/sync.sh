@@ -15,7 +15,8 @@
 #   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by apply-patches.sh,
 #                for the ports whose architecture patches/<source>/ARCHES names (default: armhf amd64)
 # Each phase builds port by port, in ports.conf order, so a slow emulated port comes after x86.
-# A frozen port (ports.conf: frozen yes) gets nothing compiled; its branding is still published.
+# A frozen port (ports.conf: frozen yes) is left alone: nothing compiled, no branding (its Rust
+# programs would compile under qemu).
 # A port being bootstrapped (factory/bootstrap-port.sh: $S/bootstrap-<port> exists), or whose suite
 # is not made yet, is skipped whole, and a bootstrapping port's sbuilds do not hold the sync back.
 # Before building, factory/doctor.sh checks the factory's health and raises an inbox entry for a
@@ -157,6 +158,7 @@ build_todo
 h=$(git -C $C rev-parse HEAD)
 for p in "${PORTS[@]}"; do
 	booting $p && continue
+	[ "${FROZEN[$p]}" = yes ] && continue
 	[ "$(cat $S/branding.head.$p 2>/dev/null)" = "$h" ] && continue
 	case ${BRANDING[$p]} in
 		build.sh) cmd="sh branding/build.sh" ;;
@@ -197,7 +199,7 @@ for P in "$CARBONIAN_SRC"/packaging/patches/*/; do
 done
 build_todo
 
-for p in "${PORTS[@]}"; do [ "${FROZEN[$p]}" = yes ] && say "port $p is frozen (factory/ports.conf): nothing compiled for it"; done
+for p in "${PORTS[@]}"; do [ "${FROZEN[$p]}" = yes ] && say "port $p is frozen (factory/ports.conf): nothing built for it"; done
 if [ $DRY = 1 ]; then echo "=== dry run done"; exit 0; fi
 [ -s $st ] || say "nothing new"
 { echo "Carbonian factory sync, $(date -Is)"; echo "repos: $heads"; echo; cat $st; grep '^FAIL ' $DOUT | sed 's/^/doctor: /'; echo; echo "previous runs: $B/logs/sync.log"; } > $S/status.txt
