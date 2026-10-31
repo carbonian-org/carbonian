@@ -37,7 +37,7 @@ git; **backup** = only from a backup; **manual** = a step a person does (printed
 
 | Part | Notes | Remade by |
 |---|---|---|
-| `~/src/{carbonian,shell,packaging,website}` | https clones of carbonian-org, branch main; the sync resets tracked files and pulls them | recipe (git clone) |
+| `~/src/{carbonian,shell,packaging,website,foot}` | https clones of carbonian-org, branch main (foot: the fork, built by the sync as a native source); the sync resets tracked files and pulls them | recipe (git clone) |
 | git credentials | `credential.https://github.com.helper` in `~/.gitconfig` (a token; the repos are private; the doctor pushes the control repo with it) | manual |
 | `/mnt/d/dev/carbonian` | the control repository: doctor.sh --track writes its inbox | manual (exists on the PC) |
 | `~/.ssh/config` | `Host carbonian-nas` (192.168.15.113, user nas), `carbonian-pi`, `carbonian-dell`, plus `obsian-nas` (the same NAS) and `gh-*` aliases (unused: the clones are https); keys `id_ed25519` and `carbonian-org-*` deploy keys | manual (keys are the user's) |

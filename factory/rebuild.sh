@@ -38,7 +38,7 @@ ports_debian() { awk '!/^#/ && NF >= 5 && $5 == "debian" {print $3}' "$R/factory
 CHROOT_ARCHES=${CHROOT_ARCHES:-$(ports_debian)}; CHROOT_ARCHES=${CHROOT_ARCHES:-amd64 arm64}
 # shellcheck source=ports.sh
 PORTS_CONF=$R/factory/ports.conf; . "$R/factory/ports.sh"   # rust_target, rust_pins
-REPOS="carbonian shell packaging website"
+REPOS="carbonian shell packaging website foot"
 # /srv/build/<name> links: required for sync.sh (the Windows task runs /srv/build/sync.sh) and for
 # every factory file a script calls as $B/<name>; the other top-level files may have a link (old
 # habits, typing /srv/build/x.sh by hand) and are checked only when they do. Scripts that find

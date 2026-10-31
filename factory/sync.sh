@@ -1,11 +1,13 @@
 #!/bin/bash
 # factory/sync.sh: the factory follows carbonian-org (pull model, nothing inbound).
 #
-# Every ~10 minutes (Windows task "Carbonian factory sync"): pull the four repositories in ~/src,
+# Every ~10 minutes (Windows task "Carbonian factory sync"): pull the five repositories in ~/src,
 # then build and publish whatever is not in the archive yet, for every port of factory/ports.conf
 # (pi2, x86, arm64, riscv64...; see README.md, "Ports"):
 #   shell repo   carbonian-shell, -notify, -tray, -gears (and carbonian's devtools): the version in
 #                debian/changelog, built with factory/build.sh <port> <dsc>
+#   foot         carbonian-org/foot, Carbonian's fork of foot: a native source whose debian/ is at the
+#                repository's root (1.21.0+carbonian<N>), built the same way
 #   carbonian    branding (theme, splash, release, desktop..., and the Rust programs through
 #                branding/rust-deb.sh: carbonian-sixel), per port when the repository moved:
 #                branding/build.sh for pi2 (it builds the arch-all packages), branding/publish-port.sh
@@ -64,14 +66,14 @@ did=0
 
 if [ $DRY = 1 ]; then echo "(no pull: the clones as they are)"
 else
-	for r in carbonian shell packaging website; do
+	for r in carbonian shell packaging website foot; do
 		# the factory's clones are not edited by hand: the builds rewrite tracked files (palette/gen.py's
 		# colors.sh, lb clean's live/.lock), and a modified tracked file blocks every pull after it
 		git -C "$CARBONIAN_SRC/$r" checkout -q -- . 2>/dev/null || true
 		git -C "$CARBONIAN_SRC/$r" pull -q --ff-only 2>/dev/null || say "WARN $r: pull failed"
 	done
 fi
-heads="$(for r in carbonian shell packaging website; do printf '%s %s  ' $r "$(git -C "$CARBONIAN_SRC/$r" log --format=%h -1)"; done)"
+heads="$(for r in carbonian shell packaging website foot; do printf '%s %s  ' $r "$(git -C "$CARBONIAN_SRC/$r" log --format=%h -1)"; done)"
 
 # the doctor (factory/doctor.sh), right after the pull and before any build, so a clone that is
 # still dirty or behind is one the sync could not fix. The NAS check runs once an hour. --track
@@ -128,10 +130,11 @@ build_todo() {   # build_todo: the todo list's builds, port by port in ports.con
 	done
 }
 
-# 1. native sources, one per directory: the shell repository's, and carbonian's devtools.
-# The sources first (dpkg-source, staged once), then the builds port by port.
+# 1. native sources, one per directory: the shell repository's, carbonian's devtools, and the foot
+# fork (<repo>/. : the repository's root is the source). The sources first (dpkg-source, staged
+# once), then the builds port by port.
 todo=()   # "<source> <version> <port>..."
-for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
+for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools foot/.; do
 	repo=${rd%%/*}; dir=${rd#*/}
 	c=$CARBONIAN_SRC/$repo/$dir/debian/changelog; [ -f $c ] || continue
 	s=$(dpkg-parsechangelog -l $c -S Source); v=$(dpkg-parsechangelog -l $c -S Version)
@@ -139,8 +142,11 @@ for rd in shell/shell shell/notify shell/tray shell/gears carbonian/devtools; do
 	need=""; for p in "${PORTS[@]}"; do compiles $p && ! published $p $s $v && need="$need $p"; done
 	[ -n "$need" ] || continue
 	if [ $DRY = 1 ]; then todo+=("$s $v$need"); continue; fi
-	w=$(mktemp -d); git -C "$CARBONIAN_SRC/$repo" archive HEAD $dir | tar x -C $w
-	if (cd $w/$dir && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; todo+=("$s $v$need")
+	# dpkg-source -b writes next to the source directory: a root source is unpacked into $w/<source>
+	w=$(mktemp -d); d=$w/$dir
+	if [ "$dir" = . ]; then d=$w/$s; mkdir $d; git -C "$CARBONIAN_SRC/$repo" archive HEAD | tar x -C $d
+	else git -C "$CARBONIAN_SRC/$repo" archive HEAD $dir | tar x -C $w; fi
+	if (cd $d && dpkg-source -b . >/dev/null 2>&1); then stage_src $s $w; todo+=("$s $v$need")
 	else fail $s $v "dpkg-source"; fi
 	rm -rf $w
 done
