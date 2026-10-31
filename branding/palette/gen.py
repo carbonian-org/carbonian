@@ -15,7 +15,7 @@ colour file from one. This script ships the palettes and copies of the library's
 carbonian-theme (an installed system makes its files with carbonian-palette, from the palette chosen
 there), writes the default palette's files where packages fall back to them before carbonian-palette
 has run, and the compositor's built-in palette. Colours that do not depend on the palette (ANSI by
-index: fzf, grep, eza, git) are written here.
+index: sk, fzf, grep, eza, git) are written here.
 """
 import argparse
 import os
@@ -80,6 +80,16 @@ def theme(root, default):
         f'marker:{role("ok")}', f'spinner:{role("accent")}', f'header:{role("muted")}',
         f'border:{role("muted")}', f'query:{role("title")}', 'gutter:-1',
     ])
+    # skim (sk) takes most of fzf's names, but not "fg" (it is "normal"); "none" first, so that none
+    # of its own 256-colour theme is left: every element is the terminal's palette, by ANSI index
+    sk = ','.join([
+        'none', f'normal:{role("text")}', 'bg:-1', f'matched:{role("highlight")}:bold',
+        f'current:{role("title")}:bold', 'bg+:-1', f'current_match:{role("highlight")}:bold',
+        f'info:{role("muted")}', f'prompt:{role("accent")}', f'cursor:{role("highlight")}',
+        f'selected:{role("ok")}', f'spinner:{role("accent")}', f'header:{role("muted")}',
+        f'border:{role("muted")}', f'query:{role("title")}', f'separator:{role("muted")}',
+        f'scrollbar:{role("muted")}',
+    ])
     m, d, h = 30 + role('accent'), 90, 90 + role('highlight') - 8   # SGR codes: 35, 90, 95
     eza = ':'.join([f'ur={m}', f'uw={m}', f'ux={m}', f'ue={m}', f'gr={d}', f'gw={d}', f'gx={d}',
                     f'tr={d}', f'tw={d}', f'tx={d}', f'da={d}', 'sn=37', f'sb={d}', f'uu={h}',
@@ -87,6 +97,7 @@ def theme(root, default):
     write(root / 'usr/share/carbonian/theme/colors.sh', f'''# {HEADER}
 # Program colours by ANSI index, so they follow the terminal's palette (Carbonian's, on the console).
 export GREP_COLORS='ms=01;{m}:mc=01;{m}:sl=:cx=:fn={m}:ln={d}:bn={d}:se={d}'
+export SKIM_DEFAULT_OPTIONS="--color={sk} --prompt='» ' --marker='+' --layout=reverse --height=40% --border=rounded --info=inline-right"
 export FZF_DEFAULT_OPTS="--color={fzf} --prompt='» ' --marker='+' --layout=reverse --height=40% --border=rounded --info=inline-right"
 export BAT_THEME=ansi
 export EZA_COLORS='{eza}'

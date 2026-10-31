@@ -4,7 +4,7 @@
 
 [ -n "${BASH_VERSION-}" ] || return 0
 
-# program colours (grep, fzf, bat, eza) from the Carbonian palette
+# program colours (grep, sk, fzf, bat, eza) from the Carbonian palette
 [ -r /usr/share/carbonian/theme/colors.sh ] && . /usr/share/carbonian/theme/colors.sh
 
 # Branch of the enclosing git repo without forking git (the Pi 2 is slow at that).

@@ -73,8 +73,17 @@ alias reboot='systemctl reboot --no-wall'
 alias poweroff='systemctl poweroff --no-wall'
 alias halt='systemctl halt --no-wall'
 
-# ---- fzf: Ctrl-R history, Ctrl-T files (previewed with bat), Alt-C directories ----
-if (( $+commands[fzf] )); then
+# ---- skim (sk, Carbonian's fuzzy finder in place of fzf): Ctrl-R history, Ctrl-T files (previewed
+# with bat), Alt-C directories, ** completion; its options and colours: SKIM_DEFAULT_OPTIONS (colors.sh).
+# Typed in this shell, fzf runs sk (the habit); scripts call sk by its name. Without skim, fzf's own ----
+if (( $+commands[sk] )); then
+  (( $+commands[fdfind] )) && export SKIM_DEFAULT_COMMAND='fdfind --type f --hidden --exclude .git' \
+    SKIM_CTRL_T_COMMAND='fdfind --type f --hidden --exclude .git' \
+    SKIM_ALT_C_COMMAND='fdfind --type d --hidden --exclude .git'
+  (( $+commands[batcat] )) && export SKIM_CTRL_T_OPTS="--preview 'batcat --color=always --style=numbers --line-range=:200 {}'"
+  [[ -r /usr/share/skim/shell/key-bindings.zsh ]] && . /usr/share/skim/shell/key-bindings.zsh
+  [[ -o interactive ]] && alias fzf=sk
+elif (( $+commands[fzf] )); then
   (( $+commands[fdfind] )) && export FZF_DEFAULT_COMMAND='fdfind --type f --hidden --exclude .git' \
     FZF_CTRL_T_COMMAND='fdfind --type f --hidden --exclude .git' \
     FZF_ALT_C_COMMAND='fdfind --type d --hidden --exclude .git'

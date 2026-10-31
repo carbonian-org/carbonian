@@ -1,13 +1,13 @@
 Package: carbonian-zsh
-Version: 13.0+carbonian8
+Version: 13.0+carbonian9
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
-Depends: zsh, zsh-syntax-highlighting, zsh-autosuggestions, carbonian-theme
-Recommends: command-not-found, fzf, bat, eza, fd-find, ripgrep
+Depends: zsh, zsh-syntax-highlighting, zsh-autosuggestions, carbonian-theme (>= 13.0+carbonian124)
+Recommends: command-not-found, skim, bat, eza, fd-find, ripgrep
 Section: shells
 Priority: optional
 Description: Carbonian zsh: prompt, palette, history, completion and plugins
  The Carbonian prompt (user, host, path, git branch, exit status), colours from the Carbonian
- palette for ls/grep/fzf/bat/eza, shared history, menu completion, syntax highlighting
- and suggestions from history, fzf key bindings with bat previews, and the curated
- tools under their usual names. Loaded from /etc/zsh/zshrc; ~/.zshrc can override it.
+ palette for ls/grep/sk/bat/eza, shared history, menu completion, syntax highlighting
+ and suggestions from history, skim's key bindings (sk) with bat previews, the curated
+ tools under their usual names, and fzf typed at the prompt runs sk. Loaded from /etc/zsh/zshrc; ~/.zshrc can override it.

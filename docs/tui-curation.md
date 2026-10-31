@@ -3,7 +3,7 @@
 First list (24/10/2026), for the user's own curation. "trixie" means in the Debian 13 archive plus ours as the Dell sees
 it today (`apt-cache policy`); "no" means it is not packaged there, so it would have to be built by the factory from
 source (Rust and Go programs are heavy to build for armhf: the Pi 2 is the floor and stays supported). Already in
-`carbonian-rice`: neovim, tmux, btop, htop, fzf, ripgrep, fd, eza, bat, ncdu, qalc, calcurse, taskwarrior and vit, fastfetch,
+`carbonian-rice`: neovim, tmux, btop, htop, skim (sk; fzf while the launcher runs it), ripgrep, fd, eza, bat, ncdu, qalc, calcurse, taskwarrior and vit, fastfetch,
 cmatrix, tty-clock, cbonsai, pipes.sh. Criteria: Wayland only (a terminal program is fine), no telemetry, works in foot
 (sixel, true colour, the Nerd Font), light enough for the Pi where it can be.
 

@@ -14,7 +14,7 @@
 
 What it does. Every case is a command line. The line runs in a throw-away HOME, in a pty (a program that prints
 and exits) or in a private tmux server on its own socket (a full-screen program), as an interactive zsh would run
-it, so the aliases and the environment of carbonian-zsh (colors.sh: GREP_COLORS, EZA_COLORS, BAT_THEME, FZF...)
+it, so the aliases and the environment of carbonian-zsh (colors.sh: GREP_COLORS, EZA_COLORS, BAT_THEME, SKIM_DEFAULT_OPTIONS, FZF...)
 are in force. For the tmux cases a client is attached in a pty and its output stream is what is read: that is
 what foot would receive (the client answers the colour and device queries as foot does, with the palette's
 colours), tmux's own bar and borders included (the private server reads /etc/tmux.conf without the
@@ -504,7 +504,7 @@ case('fd', 'rice', 'pty', 'fd . -t f', cwd=S)
 case('jq', 'rice', 'pty', 'jq . data.json', cwd=S)
 case('ncdu (-0 export)', 'rice', 'tmux', f'ncdu {S}', wait=3)
 case('ncdu --color dark', 'rice', 'tmux', f'ncdu --color dark {S}', wait=3, note='the proposed alias')
-case('fzf', 'rice', 'tmux', 'ls /etc/carbonian | fzf', wait=2.5, steps=[(1.2, K('c'))])
+case('sk', 'rice', 'tmux', 'ls /etc/carbonian | sk', wait=2.5, steps=[(1.2, K('c'))])
 case('fastfetch', 'rice', 'pty', 'fastfetch')
 case('qalc', 'rice', 'pty', 'qalc -t "sqrt(2)*3 + 1/3" ; qalc "1/0"')
 case('qalc -c (colour on)', 'rice', 'pty', 'qalc -c -t "sqrt(2)*3 + 1/3" ; qalc -c 1 "pi*2 m + 3 km to ft"', note='the proposed alias')
