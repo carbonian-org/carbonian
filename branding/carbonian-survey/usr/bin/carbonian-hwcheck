@@ -255,7 +255,10 @@ def session(full, lock):
             ctl('animations', mode)
             bad = []
             for sheet in ('widgets', 'drawer', 'quick', 'launcher', 'overview'):
-                if not ctl(sheet, 'open').startswith('ok'):
+                r = ctl(sheet, 'open')
+                if 'are off' in r:   # widgets.conf "enabled no": the panel is turned off on purpose
+                    continue
+                if not r.startswith('ok'):
                     bad.append(f'{sheet} did not open'); continue
                 time.sleep(0.9)
                 shot = snap(f'{sheet}' if mode == 'normal' else None)
