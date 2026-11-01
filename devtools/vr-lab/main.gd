@@ -406,6 +406,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_button(button: String, side: String, pressed: bool) -> void:
+	if pressed:
+		print("[vr-lab] button %s %s" % [side, button])
 	if button == "menu_button":
 		if pressed:
 			menu_down_at = Time.get_ticks_msec() / 1000.0
