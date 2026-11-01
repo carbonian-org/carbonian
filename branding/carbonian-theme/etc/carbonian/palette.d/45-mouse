@@ -1,0 +1,28 @@
+#!/bin/sh
+# A carbonian-palette hook: the mice ratbagd drives (libratbag: Logitech G502 and others) take the palette's
+# accent on every LED of their active profile, lit steadily. Through ratbagd's D-Bus API: the LEDs are set,
+# then one Commit a mouse (each commit writes to the mouse, ~1.5 s; ratbagctl commits after every change).
+# ratbagd skips a value it already holds, and the mouse may show another colour than ratbagd believes (a
+# replug reloads its profile): each LED goes through a colour one step off first, so the commit always writes.
+# The live colour needs libratbag with packaging/patches/libratbag (the G502 HERO reloads its old LEDs).
+# Without ratbagd, or a mouse it knows, it does nothing. The mouse keeps the colour in its own profile memory.
+S=org.freedesktop.ratbag1
+busctl status "$S" >/dev/null 2>&1 || exit 0
+color=$(sed -n 's/^accent=#\([0-9a-fA-F]\{6\}\)$/\1/p' /var/lib/carbonian/palette/palette 2>/dev/null)
+[ -n "$color" ] || exit 0
+r=$(printf '%d' "0x$(echo "$color" | cut -c1-2)"); g=$(printf '%d' "0x$(echo "$color" | cut -c3-4)")
+b=$(printf '%d' "0x$(echo "$color" | cut -c5-6)")
+# "ao 2 "/a" "/b"" -> one path a line
+paths() { busctl get-property "$S" "$1" "$2" "$3" 2>/dev/null | tr ' ' '\n' | sed -n 's/^"\(\/.*\)"$/\1/p'; }
+for dev in $(paths /org/freedesktop/ratbag1 $S.Manager Devices); do
+  for prof in $(paths "$dev" $S.Device Profiles); do
+    [ "$(busctl get-property "$S" "$prof" $S.Profile IsActive 2>/dev/null)" = "b true" ] || continue
+    for led in $(paths "$prof" $S.Profile Leds); do
+      busctl set-property "$S" "$led" $S.Led Mode u 1 2>/dev/null
+      busctl set-property "$S" "$led" $S.Led Color '(uuu)' "$r" "$g" "$((b ^ 1))" 2>/dev/null
+      busctl set-property "$S" "$led" $S.Led Color '(uuu)' "$r" "$g" "$b" 2>/dev/null
+    done
+  done
+  busctl call "$S" "$dev" $S.Device Commit >/dev/null 2>&1
+done
+exit 0
