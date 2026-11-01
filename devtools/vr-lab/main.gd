@@ -37,6 +37,11 @@ var shots := 0
 var hits := 0
 var shots_log: FileAccess    # VR_LAB_RECORD: each shot, its aim error and whether it hit
 const TARGET_COUNT := 5
+const AUTO_RATE := 12.0      # darts a second per hand with the trigger held, in automatic
+const MAX_DARTS := 150       # the oldest go first beyond it
+var auto_fire := false       # A (right) toggles, in gun mode
+var trigger_held := {"left": false, "right": false}
+var next_shot_at := {"left": 0.0, "right": 0.0}
 const DART_SPEED := 28.0     # m/s: with full gravity it drops ~6 cm over 3 m
 const DART_LIFE := 4.0
 const DART_GRAVITY := 1.0
@@ -442,9 +447,15 @@ func _on_button(button: String, side: String, pressed: bool) -> void:
 		set_gun_mode(not gun_mode)
 		return
 	var h: Dictionary = hands[side]
+	if gun_mode and pressed and button == "ax_button" and side == "right":
+		auto_fire = not auto_fire
+		_update_panel()
+		return
 	if gun_mode and button in ["trigger_click", "trigger"]:
+		trigger_held[side] = pressed
 		if pressed:
 			fire(side)
+			next_shot_at[side] = Time.get_ticks_msec() / 1000.0 + 1.0 / AUTO_RATE
 		return
 	if button in ["trigger_click", "trigger"]:
 		if pressed:
@@ -553,7 +564,8 @@ func _update_panel() -> void:
 			side, _confidence(c), p.x * 100, p.y * 100, p.z * 100, v.length(), trig, grip,
 			"  holding" if h["held"] != null else ""]
 	if gun_mode:
-		text += "darts: %d hits / %d shots (%.0f%%)   X: back to pointing\n" % [hits, shots, 100.0 * hits / max(shots, 1)]
+		text += "darts: %d hits / %d shots (%.0f%%)   %s (A toggles)   X: back to pointing\n" % [hits, shots,
+			100.0 * hits / max(shots, 1), "AUTOMATIC" if auto_fire else "single shot"]
 	else:
 		text += "X: dart guns and targets\n"
 	if record != null:
@@ -650,6 +662,7 @@ func set_gun_mode(on: bool) -> void:
 		(h["cast"] as RayCast3D).enabled = not on
 		if on and h["held"] != null:
 			_release(side)
+	trigger_held = {"left": false, "right": false}
 	if on:
 		shots = 0
 		hits = 0
@@ -808,6 +821,19 @@ func _log_shot(dart: RigidBody3D, hit: bool, target: int, offset: float) -> void
 
 
 func _update_darts(_delta: float) -> void:
+	if gun_mode and auto_fire:
+		var t := Time.get_ticks_msec() / 1000.0
+		for side in trigger_held:
+			if trigger_held[side] and t >= next_shot_at[side]:
+				fire(side)
+				next_shot_at[side] = max(next_shot_at[side] + 1.0 / AUTO_RATE, t - 0.5 / AUTO_RATE)
+	while darts.size() > MAX_DARTS:
+		var old: RigidBody3D = darts.pop_front()
+		if is_instance_valid(old):
+			if not old.has_meta("done"):
+				old.set_meta("done", true)
+				_log_shot(old, false, -1, -1.0)
+			old.queue_free()
 	# Darts leave along the barrel; setting their transform here would undo the physics step.
 	var now := Time.get_ticks_msec() / 1000.0
 	for i in range(darts.size() - 1, -1, -1):
