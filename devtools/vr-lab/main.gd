@@ -57,6 +57,19 @@ func _ready() -> void:
 	add_child(t)
 
 
+func quit_lab() -> void:
+	# The record is flushed and the OpenXR session ended cleanly (the runtime keeps no half-dead client).
+	if record != null:
+		record.flush()
+		markers.flush()
+	get_tree().quit()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		quit_lab()
+
+
 # --- recording ---------------------------------------------------------------------------------------------------
 
 func _open_record() -> void:
@@ -379,7 +392,10 @@ func recenter() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_R:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_Q or \
+				(event.keycode == KEY_C and event.ctrl_pressed):
+			quit_lab()
+		elif event.keycode == KEY_R:
 			recenter()
 		elif event.keycode == KEY_M:
 			mark("key")
@@ -481,7 +497,7 @@ func _update_panel() -> void:
 		avg += t
 		worst = max(worst, t)
 	avg /= max(frame_times.size(), 1)
-	var text := "Carbonian VR lab   palette: %s   recenter: left menu button or R\n" % palette.get("label", "?")
+	var text := "Carbonian VR lab   palette: %s   recenter: left menu button or R   quit: Esc, q\n" % palette.get("label", "?")
 	text += "%.0f fps   frame %.1f ms (worst %.1f ms)\n" % [1.0 / max(avg, 0.0001), avg * 1000.0, worst * 1000.0]
 	var hp := camera.global_position
 	text += "head   %+6.1f %+6.1f %+6.1f cm\n" % [hp.x * 100, hp.y * 100, hp.z * 100]
