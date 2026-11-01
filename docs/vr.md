@@ -94,7 +94,27 @@ shell hands it the terminal's picture through a memfd. A floor in the palette wi
 the metres written, the seat as a cross), the terminal as a curved panel (a cylinder layer, radius 1.3 m: every
 column at reading distance); grip holds the panel, the stick while holding sets its distance and width, the left
 menu button recenters it and turns the floor with the head; it steps aside when another VR app has the focus.
-Next: the controllers drawn and a pointer into the panel (clicks and scrolling for the shell).
+Then (carbonian-shell 0.24.76, same day):
+
+- The controllers: solids of our own (devtools/vr-home/src/solid.rs: a rounded handle, the thumb's face, a ring in
+  its plane), lit, in the palette, rendered with Vulkan into a projection layer with alpha only while one shows;
+  one still for 5 s is not drawn. A ray from each, a dot where it meets a panel; the mouse's arrow on the terminal
+  while the mouse moves. The trigger clicks (and gives the keyboard to the panel), the stick scrolls.
+- The shell's areas as panels on the arc (widgets and hot spot left, monitor and quick settings right), drawing
+  while the home shows them: the state line says `vr_widgets=1` & co., and carbonian-pause-hidden (and the monitor,
+  now through it) lets them run. Grip on one takes it off the arc; it then faces the head and curves about it.
+- Panels of their own: the right B where no panel is opens a VR terminal there (foot, the font at 300%, the short
+  banner); a window started from it (carbonian-gears) gets its own panel beside it. Neither shows on the desktop;
+  they close with the home.
+- The right A puts the panel pointed at away (it may stop drawing), the left X brings them back; a stick's click
+  zooms the panel pointed at into a box ahead (88 by 62 degrees, at most 2.5 times its size), again: back.
+- Panels composited far to near; the zoomed one, then the keyboard, over all. Sizing the main panel sizes only it.
+- The arrangement is kept between sessions in the stage space ($XDG_STATE_HOME/carbonian/vr-home-layout); the
+  recenter moves every panel with the main one.
+- The keyboard (the left Y): the shell draws it (vkbd.c) with the session's layout (the labels change with Shift
+  and AltGr) and types its keys through a wlr_keyboard of its own, handled as a physical one: the shortcuts, dead
+  keys and the input method see them. Shift, Ctrl, Alt and AltGr hold for the next key, a double tap locks them.
+  Not yet: repeat, F1 to F12.
 
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
 made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.

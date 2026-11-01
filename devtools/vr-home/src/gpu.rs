@@ -9,7 +9,7 @@ pub struct Gpu {
     pub physical: vk::PhysicalDevice,
     pub device: ash::Device,
     pub queue_family: u32,
-    queue: vk::Queue,
+    pub queue: vk::Queue,
     pool: vk::CommandPool,
     cmd: vk::CommandBuffer,
     fence: vk::Fence,
@@ -28,7 +28,7 @@ impl std::fmt::Debug for Gpu {
 /// A swapchain and its images.
 pub struct Swap {
     pub sc: xr::Swapchain<xr::Vulkan>,
-    images: Vec<vk::Image>,
+    pub images: Vec<vk::Image>,
     pub width: u32,
     pub height: u32,
     pub ready: bool,

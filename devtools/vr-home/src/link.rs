@@ -9,24 +9,67 @@ const FRAME: u32 = 2;
 const RECENTER: u32 = 3;
 const SCALE: u32 = 4;
 const QUIT: u32 = 5;
+const CURSOR: u32 = 6;
+const PANEL: u32 = 7;
+const PANEL_GONE: u32 = 8;
+
+// the home to the shell
+pub const POINTER: u32 = 101; // a, b: where on the panel, 0..65535 across and down
+pub const BUTTON: u32 = 102; // a: 1 left; b: 1 pressed, 0 released
+pub const SCROLL: u32 = 103; // a: steps (i32), positive down
+pub const LEAVE: u32 = 104; // the pointer left the panel
+pub const NEW_TERMINAL: u32 = 105; // a: the panel it gets
+pub const HIDDEN: u32 = 106; // a: the panel, b: 1 put away, 0 back
+pub const KEYBOARD_SHOWN: u32 = 107; // a: 1 the keyboard shown, 0 put away
 
 #[derive(Debug)]
 pub enum Message {
-    /// A new picture is in this slot.
-    Frame(usize),
+    /// A new picture for this panel, in this slot.
+    Frame(usize, usize),
     Recenter,
     /// The panel's width, millimetres.
     Scale(u32),
     Quit,
+    /// The mouse's cursor over the terminal (u, v across and down, 0..65535), or off it.
+    Cursor(Option<(f32, f32)>),
+    /// A panel of its own showed (which, the VR terminal it came from: itself for the terminal).
+    Panel(usize, usize),
+    /// It went.
+    PanelGone(usize),
+}
+
+/// The panels the shell sends: 0 the main terminal, then its areas (widgets, monitor, quick settings, hot spot), then
+/// (`FIRST_OWN` on) panels of their own: VR terminals and the windows started from them.
+pub const PANELS: usize = 16;
+pub const FIRST_OWN: usize = 5;
+/// The keyboard's panel (the shell draws it): the last one; the own panels stop before it.
+pub const KEYBOARD: usize = 15;
+
+/// One panel's picture, mapped from its memfd (two slots).
+#[derive(Debug)]
+pub struct Pic {
+    map: *mut u8,
+    map_len: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Pic {
+    const EMPTY: Pic = Pic { map: std::ptr::null_mut(), map_len: 0, width: 0, height: 0 };
+
+    fn unmap(&mut self) {
+        if !self.map.is_null() {
+            // SAFETY: our own mapping.
+            unsafe { libc::munmap(self.map.cast(), self.map_len) };
+            self.map = std::ptr::null_mut();
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct Link {
     fd: RawFd,
-    map: *mut u8,
-    map_len: usize,
-    pub width: usize,
-    pub height: usize,
+    pub pics: [Pic; PANELS],
 }
 
 impl Link {
@@ -38,41 +81,52 @@ impl Link {
             let flags = libc::fcntl(fd, libc::F_GETFL);
             libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
-        Some(Link { fd, map: std::ptr::null_mut(), map_len: 0, width: 0, height: 0 })
+        Some(Link { fd, pics: [Pic::EMPTY; PANELS] })
     }
 
-    /// The picture in a slot, as mapped from the shell's memfd.
-    pub fn slot(&self, slot: usize) -> Option<&[u8]> {
-        if self.map.is_null() || slot > 1 {
+    /// A message to the shell (dropped if its socket is full: pointer updates are many and the next one follows).
+    pub fn send(&self, kind: u32, a: u32, b: u32) {
+        self.send4(kind, a, b, 0);
+    }
+
+    pub fn send4(&self, kind: u32, a: u32, b: u32, c: u32) {
+        let words = [kind, a, b, c];
+        // SAFETY: send of 16 bytes from the array.
+        unsafe {
+            libc::send(self.fd, words.as_ptr().cast(), 16, libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL);
+        }
+    }
+
+    /// A panel's picture in a slot, as mapped from the shell's memfd.
+    pub fn slot(&self, panel: usize, slot: usize) -> Option<&[u8]> {
+        let p = self.pics.get(panel)?;
+        if p.map.is_null() || slot > 1 {
             return None;
         }
-        let len = self.width * self.height * 4;
+        let len = p.width * p.height * 4;
         // SAFETY: the mapping holds two slots of `len` bytes; the shell writes the other slot meanwhile.
-        Some(unsafe { std::slice::from_raw_parts(self.map.add(slot * len), len) })
+        Some(unsafe { std::slice::from_raw_parts(p.map.add(slot * len), len) })
     }
 
-    fn remap(&mut self, memfd: RawFd, width: usize, height: usize) {
-        self.unmap();
+    fn remap(&mut self, panel: usize, memfd: RawFd, width: usize, height: usize) {
+        let Some(p) = self.pics.get_mut(panel) else {
+            // SAFETY: not ours to keep.
+            unsafe { libc::close(memfd) };
+            return;
+        };
+        p.unmap();
         let len = width * height * 4 * 2;
         // SAFETY: the memfd is at least `len` long (the shell sized it); read only.
-        let p = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, memfd, 0) };
+        let m = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, memfd, 0) };
         // SAFETY: the mapping keeps its own reference.
         unsafe { libc::close(memfd) };
-        if p == libc::MAP_FAILED {
+        if m == libc::MAP_FAILED {
             return;
         }
-        self.map = p.cast();
-        self.map_len = len;
-        self.width = width;
-        self.height = height;
-    }
-
-    fn unmap(&mut self) {
-        if !self.map.is_null() {
-            // SAFETY: our own mapping.
-            unsafe { libc::munmap(self.map.cast(), self.map_len) };
-            self.map = std::ptr::null_mut();
-        }
+        p.map = m.cast();
+        p.map_len = len;
+        p.width = width;
+        p.height = height;
     }
 
     /// Every message waiting; `None` when the shell is gone (the socket closed or failed).
@@ -112,13 +166,23 @@ impl Link {
                         }
                     };
                     if let Some(fd) = fd {
-                        self.remap(fd, words[1] as usize, words[2] as usize);
+                        self.remap(words[3] as usize, fd, words[1] as usize, words[2] as usize);
                     }
                 }
-                FRAME => out.push(Message::Frame(words[1] as usize)),
+                FRAME => out.push(Message::Frame(words[3] as usize, words[1] as usize)),
                 RECENTER => out.push(Message::Recenter),
                 SCALE => out.push(Message::Scale(words[1])),
                 QUIT => out.push(Message::Quit),
+                CURSOR => out.push(Message::Cursor(
+                    (words[3] != 0).then(|| (words[1] as f32 / 65535.0, words[2] as f32 / 65535.0)),
+                )),
+                PANEL => out.push(Message::Panel(words[1] as usize, words[2] as usize)),
+                PANEL_GONE => {
+                    if let Some(p) = self.pics.get_mut(words[1] as usize) {
+                        p.unmap();
+                    }
+                    out.push(Message::PanelGone(words[1] as usize));
+                }
                 _ => {}
             }
         }
@@ -127,6 +191,8 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        self.unmap();
+        for p in &mut self.pics {
+            p.unmap();
+        }
     }
 }

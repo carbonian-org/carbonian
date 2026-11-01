@@ -124,15 +124,17 @@ impl Panels {
         self.retry_at = Instant::now() + Duration::from_secs(1); // not at once: a shell that closes at every connect would spin us
     }
 
+    /// On screen, or shown by the VR home (`vr_PANEL=1`, carbonian-shell 0.24.76).
     fn shown(&mut self, panel: &str) -> bool {
-        let key = format!("{panel}=1");
+        let (key, vr) = (format!("{panel}=1"), format!("vr_{panel}=1"));
+        let has = |line: &str| line.split_whitespace().any(|w| w == key || w == vr);
         if self.watch_fd().is_some() {
             self.drain();
             if self.watch.is_some() {
-                return self.last.split_whitespace().any(|w| w == key);
+                return has(&self.last);
             }
         }
-        Self::ask("state\n").map_or(true, |(_, line, _)| line.split_whitespace().any(|w| w == key))
+        Self::ask("state\n").map_or(true, |(_, line, _)| has(&line))
     }
 }
 
