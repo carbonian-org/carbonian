@@ -40,6 +40,8 @@ const TARGET_COUNT := 5
 const AUTO_RATE := 12.0      # darts a second per hand with the trigger held, in automatic
 const MAX_DARTS := 150       # the oldest go first beyond it
 var auto_fire := false       # A (right) toggles, in gun mode
+const TARGET_STAGES := [1.5, 2.5, 4.0, 6.0, 10.0]  # m: Y (left) steps through them, in gun mode
+var target_stage := 1
 var trigger_held := {"left": false, "right": false}
 var next_shot_at := {"left": 0.0, "right": 0.0}
 const DART_SPEED := 28.0     # m/s: with full gravity it drops ~6 cm over 3 m
@@ -440,6 +442,12 @@ func _on_button(button: String, side: String, pressed: bool) -> void:
 			menu_down_at = -1.0
 			recenter()
 		return
+	if pressed and button == "by_button" and gun_mode and side == "left":
+		target_stage = (target_stage + 1) % TARGET_STAGES.size()
+		for t in targets:
+			_place_target(t)
+		_update_panel()
+		return
 	if pressed and button == "by_button":
 		mark(side)
 		return
@@ -564,8 +572,9 @@ func _update_panel() -> void:
 			side, _confidence(c), p.x * 100, p.y * 100, p.z * 100, v.length(), trig, grip,
 			"  holding" if h["held"] != null else ""]
 	if gun_mode:
-		text += "darts: %d hits / %d shots (%.0f%%)   %s (A toggles)   X: back to pointing\n" % [hits, shots,
-			100.0 * hits / max(shots, 1), "AUTOMATIC" if auto_fire else "single shot"]
+		text += "darts: %d hits / %d shots (%.0f%%)   %s (A)   targets at %.1f m (Y)   X: back to pointing\n" % [
+			hits, shots, 100.0 * hits / max(shots, 1), "AUTOMATIC" if auto_fire else "single shot",
+			TARGET_STAGES[target_stage]]
 	else:
 		text += "X: dart guns and targets\n"
 	if record != null:
@@ -707,10 +716,14 @@ func _build_target() -> StaticBody3D:
 
 
 func _place_target(t: StaticBody3D) -> void:
-	# Somewhere in front of the seat, 1.5 to 4 m away, between knee and above-head height, not on another one.
+	# In front of the seat at the stage's distance (+-15%), spread wider the farther, between knee and above-head
+	# height (higher and wider far away), not on another one.
 	var frame := workspace.global_transform
+	var dist: float = TARGET_STAGES[target_stage]
+	var spread := 0.6 * dist
 	for attempt in 20:
-		var local := Vector3(randf_range(-1.6, 1.6), randf_range(0.6, 2.2), -randf_range(1.5, 4.0))
+		var local := Vector3(randf_range(-spread, spread), randf_range(0.6, 1.2 + 0.25 * dist),
+			-dist * randf_range(0.85, 1.15))
 		var p := frame * local
 		var clear := true
 		for other in targets:
