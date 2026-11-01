@@ -155,7 +155,7 @@ fn main() {
     // controllers: grip holds the panel, the stick adjusts it while held, the left menu recenters
     let hands = [path(&instance, "/user/hand/left"), path(&instance, "/user/hand/right")];
     let set = instance.create_action_set("home", "Carbonian home", 0).expect("action set");
-    let grab = set.create_action::<bool>("grab", "Hold the panel", &hands).expect("action");
+    let grab = set.create_action::<f32>("grab", "Hold the panel", &hands).expect("action");
     let hand_pose = set.create_action::<xr::Posef>("hand", "Hand", &hands).expect("action");
     let stick = set.create_action::<xr::Vector2f>("adjust", "Distance and size", &hands).expect("action");
     let menu = set.create_action::<bool>("recenter", "Recenter", &hands).expect("action");
@@ -346,16 +346,19 @@ fn main() {
             }
             for h in 0..2 {
                 let Ok(g) = grab.state(&session, hands[h]) else { continue };
+                // only a hand the cameras see moves the panel: one out of sight (held still, or drifting) lets go
                 let loc = hand_spaces[h].locate(&base, t).ok().filter(|l| {
-                    l.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID)
+                    l.location_flags.contains(xr::SpaceLocationFlags::POSITION_TRACKED)
                         && l.location_flags.contains(xr::SpaceLocationFlags::ORIENTATION_VALID)
                 });
-                if g.current_state && grabbing.is_none() && panel.placed {
+                // a firm grip takes it (over 0.6), letting go under 0.4: a finger resting on it does nothing
+                let squeeze = if g.is_active { g.current_state } else { 0.0 };
+                if squeeze > 0.6 && grabbing.is_none() && panel.placed {
                     if let Some(l) = loc {
                         grabbing = Some(h);
                         grab_offset = pose_mul(pose_inv(l.pose), panel.pose);
                     }
-                } else if !g.current_state && grabbing == Some(h) {
+                } else if (squeeze < 0.4 || loc.is_none()) && grabbing == Some(h) {
                     grabbing = None;
                 }
                 if grabbing != Some(h) {
