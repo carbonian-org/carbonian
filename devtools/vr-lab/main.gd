@@ -766,7 +766,11 @@ func fire(side: String) -> void:
 	dart.body_entered.connect(_on_dart_hit.bind(dart))
 	darts.append(dart)
 	shots += 1
-	c.trigger_haptic_pulse("haptic", 0.0, 0.6, 0.04, 0.0)
+	# One kick per 100 ms per hand at most: on automatic a pulse per dart (12/s) flooded the controllers' radio.
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(h.get("last_kick", 0.0)) >= 0.1:
+		h["last_kick"] = now
+		c.trigger_haptic_pulse("haptic", 0.0, 0.6, 0.04, 0.0)
 
 	# The aim error: the angle between where the gun points and the nearest target's centre (no ballistics),
 	# the tracking's share of a miss.
