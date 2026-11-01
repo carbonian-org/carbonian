@@ -21,6 +21,9 @@ pub const MODELS: &[(u32, &str)] = &[(0x1b4f, "Corsair K68 RGB")];
 pub const KEY_WINDOWS: usize = 0x3d;
 pub const KEY_BRIGHTNESS: usize = 0x47;
 pub const KEY_LOCK: usize = 0x60;
+/// The Windows key's place in the colour arrays: the LEDs are numbered by columns (0 Escape, 1 the back tick,
+/// 2 Tab...), not by the key ids above (`OpenRGB`'s `keys` table, checked on the `K68`).
+pub const LED_WINDOWS: usize = 17;
 /// The colour arrays hold this many keys.
 pub const KEYS: usize = 144;
 /// The highest key id the key map covers (the volume keys are 0x82 and 0x83).
@@ -210,7 +213,7 @@ impl Keyboard {
         ])
     }
 
-    /// Paints every key: `colors[id]` for key id `id`. One channel at a time, 60 + 60 + 24 bytes, submitted.
+    /// Paints every key: `colors[n]` for LED position `n` (not the key id: see `LED_WINDOWS`). One channel at a time, 60 + 60 + 24 bytes, submitted.
     pub fn paint(&self, colors: &[[u8; 3]; KEYS]) -> io::Result<()> {
         for channel in 0..3 {
             let values: Vec<u8> = colors.iter().map(|c| c[channel]).collect();

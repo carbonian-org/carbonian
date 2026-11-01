@@ -17,7 +17,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use conf::{Conf, Palette, State};
-use device::{KEY_BRIGHTNESS, KEY_LOCK, KEY_WINDOWS, KEYS, Keyboard};
+use device::{KEY_BRIGHTNESS, KEY_LOCK, KEYS, Keyboard, LED_WINDOWS};
 use sys::Ready;
 
 const HELP: &str = "usage: carbonian-keyboard [--list | --release | --help | --version]
@@ -32,7 +32,7 @@ fn colors(conf: &Conf, palette: &Palette, state: State) -> [[u8; 3]; KEYS] {
     let accent = palette.get("accent", [0xd0, 0x90, 0x30]);
     let mut all = [scale(palette.get(&conf.color, accent)); KEYS];
     if state.windows_locked {
-        all[KEY_WINDOWS] = scale(palette.get(&conf.lock_color, [0xe0, 0x30, 0x30]));
+        all[LED_WINDOWS] = scale(palette.get(&conf.lock_color, [0xe0, 0x30, 0x30]));
     }
     all
 }
