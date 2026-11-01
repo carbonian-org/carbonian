@@ -30,6 +30,8 @@ var frame_times: Array[float] = []
 var record: FileAccess       # VR_LAB_RECORD=<dir>: the poses the app sees, one line a frame
 var markers: FileAccess      # and the moments marked with B or Y (or M on the keyboard)
 var marker_count := 0
+var menu_down_at := -1.0     # the left menu button: a press recenters, held 1.5 s quits
+const MENU_HOLD_QUIT := 1.5
 var last_marker := ""
 
 
@@ -57,8 +59,10 @@ func _ready() -> void:
 	add_child(t)
 
 
-func quit_lab() -> void:
-	# The record is flushed and the OpenXR session ended cleanly (the runtime keeps no half-dead client).
+func quit_lab(reason: String) -> void:
+	# The record is flushed and the OpenXR session ended cleanly (the runtime keeps no half-dead client); the
+	# line on stdout tells vr-record.sh it was a clean quit.
+	print("[vr-lab] quit: %s" % reason)
 	if record != null:
 		record.flush()
 		markers.flush()
@@ -67,7 +71,7 @@ func quit_lab() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		quit_lab()
+		quit_lab("window closed")
 
 
 # --- recording ---------------------------------------------------------------------------------------------------
@@ -394,7 +398,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE or event.keycode == KEY_Q or \
 				(event.keycode == KEY_C and event.ctrl_pressed):
-			quit_lab()
+			quit_lab("key")
 		elif event.keycode == KEY_R:
 			recenter()
 		elif event.keycode == KEY_M:
@@ -402,8 +406,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_button(button: String, side: String, pressed: bool) -> void:
-	if pressed and button == "menu_button":
-		recenter()
+	if button == "menu_button":
+		if pressed:
+			menu_down_at = Time.get_ticks_msec() / 1000.0
+		elif menu_down_at >= 0.0:
+			menu_down_at = -1.0
+			recenter()
 		return
 	if pressed and button == "by_button":
 		mark(side)
@@ -475,6 +483,9 @@ func _process(delta: float) -> void:
 			marker.global_position = cast.get_collision_point()
 
 	_record_frame(delta)
+	if menu_down_at >= 0.0 and Time.get_ticks_msec() / 1000.0 - menu_down_at >= MENU_HOLD_QUIT:
+		menu_down_at = -1.0
+		quit_lab("left menu button held")
 
 	if Engine.get_process_frames() % 9 == 0:
 		_update_panel()
@@ -497,7 +508,7 @@ func _update_panel() -> void:
 		avg += t
 		worst = max(worst, t)
 	avg /= max(frame_times.size(), 1)
-	var text := "Carbonian VR lab   palette: %s   recenter: left menu button or R   quit: Esc, q\n" % palette.get("label", "?")
+	var text := "Carbonian VR lab   palette: %s   recenter: left menu (or R)   quit: hold left menu 1.5 s (or Esc, q)\n" % palette.get("label", "?")
 	text += "%.0f fps   frame %.1f ms (worst %.1f ms)\n" % [1.0 / max(avg, 0.0001), avg * 1000.0, worst * 1000.0]
 	var hp := camera.global_position
 	text += "head   %+6.1f %+6.1f %+6.1f cm\n" % [hp.x * 100, hp.y * 100, hp.z * 100]
