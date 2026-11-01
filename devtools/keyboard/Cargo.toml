@@ -1,0 +1,28 @@
+[package]
+name = "carbonian-keyboard"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian's RGB keyboard: the Corsair K68 in the palette's colour, its brightness and Windows-lock keys (keyboard.conf)"
+license = "GPL-3.0-or-later"
+publish = false
+
+# No dependencies: the keyboard is driven through /dev/hidraw feature reports (rust-deb.sh: libc only).
+[dependencies]
+
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

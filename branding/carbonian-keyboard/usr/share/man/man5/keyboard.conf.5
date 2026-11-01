@@ -1,0 +1,36 @@
+.TH KEYBOARD.CONF 5 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+keyboard.conf \- the colour of Carbonian's RGB keyboard
+.SH DESCRIPTION
+One \fBkey value\fR per line; \fB#\fR starts a comment.
+/etc/carbonian/keyboard.conf is read first, then ~/.config/carbonian/keyboard.conf, whose lines win.
+.BR carbonian\-keyboard (1)
+reads both again within a second of a change, and repaints the keyboard.
+A line it cannot read is reported on its standard error (the user journal) and skipped.
+.SH KEYS
+What:
+.TP
+.B color accent
+Every key's colour: a palette colour (\fBaccent\fR, \fBcolor1\fR ... \fBcolor15\fR, \fBhighlight\fR ...) or
+\fB#rrggbb\fR. A palette change repaints it.
+.PP
+How it looks:
+.TP
+.B brightness 100%
+Where the keyboard starts before its brightness key is ever pressed: \fB100%\fR, \fB66%\fR, \fB33%\fR or \fB0%\fR
+(another value takes the nearest).
+The key steps through them, and the step it leaves is remembered in ~/.local/state/carbonian/keyboard, which then
+wins over this line.
+.TP
+.B lock\-color color1
+The Windows key's colour while the padlock key locks it.
+.SH FILES
+.I /etc/carbonian/keyboard.conf
+.br
+.I ~/.config/carbonian/keyboard.conf
+.br
+.I ~/.local/state/carbonian/keyboard
+(the brightness and the lock, kept by the program)
+.SH SEE ALSO
+.BR carbonian\-keyboard (1),
+.BR carbonian\-palette (1)

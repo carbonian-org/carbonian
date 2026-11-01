@@ -1,0 +1,51 @@
+.TH CARBONIAN-KEYBOARD 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-keyboard \- Carbonian's RGB keyboard
+.SH SYNOPSIS
+.B carbonian\-keyboard
+.RB [ \-\-list " | " \-\-release " | " \-\-help " | " \-\-version ]
+.SH DESCRIPTION
+.B carbonian\-keyboard
+takes over the lighting of the Corsair K68 RGB plugged in and paints every key in the palette's colour
+(see
+.BR keyboard.conf (5)).
+With its lighting taken over, the keyboard leaves two keys to the software, and this program does them:
+.TP
+.B the brightness key
+steps 100%, 66%, 33% and off;
+.TP
+.B the padlock
+locks the Windows key: the system stops seeing it, and it turns \fBlock\-color\fR; pressed again, it unlocks it.
+.PP
+Both are remembered across replugs and reboots.
+Every other key types as before, the ABNT2 keys and the media and volume keys included.
+A palette change, or an edit of either keyboard.conf, repaints the keyboard within a second.
+.PP
+It drives the keyboard through /dev/hidraw only, and writes nothing to the keyboard's memory: unplugging it gives
+back the keyboard's own lighting and keys.
+The udev rule 70\-carbonian\-keyboard.rules gives the keyboard's nodes to the user at the seat and starts the user
+unit
+.B carbonian\-keyboard.service
+when it is plugged in; the program exits when it is unplugged.
+.SH OPTIONS
+.TP
+.B \-\-list
+The keyboards this machine has, and their /dev/hidraw nodes.
+.TP
+.B \-\-release
+Gives the keyboard back its own lighting and keys (hardware mode), as unplugging it does.
+Stop the service first (\fBsystemctl \-\-user stop carbonian\-keyboard\fR), or it keeps running over it.
+.SH FILES
+.I /etc/carbonian/keyboard.conf
+.br
+.I ~/.config/carbonian/keyboard.conf
+.br
+.I ~/.local/state/carbonian/keyboard
+.br
+.I /usr/lib/systemd/user/carbonian\-keyboard.service
+.br
+.I /usr/lib/udev/rules.d/70\-carbonian\-keyboard.rules
+.SH SEE ALSO
+.BR keyboard.conf (5),
+.BR carbonian\-palette (1),
+.BR carbonian\-deck (1)

@@ -60,3 +60,4 @@ branding/carbonian-theme/usr/share/themes/Carbonian/gtk-3.0/colors.css
 # cargo build output of the Rust programs
 launcher/target/
 devtools/deck/target/
+devtools/keyboard/target/

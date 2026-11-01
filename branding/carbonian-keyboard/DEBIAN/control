@@ -1,0 +1,15 @@
+Package: carbonian-keyboard
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: utils
+Priority: optional
+Description: Carbonian's RGB keyboard, in Rust
+ carbonian-keyboard paints a Corsair K68 RGB in the palette's colour and does what the
+ keyboard leaves to software once its lighting is taken over: the brightness key steps
+ 100%, 66%, 33% and off, the padlock locks the Windows key (the system stops seeing it,
+ the key turns red). A palette change, or an edit of /etc/carbonian/keyboard.conf or
+ ~/.config/carbonian/keyboard.conf, repaints it. The ANSI, ISO and ABNT layouts keep
+ every key typing, the ABNT2 keys included. It drives the keyboard through /dev/hidraw
+ alone (no X, no ckb-next): udev starts it, as a user service, when the keyboard is
+ plugged in, and nothing is saved to the keyboard.

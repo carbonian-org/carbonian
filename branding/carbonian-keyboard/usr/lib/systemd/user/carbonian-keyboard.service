@@ -1,0 +1,10 @@
+[Unit]
+Description=Carbonian's RGB keyboard (carbonian-keyboard)
+Documentation=man:carbonian-keyboard(1) man:keyboard.conf(5)
+# started by 70-carbonian-keyboard.rules when the keyboard is plugged in; it exits when unplugged
+
+[Service]
+ExecStart=/usr/bin/carbonian-keyboard
+Restart=on-failure
+RestartSec=2s
+Nice=5

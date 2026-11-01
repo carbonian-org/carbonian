@@ -1,0 +1,4 @@
+# carbonian-keyboard(1): the Corsair K68 RGB's two hidraw nodes belong to the user at the seat (uaccess: the
+# control interface, and the keys' bitmap, where its brightness and padlock keys arrive), and plugging it in
+# starts the user's carbonian-keyboard.service (asked for by both nodes: it is one unit, started once).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1b4f", TAG+="uaccess", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="carbonian-keyboard.service"
