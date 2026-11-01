@@ -15,6 +15,9 @@ Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF RIFT_PROBER_CONSTELLATION_
 # While a session runs the desktop slows down (vr.conf desktop_rate): Carbonian's Monado runs this hook with
 # on/off when the first session begins and the last ends (XRT_SESSION_HOOK).
 Environment="XRT_SESSION_HOOK=carbonian-ctl vr"
+# Direct mode through the compositor's lease only: with no lease (the session it came from is gone) Monado
+# must fail, not fall back to drawing in a window of the desktop (on NVIDIA that took the desktop's EGL down).
+Environment=XRT_COMPOSITOR_FORCE_WAYLAND_DIRECT=1
 Restart=on-failure
 RestartSec=3s
 # A runtime stuck on a USB device must not hold a restart for systemd's default 90 s.

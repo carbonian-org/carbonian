@@ -88,7 +88,13 @@ per-layer reprojection; the shell copies a window's buffer into its swapchain on
 keyboard and the mouse are the shell's own seat: what is typed goes to the same tmux, seen on the monitor and in
 the headset. The Touch controllers become pointers the shell routes like the mouse; the spaces (tmux windows)
 stand in an arc, the overview in 3D. While it is in VR the monitor rests (the VR mode's desktop_rate, or off).
-First step: `vr on` shows the main screen's terminal as one quad in front, typed into from the K68.
+Built (01/11): `carbonian-ctl vr home on` (carbonian-shell 0.24.75) starts carbonian-vr-home (devtools/vr-home,
+Rust, libc only), a process of its own (Vulkan inside the compositor took the desktop's EGL down on NVIDIA): the
+shell hands it the terminal's picture through a memfd. A floor in the palette with a ruler (a tick every 10 cm,
+the metres written, the seat as a cross), the terminal as a curved panel (a cylinder layer, radius 1.3 m: every
+column at reading distance); grip holds the panel, the stick while holding sets its distance and width, the left
+menu button recenters it and turns the floor with the head; it steps aside when another VR app has the focus.
+Next: the controllers drawn and a pointer into the panel (clicks and scrolling for the shell).
 
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
 made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.
