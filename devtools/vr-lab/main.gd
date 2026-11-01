@@ -86,6 +86,8 @@ func quit_lab(reason: String) -> void:
 	if record != null:
 		record.flush()
 		markers.flush()
+	if shots_log != null:
+		shots_log.flush()
 	get_tree().quit()
 
 
@@ -745,6 +747,9 @@ func fire(side: String) -> void:
 
 	var dart := RigidBody3D.new()
 	dart.mass = DART_MASS
+	# Darts do not collide with darts (layer 2, not in their mask): thousands of pairs for nothing.
+	dart.collision_layer = 2
+	dart.collision_mask = 1
 	dart.gravity_scale = DART_GRAVITY
 	dart.continuous_cd = true
 	dart.contact_monitor = true
@@ -800,13 +805,15 @@ func fire(side: String) -> void:
 	dart.set_meta("aim_target", best_i)
 	dart.set_meta("origin", muzzle.origin)
 	dart.set_meta("dir", dir)
-	_update_panel()
 
 
 func _on_dart_hit(other: Node, dart: RigidBody3D) -> void:
 	if dart.has_meta("done"):
 		return
 	dart.set_meta("done", true)
+	# One report per dart: resting darts keep touching the floor, and each contact came here (with the panel
+	# and the log rewritten), hundreds a frame with a few hundred darts down: 347 ms a frame at 1000.
+	dart.set_deferred("contact_monitor", false)
 	var hit := other is StaticBody3D and other.has_meta("target")
 	var offset := -1.0
 	if hit:
@@ -824,7 +831,6 @@ func _on_dart_hit(other: Node, dart: RigidBody3D) -> void:
 		var c: XRController3D = hands[dart.get_meta("side")]["controller"]
 		c.trigger_haptic_pulse("haptic", 0.0, 1.0, 0.08, 0.0)
 	_log_shot(dart, hit, targets.find(other) if hit else -1, offset)
-	_update_panel()
 
 
 func _log_shot(dart: RigidBody3D, hit: bool, target: int, offset: float) -> void:
@@ -835,7 +841,6 @@ func _log_shot(dart: RigidBody3D, hit: bool, target: int, offset: float) -> void
 	shots_log.store_line("%.6f,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%d,%d,%.4f" % [Time.get_unix_time_from_system(),
 		dart.get_meta("side"), o.x, o.y, o.z, d.x, d.y, d.z, dart.get_meta("aim_error"),
 		target if hit else dart.get_meta("aim_target"), 1 if hit else 0, offset])
-	shots_log.flush()
 
 
 func _update_darts(_delta: float) -> void:
@@ -859,6 +864,10 @@ func _update_darts(_delta: float) -> void:
 		if not is_instance_valid(d):
 			darts.remove_at(i)
 			continue
+		# A dart at rest is frozen: no longer simulated (they used to stay active, every one every step).
+		if not d.freeze and now - float(d.get_meta("born")) > 0.5 and d.linear_velocity.length() < 0.05 \
+				and d.angular_velocity.length() < 0.1:
+			d.freeze = true
 		if now - float(d.get_meta("born")) > DART_LIFE or d.global_position.y < -2.0:
 			if not d.has_meta("done"):
 				d.set_meta("done", true)
