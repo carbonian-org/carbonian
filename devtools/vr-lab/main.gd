@@ -40,6 +40,7 @@ const TARGET_COUNT := 5
 const DART_SPEED := 28.0     # m/s: with full gravity it drops ~6 cm over 3 m
 const DART_LIFE := 4.0
 const DART_GRAVITY := 1.0
+const DART_MASS := 0.03       # kg: heavy enough to knock the desk's blocks (0.2 kg) about
 const SIGHT_ZERO := 3.0      # m: where the iron sights meet the dart's path
 const SIGHT_HEIGHT := 0.035  # m: the sight line over the bore
 var menu_down_at := -1.0     # the left menu button: a press recenters, held 1.5 s quits
@@ -716,7 +717,7 @@ func fire(side: String) -> void:
 	var dir := -c.global_transform.basis.z.normalized()
 
 	var dart := RigidBody3D.new()
-	dart.mass = 0.01
+	dart.mass = DART_MASS
 	dart.gravity_scale = DART_GRAVITY
 	dart.continuous_cd = true
 	dart.contact_monitor = true
