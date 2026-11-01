@@ -25,6 +25,14 @@ do, no theme music. When Carbonian draws something in VR it is made for VR from 
   both cameras and the constellation tracker busy, ~120% CPU, with no app, and the headset's LEDs lit).
 - **No transitions that flash**: starting the runtime or an app must not blank the desktop's screens (today
   the NVIDIA driver blanks DP-1 when the headset's head is lit, switched off, or presents again after idle).
+- **Compatibility with the newest frameworks, and the right interaction profiles** (the user, 01/11): before
+  relying on a device, look at how the newest drivers present it (its `xrt_device_name`, the interaction profile
+  it answers, the rebinding rules from the classic profiles to it in Monado's bindings), and make Carbonian's
+  apps (Godot scenes, the Home) suggest both the classic profile and the newest one. Found on the CV1: upstream
+  Monado presents the Touch as `XRT_DEVICE_TOUCH_CONTROLLER_RIFT_CV1`, whose profile
+  (`/interaction_profiles/meta/touch_controller_rift_cv1`) is OpenXR 1.1 only, and reaches 1.0 apps through a
+  rebinding from `/interaction_profiles/oculus/touch_controller`: an app that suggests neither gets the simple
+  controller's few inputs (the Godot XR Tools demo's "hold trigger" never fired).
 - Monado is studied and changed in a local clone (`~/dev/carbonian/monado`: upstream renamed `upstream` with
   push off, the integration branch `carbonian`, one `topic/*` branch per subject), local commits only; a fork in
   carbonian-org, as foot's, when changes are worth proposing upstream (control: reports/monado-study.md).
