@@ -1,0 +1,3 @@
+# carbonian-deck(1): an Elgato Stream Deck belongs to the user at the seat (uaccess), and plugging one in
+# starts the user's carbonian-deck.service.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", TAG+="uaccess", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="carbonian-deck.service"

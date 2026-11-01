@@ -1,0 +1,12 @@
+[Unit]
+Description=Carbonian's Stream Deck (carbonian-deck)
+Documentation=man:carbonian-deck(1) man:deck.conf(5)
+# started by 70-carbonian-deck.rules when a Stream Deck is plugged in; it exits when unplugged
+
+[Service]
+ExecStart=/usr/bin/carbonian-deck
+Restart=on-failure
+RestartSec=2s
+# the programs the keys start outlive the deck
+KillMode=process
+Nice=5

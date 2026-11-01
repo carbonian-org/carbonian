@@ -1,0 +1,14 @@
+Package: carbonian-deck
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: utils
+Priority: optional
+Description: Carbonian's Stream Deck, in Rust
+ carbonian-deck draws the keys of an Elgato Stream Deck (the XL, the Original v2, the
+ MK.2) in the palette's colours, a Nerd Font glyph and a label on each, and runs a
+ key's program when it is pressed: the compositor's panels, the palettes, the screen
+ styles and filters, the sound. A palette change recolours the keys, an edit of
+ /etc/carbonian/deck.conf or ~/.config/carbonian/deck.conf redraws them, and the deck
+ dims after a while without a press. It drives the device through /dev/hidraw alone
+ (no X, no hidapi): udev starts it, as a user service, when a Stream Deck is plugged in.

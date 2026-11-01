@@ -1,0 +1,31 @@
+[package]
+name = "carbonian-deck"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian's Stream Deck: keys drawn in the palette, each runs a program (deck.conf)"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Pure Rust only (rust-deb.sh: the binary links libc and nothing else): the device is driven through
+# /dev/hidraw directly, no hidapi or libusb. fontdue draws the labels, jpeg-encoder makes the key images.
+[dependencies]
+fontdue = "0.9.5"
+jpeg-encoder = "0.7.1"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

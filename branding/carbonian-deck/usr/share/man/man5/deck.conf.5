@@ -1,0 +1,69 @@
+.TH DECK.CONF 5 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+deck.conf \- the keys of Carbonian's Stream Deck
+.SH DESCRIPTION
+One \fBkey value\fR per line; \fB#\fR starts a comment.
+/etc/carbonian/deck.conf is read first, then ~/.config/carbonian/deck.conf.
+A setting in the user's file wins over the same setting in /etc.
+Keys are taken as a whole: once the user's file has a \fBkey\fR line, its keys are the whole deck and none of the
+system's are shown (start from a copy of the system's file).
+.BR carbonian\-deck (1)
+reads both files again within a second of a change, and redraws the deck.
+A line it cannot read is reported on its standard error (the user journal) and skipped, never fatal.
+.SH KEYS
+When:
+.TP
+.B idle 10min
+How long without a press before the deck dims to \fBidle\-brightness\fR (\fBs\fR, \fBmin\fR or \fBh\fR; \fB0\fR never).
+The press that wakes it runs nothing.
+.PP
+What: the keys count from 1, the top left key, along the rows (an XL has 8 by 4).
+.TP
+.BI "key " "N " "label " TEXT
+What the key shows.
+A Nerd Font glyph first, followed by a space, is drawn large with the rest under it;
+\fB\\n\fR breaks a line. The text shrinks to fit the key.
+.TP
+.BI "key " "N " "program " COMMAND
+What a press runs, through \fBsh \-c\fR, with the session's environment.
+.TP
+.BI "key " "N " "color " NAME
+The glyph's colour, and the key's while it is held: a palette colour (\fBaccent\fR, \fBcolor1\fR ... \fBcolor15\fR,
+\fBhighlight\fR ...) or \fB#rrggbb\fR. Default: \fBaccent\fR.
+.TP
+.BI "key " "N " none
+An empty slot (in the user's file, to leave a key blank).
+.PP
+How it looks:
+.TP
+.B brightness 70%
+.TP
+.B idle\-brightness 10%
+.TP
+.B font JetBrains Mono:bold
+The labels' font, a fontconfig name.
+.TP
+.B symbols Symbols Nerd Font Mono
+Where the glyphs the label font lacks come from.
+.TP
+.B font\-size 15px
+The labels' size on a 96\-pixel key (scaled on smaller keys).
+.PP
+The colours come from the palette (/var/lib/carbonian/palette/palette): the key is \fBsurface_2\fR, its text
+\fBforeground\fR, an empty slot \fBbackground\fR.
+.SH EXAMPLE
+.nf
+key 1 label \[uF0570] Overview
+key 1 program carbonian\-ctl overview
+key 9 label \[uF03D8] Forest
+key 9 program carbonian\-palette set forest
+key 9 color color2
+.fi
+.SH FILES
+.I /etc/carbonian/deck.conf
+.br
+.I ~/.config/carbonian/deck.conf
+.SH SEE ALSO
+.BR carbonian\-deck (1),
+.BR carbonian\-palette (1),
+.BR carbonian\-ctl (1)

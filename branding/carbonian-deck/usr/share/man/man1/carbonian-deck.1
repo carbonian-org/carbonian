@@ -1,0 +1,41 @@
+.TH CARBONIAN-DECK 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-deck \- Carbonian's Stream Deck
+.SH SYNOPSIS
+.B carbonian\-deck
+.RB [ \-\-list " | " \-\-preview
+.IR DIR " | " \fB\-\-help\fR " | " \fB\-\-version\fR ]
+.SH DESCRIPTION
+.B carbonian\-deck
+draws the keys of the Elgato Stream Deck plugged in, a glyph and a label on each in the palette's colours, and runs
+a key's program when it is pressed (the keys are set in
+.BR deck.conf (5)).
+A key held down is drawn in the accent colour.
+A change of palette, or of either deck.conf, redraws the deck within a second.
+After a while without a press the deck dims; the press that wakes it runs nothing.
+.PP
+It drives the device through /dev/hidraw only.
+The udev rule 70\-carbonian\-deck.rules gives the node to the user at the seat and starts the user unit
+.B carbonian\-deck.service
+when a deck is plugged in; the program exits when the deck is unplugged.
+Models: the Stream Deck XL (tried), the Original v2 and the MK.2.
+.SH OPTIONS
+.TP
+.B \-\-list
+The Stream Decks this machine has, and their /dev/hidraw node.
+.TP
+.BI \-\-preview " DIR"
+Every key of an XL as \fIDIR\fR/key\-NN.jpg, upright, with the present deck.conf and palette: a layout seen without
+the device.
+.SH FILES
+.I /etc/carbonian/deck.conf
+.br
+.I ~/.config/carbonian/deck.conf
+.br
+.I /usr/lib/systemd/user/carbonian\-deck.service
+.br
+.I /usr/lib/udev/rules.d/70\-carbonian\-deck.rules
+.SH SEE ALSO
+.BR deck.conf (5),
+.BR carbonian\-palette (1),
+.BR carbonian\-ctl (1)
