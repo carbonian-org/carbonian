@@ -33,6 +33,14 @@ do, no theme music. When Carbonian draws something in VR it is made for VR from 
   (`/interaction_profiles/meta/touch_controller_rift_cv1`) is OpenXR 1.1 only, and reaches 1.0 apps through a
   rebinding from `/interaction_profiles/oculus/touch_controller`: an app that suggests neither gets the simple
   controller's few inputs (the Godot XR Tools demo's "hold trigger" never fired).
+- **Seated at the desk, 99% of the time** (the user, 01/11): VR on Carbonian is a desktop first, used sitting in
+  front of the PC; games that need walking are rare. Tracking may assume it: a reach of about 1 m around the head,
+  no hand faster than a few m/s, the headset nearly still (Monado: `RIFT_TOUCH_MAX_REACH`, `RIFT_TOUCH_MAX_SPEED`,
+  `RIFT_HMD_MAX_SPEED`), and scenes place their workspace relative to the head, not to the sensors' origin.
+- **The VR lab** (`devtools/vr-lab`, Godot 4): floor, horizon, a desk with things to point at and grab, a panel
+  with fps, head and per-hand confidence, all in the system palette; left menu button (or R) recenters. With
+  `VR_LAB_RECORD=<dir>` it writes the poses it sees each frame and the moments marked with B or Y (control:
+  tools/vr-record.sh records a whole session with Monado's tracker and IMU data for offline replay).
 - Monado is studied and changed in a local clone (`~/dev/carbonian/monado`: upstream renamed `upstream` with
   push off, the integration branch `carbonian`, one `topic/*` branch per subject), local commits only; a fork in
   carbonian-org, as foot's, when changes are worth proposing upstream (control: reports/monado-study.md).
