@@ -17,6 +17,18 @@ do, no theme music. When Carbonian draws something in VR it is made for VR from 
 | the XR runtime | Monado (OpenXR) | Takes the lease and drives the headset directly (direct mode): its own mode, rate and timing, no compositor in the way, while the desktop goes on on the other screens |
 | carbonian-vr | branding/carbonian-vr | vr.conf (which runtime, `start manual\|plug`), the user unit `carbonian-vr.service`, the command (`start`, `stop`, `status`, `headsets`); depends on xr-hardware (udev rules: the seat's user owns the headsets' USB devices) |
 
+## The direction (the user, 01/11/2026)
+
+- **Integrated with the shell**, more and more: VR is a part of the session (its spaces, its palette, its
+  panels), not a separate world that takes over.
+- **The least resources possible**: nothing runs, streams or lights while nobody uses it (today Monado keeps
+  both cameras and the constellation tracker busy, ~120% CPU, with no app, and the headset's LEDs lit).
+- **No transitions that flash**: starting the runtime or an app must not blank the desktop's screens (today
+  the NVIDIA driver blanks DP-1 when the headset's head is lit, switched off, or presents again after idle).
+- Monado is studied and changed in a local clone (`~/dev/carbonian/monado`: upstream renamed `upstream` with
+  push off, the integration branch `carbonian`, one `topic/*` branch per subject), local commits only; a fork in
+  carbonian-org, as foot's, when changes are worth proposing upstream (control: reports/monado-study.md).
+
 ## The runtime
 
 Debian 13's Monado (25.0) has the Rift S driver, not the CV1's. Upstream Monado has it (`rift`: the
