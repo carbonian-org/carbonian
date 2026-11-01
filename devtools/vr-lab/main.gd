@@ -30,6 +30,16 @@ var frame_times: Array[float] = []
 var record: FileAccess       # VR_LAB_RECORD=<dir>: the poses the app sees, one line a frame
 var markers: FileAccess      # and the moments marked with B or Y (or M on the keyboard)
 var marker_count := 0
+var gun_mode := false        # X toggles: a foam dart gun in each hand, targets at random places
+var targets: Array[StaticBody3D] = []
+var darts: Array[RigidBody3D] = []
+var shots := 0
+var hits := 0
+var shots_log: FileAccess    # VR_LAB_RECORD: each shot, its aim error and whether it hit
+const TARGET_COUNT := 5
+const DART_SPEED := 28.0     # m/s: with full gravity it drops ~6 cm over 3 m
+const DART_LIFE := 4.0
+const DART_GRAVITY := 1.0
 var menu_down_at := -1.0     # the left menu button: a press recenters, held 1.5 s quits
 const MENU_HOLD_QUIT := 1.5
 var last_marker := ""
@@ -92,6 +102,9 @@ func _open_record() -> void:
 		cols += ",%s_px,%s_py,%s_pz,%s_qx,%s_qy,%s_qz,%s_qw,%s_conf" % [d, d, d, d, d, d, d, d]
 	record.store_line(cols)
 	markers.store_line("unix_s,hand,note")
+	shots_log = FileAccess.open(dir.path_join("shots.csv"), FileAccess.WRITE)
+	if shots_log != null:
+		shots_log.store_line("unix_s,hand,ox,oy,oz,dx,dy,dz,aim_error_deg,target,hit,hit_offset_m")
 
 
 func _pose_cols(t: Transform3D, conf: String) -> String:
@@ -351,7 +364,11 @@ func _build_rig() -> void:
 		touch.add_child(ts)
 		c.add_child(touch)
 
-		hands[side] = {"controller": c, "ray": ray, "marker": marker, "cast": cast, "touch": touch,
+		var gun := _build_gun()
+		gun.visible = false
+		c.add_child(gun)
+
+		hands[side] = {"controller": c, "ray": ray, "marker": marker, "cast": cast, "touch": touch, "gun": gun,
 			"held": null, "hold_parent": null, "last_pos": Vector3.ZERO, "velocity": Vector3.ZERO}
 		c.button_pressed.connect(_on_button.bind(side, true))
 		c.button_released.connect(_on_button.bind(side, false))
@@ -418,7 +435,14 @@ func _on_button(button: String, side: String, pressed: bool) -> void:
 	if pressed and button == "by_button":
 		mark(side)
 		return
+	if pressed and button == "ax_button" and side == "left":
+		set_gun_mode(not gun_mode)
+		return
 	var h: Dictionary = hands[side]
+	if gun_mode and button in ["trigger_click", "trigger"]:
+		if pressed:
+			fire(side)
+		return
 	if button in ["trigger_click", "trigger"]:
 		if pressed:
 			var cast: RayCast3D = h["cast"]
@@ -485,6 +509,7 @@ func _process(delta: float) -> void:
 			marker.global_position = cast.get_collision_point()
 
 	_record_frame(delta)
+	_update_darts(delta)
 	if menu_down_at >= 0.0 and Time.get_ticks_msec() / 1000.0 - menu_down_at >= MENU_HOLD_QUIT:
 		menu_down_at = -1.0
 		quit_lab("left menu button held")
@@ -524,7 +549,231 @@ func _update_panel() -> void:
 		text += "%-5s  %-4s %+6.1f %+6.1f %+6.1f cm  %4.2f m/s  trig %.2f grip %.2f%s\n" % [
 			side, _confidence(c), p.x * 100, p.y * 100, p.z * 100, v.length(), trig, grip,
 			"  holding" if h["held"] != null else ""]
+	if gun_mode:
+		text += "darts: %d hits / %d shots (%.0f%%)   X: back to pointing\n" % [hits, shots, 100.0 * hits / max(shots, 1)]
+	else:
+		text += "X: dart guns and targets\n"
 	if record != null:
 		text += "recording   B/Y marks a bad moment: %d marked%s\n" % [
 			marker_count, ("  (last " + last_marker + ")") if last_marker != "" else ""]
 	panel.text = text
+
+# --- dart guns and targets -------------------------------------------------------------------------------------------
+
+func _build_gun() -> Node3D:
+	# The aim pose's -Z is where it points: the barrel runs along it, the grip hangs below.
+	var gun := Node3D.new()
+	var body := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(0.035, 0.05, 0.16)
+	body.mesh = bb
+	body.position = Vector3(0, 0, -0.05)
+	body.material_override = _material("surface_2")
+	gun.add_child(body)
+	var barrel := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.012
+	bc.bottom_radius = 0.012
+	bc.height = 0.12
+	barrel.mesh = bc
+	barrel.rotation_degrees = Vector3(-90, 0, 0)
+	barrel.position = Vector3(0, 0.005, -0.17)
+	barrel.material_override = _material("color3")
+	gun.add_child(barrel)
+	var grip := MeshInstance3D.new()
+	var gb := BoxMesh.new()
+	gb.size = Vector3(0.03, 0.09, 0.035)
+	grip.mesh = gb
+	grip.position = Vector3(0, -0.06, 0.0)
+	grip.rotation_degrees = Vector3(15, 0, 0)
+	grip.material_override = _material("muted")
+	gun.add_child(grip)
+	var sight := MeshInstance3D.new()
+	var sb := BoxMesh.new()
+	sb.size = Vector3(0.004, 0.012, 0.004)
+	sight.mesh = sb
+	sight.position = Vector3(0, 0.032, -0.12)
+	sight.material_override = _material("highlight", true)
+	gun.add_child(sight)
+	return gun
+
+
+func set_gun_mode(on: bool) -> void:
+	gun_mode = on
+	for side in hands:
+		var h: Dictionary = hands[side]
+		(h["gun"] as Node3D).visible = on
+		(h["ray"] as Node3D).visible = not on
+		(h["marker"] as Node3D).visible = false
+		(h["cast"] as RayCast3D).enabled = not on
+		if on and h["held"] != null:
+			_release(side)
+	if on:
+		shots = 0
+		hits = 0
+		for i in TARGET_COUNT:
+			var t := _build_target()
+			targets.append(t)
+			add_child(t)
+			_place_target(t)
+	else:
+		for t in targets:
+			t.queue_free()
+		targets.clear()
+		for d in darts:
+			d.queue_free()
+		darts.clear()
+	_update_panel()
+
+
+func _build_target() -> StaticBody3D:
+	# A disc facing the shooter: red rim, white ring, red centre; 24 cm across.
+	var t := StaticBody3D.new()
+	t.set_meta("target", true)
+	var shape := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = 0.12
+	cyl.height = 0.02
+	shape.shape = cyl
+	shape.rotation_degrees = Vector3(90, 0, 0)
+	t.add_child(shape)
+	var rings := [[0.12, "color1"], [0.08, "color15"], [0.035, "color1"]]
+	for i in rings.size():
+		var m := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = rings[i][0]
+		cm.bottom_radius = rings[i][0]
+		cm.height = 0.02 + i * 0.002
+		m.mesh = cm
+		m.rotation_degrees = Vector3(90, 0, 0)
+		m.material_override = _material(rings[i][1], i == 2)
+		t.add_child(m)
+	return t
+
+
+func _place_target(t: StaticBody3D) -> void:
+	# Somewhere in front of the seat, 1.5 to 4 m away, between knee and above-head height, not on another one.
+	var frame := workspace.global_transform
+	for attempt in 20:
+		var local := Vector3(randf_range(-1.6, 1.6), randf_range(0.6, 2.2), -randf_range(1.5, 4.0))
+		var p := frame * local
+		var clear := true
+		for other in targets:
+			if other != t and other.is_inside_tree() and other.global_position.distance_to(p) < 0.5:
+				clear = false
+		if clear or attempt == 19:
+			t.global_position = p
+			break
+	var eye := camera.global_position
+	t.look_at(Vector3(eye.x, t.global_position.y, eye.z), Vector3.UP)
+
+
+func fire(side: String) -> void:
+	var h: Dictionary = hands[side]
+	var c: XRController3D = h["controller"]
+	var muzzle: Transform3D = c.global_transform * Transform3D(Basis(), Vector3(0, 0.005, -0.24))
+	var dir := -c.global_transform.basis.z.normalized()
+
+	var dart := RigidBody3D.new()
+	dart.mass = 0.01
+	dart.gravity_scale = DART_GRAVITY
+	dart.continuous_cd = true
+	dart.contact_monitor = true
+	dart.max_contacts_reported = 1
+	dart.set_meta("born", Time.get_ticks_msec() / 1000.0)
+	dart.set_meta("side", side)
+	var shape := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.008
+	cap.height = 0.07
+	shape.shape = cap
+	shape.rotation_degrees = Vector3(90, 0, 0)
+	dart.add_child(shape)
+	var body := MeshInstance3D.new()
+	var cm := CapsuleMesh.new()
+	cm.radius = 0.008
+	cm.height = 0.07
+	body.mesh = cm
+	body.rotation_degrees = Vector3(90, 0, 0)
+	body.material_override = _material("color3")
+	dart.add_child(body)
+	var tip := MeshInstance3D.new()
+	var tm := SphereMesh.new()
+	tm.radius = 0.01
+	tm.height = 0.02
+	tip.mesh = tm
+	tip.position = Vector3(0, 0, -0.035)
+	tip.material_override = _material("color1")
+	dart.add_child(tip)
+	add_child(dart)
+	dart.global_transform = muzzle
+	dart.linear_velocity = dir * DART_SPEED + (h["velocity"] as Vector3)
+	dart.body_entered.connect(_on_dart_hit.bind(dart))
+	darts.append(dart)
+	shots += 1
+	c.trigger_haptic_pulse("haptic", 0.0, 0.6, 0.04, 0.0)
+
+	# The aim error: the angle between where the gun points and the nearest target's centre (no ballistics),
+	# the tracking's share of a miss.
+	var best := 180.0
+	var best_i := -1
+	for i in targets.size():
+		var to := (targets[i].global_position - muzzle.origin).normalized()
+		var a := rad_to_deg(acos(clamp(dir.dot(to), -1.0, 1.0)))
+		if a < best:
+			best = a
+			best_i = i
+	dart.set_meta("aim_error", best)
+	dart.set_meta("aim_target", best_i)
+	dart.set_meta("origin", muzzle.origin)
+	dart.set_meta("dir", dir)
+	_update_panel()
+
+
+func _on_dart_hit(other: Node, dart: RigidBody3D) -> void:
+	if dart.has_meta("done"):
+		return
+	dart.set_meta("done", true)
+	var hit := other is StaticBody3D and other.has_meta("target")
+	var offset := -1.0
+	if hit:
+		hits += 1
+		var t := other as StaticBody3D
+		offset = (dart.global_position - t.global_position).length()
+		# The dart sticks; the target moves elsewhere a moment later.
+		dart.freeze = true
+		var tw := create_tween()
+		tw.tween_interval(0.35)
+		tw.tween_callback(_place_target.bind(t))
+		var c: XRController3D = hands[dart.get_meta("side")]["controller"]
+		c.trigger_haptic_pulse("haptic", 0.0, 1.0, 0.08, 0.0)
+	_log_shot(dart, hit, targets.find(other) if hit else -1, offset)
+	_update_panel()
+
+
+func _log_shot(dart: RigidBody3D, hit: bool, target: int, offset: float) -> void:
+	if shots_log == null:
+		return
+	var o: Vector3 = dart.get_meta("origin")
+	var d: Vector3 = dart.get_meta("dir")
+	shots_log.store_line("%.6f,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%d,%d,%.4f" % [Time.get_unix_time_from_system(),
+		dart.get_meta("side"), o.x, o.y, o.z, d.x, d.y, d.z, dart.get_meta("aim_error"),
+		target if hit else dart.get_meta("aim_target"), 1 if hit else 0, offset])
+	shots_log.flush()
+
+
+func _update_darts(_delta: float) -> void:
+	# Darts leave along the barrel; setting their transform here would undo the physics step.
+	var now := Time.get_ticks_msec() / 1000.0
+	for i in range(darts.size() - 1, -1, -1):
+		var d := darts[i]
+		if not is_instance_valid(d):
+			darts.remove_at(i)
+			continue
+		if now - float(d.get_meta("born")) > DART_LIFE or d.global_position.y < -2.0:
+			if not d.has_meta("done"):
+				d.set_meta("done", true)
+				_log_shot(d, false, -1, -1.0)
+			d.queue_free()
+			darts.remove_at(i)
+			continue
