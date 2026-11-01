@@ -75,6 +75,12 @@ carbonian-vr names it. Until then PC Carbonian runs a local build (`devtools/vr/
 
 ## The Home (the vision, 01/11/2026; not built)
 
+**Our own, not Stardust XR** (the user, 01/11, after trying it): Stardust XR (server 0.53-rc, Flatland and its
+separate wayland-service, built on PC Carbonian) is a compositor of its own beside carbonian-shell, with its own
+Wayland socket: windows opened there are not the session's, the keyboard needs more of its pieces (manifold,
+simular), and the result felt rough. The Home is Carbonian's own, built from what the session already is (tmux,
+the shell's spaces, the palette), as below.
+
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
 made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.
 
