@@ -12,6 +12,9 @@ ExecStart=/usr/bin/carbonian-vr run
 # while an app's session runs: RIFT_PROBER_TRACKING_ON_DEMAND (Carbonian's Monado, topic/idle-tracking; an idle
 # service went from ~120% CPU to ~7%). A Monado without the patch ignores it.
 Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF RIFT_PROBER_CONSTELLATION_TRACKING=1 RIFT_PROBER_TRACKING_ON_DEMAND=1
+# While a session runs the desktop slows down (vr.conf desktop_rate): Carbonian's Monado runs this hook with
+# on/off when the first session begins and the last ends (XRT_SESSION_HOOK).
+Environment="XRT_SESSION_HOOK=carbonian-ctl vr"
 Restart=on-failure
 RestartSec=3s
 # A runtime stuck on a USB device must not hold a restart for systemd's default 90 s.

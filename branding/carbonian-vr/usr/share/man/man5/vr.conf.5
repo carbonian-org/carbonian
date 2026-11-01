@@ -17,6 +17,13 @@ What:
 .B program monado\-service
 The XR runtime: an OpenXR runtime that takes the headset through wp\-drm\-lease\-v1 (the compositor never makes
 it a screen).
+.PP
+How it looks:
+.TP
+.B desktop_rate 10Hz
+While a VR session runs, the desktop (out of sight in the headset) is drawn, and its apps are let draw, this
+often. \fBfull\fR: unchanged. carbonian\-shell reads it when a session starts (the runtime tells it with
+\fBcarbonian\-ctl vr on\fR).
 .SH FILES
 .I /etc/carbonian/vr.conf
 .br
