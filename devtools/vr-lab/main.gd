@@ -40,6 +40,8 @@ const TARGET_COUNT := 5
 const DART_SPEED := 28.0     # m/s: with full gravity it drops ~6 cm over 3 m
 const DART_LIFE := 4.0
 const DART_GRAVITY := 1.0
+const SIGHT_ZERO := 3.0      # m: where the iron sights meet the dart's path
+const SIGHT_HEIGHT := 0.035  # m: the sight line over the bore
 var menu_down_at := -1.0     # the left menu button: a press recenters, held 1.5 s quits
 const MENU_HOLD_QUIT := 1.5
 var last_marker := ""
@@ -588,14 +590,53 @@ func _build_gun() -> Node3D:
 	grip.rotation_degrees = Vector3(15, 0, 0)
 	grip.material_override = _material("muted")
 	gun.add_child(grip)
-	var sight := MeshInstance3D.new()
-	var sb := BoxMesh.new()
-	sb.size = Vector3(0.004, 0.012, 0.004)
-	sight.mesh = sb
-	sight.position = Vector3(0, 0.032, -0.12)
-	sight.material_override = _material("highlight", true)
-	gun.add_child(sight)
+	_build_sights(gun)
 	return gun
+
+
+func _build_sights(gun: Node3D) -> void:
+	# Iron sights: a rear notch (two posts) and a front post, zeroed at SIGHT_ZERO: the line over them meets the
+	# dart's path there, the sight line being SIGHT_HEIGHT over the bore and the dart falling on the way.
+	var t := SIGHT_ZERO / DART_SPEED
+	var drop := 0.5 * 9.8 * DART_GRAVITY * t * t
+	var rear_z := 0.0
+	var front_z := -0.215
+	var bore_y := 0.005
+	var rear_top := bore_y + SIGHT_HEIGHT
+	# The line from the rear notch to the point of impact at SIGHT_ZERO (below the bore line by `drop`).
+	var slope := (rear_top - (bore_y - drop)) / (SIGHT_ZERO - rear_z)
+	var front_top := rear_top - slope * (rear_z - front_z)
+	for x in [-0.006, 0.006]:
+		var post := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = Vector3(0.004, 0.012, 0.004)
+		post.mesh = pb
+		post.position = Vector3(x, rear_top - 0.006, rear_z)
+		post.material_override = _material("foreground")
+		gun.add_child(post)
+	var base := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(0.016, 0.006, 0.006)
+	base.mesh = bb
+	base.position = Vector3(0, rear_top - 0.015, rear_z)
+	base.material_override = _material("foreground")
+	gun.add_child(base)
+	var front := MeshInstance3D.new()
+	var fb := BoxMesh.new()
+	var front_h := front_top - (bore_y + 0.012)
+	fb.size = Vector3(0.003, front_h, 0.003)
+	front.mesh = fb
+	front.position = Vector3(0, front_top - front_h / 2.0, front_z)
+	front.material_override = _material("foreground")
+	gun.add_child(front)
+	var dot := MeshInstance3D.new()
+	var dm := SphereMesh.new()
+	dm.radius = 0.0025
+	dm.height = 0.005
+	dot.mesh = dm
+	dot.position = Vector3(0, front_top, front_z)
+	dot.material_override = _material("highlight", true)
+	gun.add_child(dot)
 
 
 func set_gun_mode(on: bool) -> void:
@@ -739,7 +780,10 @@ func _on_dart_hit(other: Node, dart: RigidBody3D) -> void:
 	if hit:
 		hits += 1
 		var t := other as StaticBody3D
-		offset = (dart.global_position - t.global_position).length()
+		# Off the centre in the target's plane (the dart stops with its middle a few cm before the face).
+		var rel := dart.global_position - t.global_position
+		var normal := t.global_transform.basis.z.normalized()
+		offset = (rel - normal * rel.dot(normal)).length()
 		# The dart sticks; the target moves elsewhere a moment later.
 		dart.freeze = true
 		var tw := create_tween()
