@@ -184,7 +184,10 @@ for P in "$CARBONIAN_SRC"/packaging/patches/*/; do
 	for p in "${PORTS[@]}"; do
 		compiles $p || continue
 		case " $arches " in *" ${ARCH[$p]} "*) ;; *) continue ;; esac
-		has "$(reprepro -b $R --list-format '${version}\n' listfilter ${SUITE[$p]} "\$Source (== $s)" | head -1)" || need="$need $p"
+		# every version of the source's binaries in the suite, not the first: an Architecture: all binary the
+		# rebuild leaves to Debian (matplotlib's python-matplotlib-data) may be listed first, and head -1 then
+		# asked for the same pi2 rebuild on every sync (31/10: matplotlib three times in a row)
+		has "$(reprepro -b $R --list-format '${version}\n' listfilter ${SUITE[$p]} "\$Source (== $s)" | sort -u)" || need="$need $p"
 	done
 	[ -n "$need" ] || continue
 	failed $s $tag && { say "skip $s $tag (failed before)"; continue; }
