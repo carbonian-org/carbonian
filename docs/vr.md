@@ -77,14 +77,16 @@ Hands and devices:
   as they are pressed (the keys' bitmap), and carbonian-keyboard lights the home row on the real K68 (F and J
   brighter) while VR runs, so the hands find it (the per-key LED positions, reports/k68-rgb-protocol.md in the
   control repository).
-- The Stream Deck gets a VR page in deck.conf: start and stop, recentre, change space, switch the audio.
+- The Stream Deck gets a VR page in deck.conf: start and stop, recentre, change space.
 
 Behaviour:
 
 - The proximity sensor (`HEAD_DETECT`): the headset off the head pauses the Home, and the deck and the keyboard
   go back to normal.
-- **Silence by default**, no theme music. Starting VR moves the audio to the Rift's earphones, stopping it moves
-  it back (WirePlumber had picked the Rift by accident on this machine; here it is deliberate and undone).
+- **Silence by default**, no theme music, and **the audio stays where it is** (the user, 01/11: on PC Carbonian,
+  the Scarlett): starting VR does not move it. Sending it to the Rift's earphones is an option for later
+  (`audio rift`), never the default; WirePlumber had picked the Rift by accident on this machine, and the
+  Scarlett is set as the default sink and source.
 - The desktop is untouched: DP-1 keeps the session; the lease keeps everything of the desktop off the headset.
 - Later and optional: one chosen Wayland window (a browser) as a panel, its buffer shared by the compositor;
   a window picked by the user, never the whole monitor.
@@ -101,7 +103,7 @@ carbonian-vr start
             └─ carbonian-notify     → toasts
 ```
 
-vr.conf would grow, by the convention (when, what, how it looks): `home on`, `audio rift|keep`,
+vr.conf would grow, by the convention (when, what, how it looks): `home on`, `audio keep|rift` (keep, the default),
 `distance 1.2m`, `curve 30°`, `floor grid|none`, `style off|scanlines|...`. A feature where the hardware
 allows it; the Pi 2 stays the floor of Carbonian, not of VR.
 
