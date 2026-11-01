@@ -38,14 +38,14 @@ var hits := 0
 var shots_log: FileAccess    # VR_LAB_RECORD: each shot, its aim error and whether it hit
 const TARGET_COUNT := 5
 const AUTO_RATE := 12.0      # darts a second per hand with the trigger held, in automatic
-const MAX_DARTS := 150       # the oldest go first beyond it
+const MAX_DARTS := 2000      # the oldest go first beyond it
 var auto_fire := false       # A (right) toggles, in gun mode
 const TARGET_STAGES := [1.5, 2.5, 4.0, 6.0, 10.0]  # m: Y (left) steps through them, in gun mode
 var target_stage := 1
 var trigger_held := {"left": false, "right": false}
 var next_shot_at := {"left": 0.0, "right": 0.0}
 const DART_SPEED := 28.0     # m/s: with full gravity it drops ~6 cm over 3 m
-const DART_LIFE := 4.0
+const DART_LIFE := 60.0     # s: darts stay this long (a stress test for Godot's physics and rendering)
 const DART_GRAVITY := 1.0
 const DART_MASS := 0.03       # kg: heavy enough to knock the desk's blocks (0.2 kg) about
 const SIGHT_ZERO := 3.0      # m: where the iron sights meet the dart's path
@@ -572,6 +572,7 @@ func _update_panel() -> void:
 			side, _confidence(c), p.x * 100, p.y * 100, p.z * 100, v.length(), trig, grip,
 			"  holding" if h["held"] != null else ""]
 	if gun_mode:
+		text += "darts in scene: %d   " % darts.size()
 		text += "darts: %d hits / %d shots (%.0f%%)   %s (A)   targets at %.1f m (Y)   X: back to pointing\n" % [
 			hits, shots, 100.0 * hits / max(shots, 1), "AUTOMATIC" if auto_fire else "single shot",
 			TARGET_STAGES[target_stage]]
