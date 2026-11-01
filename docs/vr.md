@@ -81,6 +81,15 @@ Wayland socket: windows opened there are not the session's, the keyboard needs m
 simular), and the result felt rough. The Home is Carbonian's own, built from what the session already is (tmux,
 the shell's spaces, the palette), as below.
 
+**The shell moves into VR** (the user, 01/11): no second compositor. On `carbonian-ctl vr on` carbonian-shell
+itself opens an OpenXR session (Monado) and shows the windows it already manages, the foot with tmux, the spaces,
+the panels, in front of the user: each window an OpenXR quad layer (the runtime composites it, crisp text and
+per-layer reprojection; the shell copies a window's buffer into its swapchain only when the window changed). The
+keyboard and the mouse are the shell's own seat: what is typed goes to the same tmux, seen on the monitor and in
+the headset. The Touch controllers become pointers the shell routes like the mouse; the spaces (tmux windows)
+stand in an arc, the overview in 3D. While it is in VR the monitor rests (the VR mode's desktop_rate, or off).
+First step: `vr on` shows the main screen's terminal as one quad in front, typed into from the K68.
+
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
 made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.
 
