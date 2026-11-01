@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Carbonian browser
+Comment=Chromium in a window of its own
+Exec=carbonian-browse %U
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+NoDisplay=true

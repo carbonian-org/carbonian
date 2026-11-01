@@ -1,0 +1,28 @@
+.TH CARBONIAN-BROWSE 1 "October 2026" "Carbonian" "User Commands"
+.SH NAME
+carbonian-browse \- open links in Chromium without covering the terminal pane
+.SH SYNOPSIS
+.B carbonian-browse
+.I URL
+[...]
+.SH DESCRIPTION
+A link clicked in a terminal goes through
+.BR xdg-open (1)
+to Chromium, which would start as a guest of that pane and dock over it.
+.B carbonian-browse
+is the default web browser of the Carbonian desktop (its
+.I carbonian-browse.desktop
+entry, set in
+.IR carbonian-mimeapps.list )
+and avoids that.
+.PP
+If Chromium is running, it takes each URL in a new tab.
+Otherwise it starts in a new tmux window of the
+.B carbonian
+session, named
+.IR web ,
+which becomes the current one; the pane the link was clicked in is left as it was.
+.SH SEE ALSO
+.BR chromium (1),
+.BR xdg-open (1),
+.BR carbonian (7)

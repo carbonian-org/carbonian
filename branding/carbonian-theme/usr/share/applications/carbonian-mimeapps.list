@@ -1,0 +1,5 @@
+# The default programs under XDG_CURRENT_DESKTOP=carbonian: links open through carbonian-browse(1) (a window of its own, not over a pane).
+[Default Applications]
+text/html=carbonian-browse.desktop
+x-scheme-handler/http=carbonian-browse.desktop
+x-scheme-handler/https=carbonian-browse.desktop

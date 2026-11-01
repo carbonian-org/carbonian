@@ -1,0 +1,7 @@
+#!/bin/sh
+# carbonian-browse URL...: open links in Chromium without covering the pane they were clicked in.
+# A link opened from a terminal (xdg-open) starts Chromium as a guest of that pane and it docks over it.
+# A running Chromium takes the link in a new tab; otherwise it starts in a tmux window of its own, which becomes the current one.
+if pgrep -u "$(id -u)" -x chromium >/dev/null 2>&1; then exec chromium "$@"; fi
+if tmux has-session -t carbonian 2>/dev/null; then exec tmux new-window -t carbonian: -n web chromium "$@"; fi
+exec chromium "$@"
