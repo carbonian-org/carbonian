@@ -28,7 +28,7 @@ read all the others, they follow one convention. A new setting follows it too.
 
 | File | Configures | Keys, in order |
 |---|---|---|
-| `widgets.conf` | the widgets screen | `column <width%>`, then slots `name height% command` |
+| `widgets.conf` | the widgets screen | `enabled yes|no` (no: the panel is off, never started; the user's line wins over the system's), then `column <width%>` and slots `name height% command` |
 | `drawer.conf` | the drawer | slots `name height% command`, `width <%>` |
 | `launcher.conf` | the commands the launcher leaves out (the user's lines add to the system's) | `hide NAME...` (read each time the launcher opens) |
 | `hotspot.conf` | the hot spot | `corner`, `dwell`, `program`, `size`, `glow` (`carbonian-ctl hotspot reload`) |

@@ -10,7 +10,19 @@ See
 Lines starting with
 .B #
 and blank lines are ignored.
-There are two kinds of line:
+There are three kinds of line:
+.TP
+.BR enabled " yes|no"
+The first line, when present.
+.B no
+turns the widgets off: the panel is never started, nothing opens it (keys, gesture, hot zone, the status line,
+.BR carbonian\-ctl ),
+the overview leaves its tile out, and its programs cost no memory.
+This line is read from /etc/carbonian/widgets.conf and then from the user's file, whose line wins (the slots are not merged).
+.B "carbonian\-ctl widgets reload"
+applies it without a restart: turned off, the open panel goes away and its tmux session ends.
+The default is
+.BR yes .
 .TP
 .BI column " WIDTH"
 Start a column, left to right.
