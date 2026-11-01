@@ -39,11 +39,13 @@ do, no theme music. When Carbonian draws something in VR it is made for VR from 
   `RIFT_HMD_MAX_SPEED`), and scenes place their workspace relative to the head, not to the sensors' origin.
 - **The VR lab** (`devtools/vr-lab`, Godot 4): floor, horizon, a desk with things to point at and grab, a panel
   with fps, head and per-hand confidence, all in the system palette; left menu button (or R) recenters. With
-  `VR_LAB_RECORD=<dir>` it writes the poses it sees each frame and the moments marked with B or Y (control:
-  tools/vr-record.sh records a whole session with Monado's tracker and IMU data for offline replay).
-- Monado is studied and changed in a local clone (`~/dev/carbonian/monado`: upstream renamed `upstream` with
-  push off, the integration branch `carbonian`, one `topic/*` branch per subject), local commits only; a fork in
-  carbonian-org, as foot's, when changes are worth proposing upstream (control: reports/monado-study.md).
+  `VR_LAB_RECORD=<dir>` it writes the poses it sees each frame, the moments marked with B and each shot. X: dart
+  guns, A: automatic, Y: the targets' distance. The VR dev tools are beside it (devtools/vr: vr-record.sh records a
+  whole session with Monado's tracker and IMU data for offline replay, ct-dataset.py reads it).
+- Monado is Carbonian's fork, carbonian-org/monado (private, as foot's): `main` is upstream plus Carbonian's
+  commits, listed in its CARBONIAN.md; the clone keeps upstream as `upstream`, push off. What was measured and
+  why each change: carbonian-control reports/monado-study.md. Changes worth proposing upstream go as merge requests
+  on gitlab.freedesktop.org (the user's account).
 
 ## The runtime
 
@@ -51,7 +53,7 @@ Debian 13's Monado (25.0) has the Rift S driver, not the CV1's. Upstream Monado 
 headset and the Touch controllers through its radio; `rift_sensor`: the cameras; constellation tracking
 through Ceres). It builds without X11, XCB, SDL2 or OpenCV (Debian's package pulls libxss1 through SDL2,
 against Carbonian's no-X goal). The plan: the factory builds upstream Monado that way (packaging), and
-carbonian-vr names it. Until then PC Carbonian runs a local build (control `tools/build-monado.sh`, into
+carbonian-vr names it. Until then PC Carbonian runs a local build (`devtools/vr/build-monado.sh`, into
 /var/tmp/monado-install, named in the user's vr.conf).
 
 ## What the first run taught (01/11/2026, PC Carbonian, Rift CV1)

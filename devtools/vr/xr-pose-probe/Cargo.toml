@@ -1,0 +1,17 @@
+[package]
+name = "xr-pose-probe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "PC Carbonian: records the poses the XR runtime gives (head, both controllers), with guided motion tests"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+openxr = { version = "0.22.0", features = ["loaded"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
