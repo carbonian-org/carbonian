@@ -13,7 +13,7 @@ Carbonian's RGB keyboard: a Corsair K68 RGB in the palette's colour, with its br
   one less `0x31` and `0x53`, the two keys ABNT2 adds (left out, they went dead). The map reaches `0x83`, the volume
   keys. Nothing goes to the keyboard's flash (never `07 13`); unplugging it undoes everything, and
   `carbonian-keyboard --release` does the same without unplugging.
-- **The two keys left to it.** Brightness (`0x56`) steps 100%, 66%, 33%, off; the padlock (`0x60`) puts the Windows
+- **The two keys left to it.** Brightness (`0x47`) steps 100%, 66%, 33%, off; the padlock (`0x60`) puts the Windows
   key (`0x3d`) at `40` and paints it `lock-color`. Both are remembered in `~/.local/state/carbonian/keyboard`.
   The media and volume keys keep working by themselves (the consumer report).
 - **The life.** `70-carbonian-keyboard.rules` gives both nodes to the user at the seat (uaccess) and starts the user

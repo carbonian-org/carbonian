@@ -19,7 +19,7 @@ pub const MODELS: &[(u32, &str)] = &[(0x1b4f, "Corsair K68 RGB")];
 
 /// The Windows key, and the two keys the keyboard leaves to the software in software mode.
 pub const KEY_WINDOWS: usize = 0x3d;
-pub const KEY_BRIGHTNESS: usize = 0x56;
+pub const KEY_BRIGHTNESS: usize = 0x47;
 pub const KEY_LOCK: usize = 0x60;
 /// The colour arrays hold this many keys.
 pub const KEYS: usize = 144;
