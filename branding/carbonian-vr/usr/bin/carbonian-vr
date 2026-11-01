@@ -1,0 +1,48 @@
+#!/bin/sh
+# carbonian-vr start|stop|status|headsets|run|plug: Carbonian's VR. The headset is never a screen of the session:
+# carbonian-shell offers its connector (a non-desktop output) for lease, and the XR runtime (vr.conf
+# "program", Monado by default) takes it through wp-drm-lease-v1 and drives it directly, while the desktop
+# goes on on the other screens. "run" is what the user unit carbonian-vr.service executes; "plug" is what a
+# headset plugged in runs (it starts the runtime only with "start plug" in vr.conf).
+set -e
+conf() {   # conf KEY DEFAULT: the last "KEY value" line of /etc/carbonian/vr.conf, then of the user's
+  v=$2
+  for f in /etc/carbonian/vr.conf "${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/vr.conf"; do
+    [ -r "$f" ] || continue
+    w=$(sed -n "s/^[[:space:]]*$1[[:space:]][[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p" "$f" | tail -n 1)
+    [ -n "$w" ] && v=$w
+  done
+  printf '%s\n' "$v"
+}
+headsets() {   # the XR devices udev tagged (xr-hardware), and the connectors with nothing that is a screen
+  found=0
+  for d in /sys/bus/usb/devices/*; do
+    [ -r "$d/idVendor" ] || continue
+    if udevadm info -q property -p "$d" 2>/dev/null | grep -q '^ID_xrhardware=1'; then
+      printf 'usb  %s:%s  %s\n' "$(cat "$d/idVendor")" "$(cat "$d/idProduct")" "$(cat "$d/product" 2>/dev/null)"
+      found=1
+    fi
+  done
+  [ $found = 1 ] || echo "no XR device seen on USB"
+}
+case "${1:-status}" in
+  run)
+    program=$(conf program monado-service)
+    command -v "${program%% *}" >/dev/null 2>&1 || { echo "carbonian-vr: no runtime: $program (vr.conf program)" >&2; exit 1; }
+    exec $program
+    ;;
+  plug)   # 71-carbonian-vr.rules, through carbonian-vr-plug.service: a headset was plugged in
+    [ "$(conf start manual)" = plug ] || exit 0
+    systemctl --user start carbonian-vr.service
+    ;;
+  start) systemctl --user start carbonian-vr.service && echo "carbonian-vr: $(conf program monado-service) started" ;;
+  stop) systemctl --user stop carbonian-vr.service && echo "carbonian-vr: stopped" ;;
+  status)
+    echo "runtime: $(conf program monado-service) ($(systemctl --user is-active carbonian-vr.service 2>/dev/null || true))"
+    echo "start:   $(conf start manual)"
+    headsets
+    ;;
+  headsets) headsets ;;
+  -h|--help) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: carbonian-vr start|stop|status|headsets" >&2; exit 2 ;;
+esac

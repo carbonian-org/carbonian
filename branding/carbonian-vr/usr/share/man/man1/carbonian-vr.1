@@ -1,0 +1,51 @@
+.TH CARBONIAN-VR 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-vr \- Carbonian's VR: the headset and the XR runtime
+.SH SYNOPSIS
+.B carbonian\-vr
+.RB [ start " | " stop " | " status " | " headsets ]
+.SH DESCRIPTION
+A VR headset is never a screen of the Carbonian session.
+.BR carbonian\-shell (1)
+sees its connector marked non\-desktop and offers it for lease (wp\-drm\-lease\-v1) instead of placing
+windows on it; the XR runtime asks for the lease and drives the headset directly, at its own rate,
+while the desktop goes on on the other screens.
+When the runtime stops, the connector goes back to the compositor, which offers it again.
+.PP
+.B carbonian\-vr
+runs the runtime named in
+.BR vr.conf (5)
+(Monado by default) as the user unit
+.BR carbonian\-vr.service ,
+with the session's environment.
+.SH COMMANDS
+.TP
+.B start
+Starts the runtime.
+.TP
+.B stop
+Stops it; the headset's connector goes back to the compositor.
+.TP
+.B status
+The runtime, whether it runs, when it starts, and the headsets seen (the default).
+.TP
+.B headsets
+The XR devices on USB (those xr\-hardware's udev rules tag).
+.PP
+.B run
+and
+.B plug
+are for the units: the first is what carbonian\-vr.service executes, the second what plugging a headset
+in runs (it starts the runtime only with \fBstart plug\fR in vr.conf).
+.SH FILES
+.I /etc/carbonian/vr.conf
+.br
+.I ~/.config/carbonian/vr.conf
+.br
+.I /usr/lib/systemd/user/carbonian\-vr.service
+.br
+.I /usr/lib/udev/rules.d/71\-carbonian\-vr.rules
+.SH SEE ALSO
+.BR vr.conf (5),
+.BR carbonian\-shell (1),
+.BR monado\-service (1)

@@ -1,0 +1,14 @@
+[Unit]
+Description=Carbonian's VR runtime (carbonian-vr)
+Documentation=man:carbonian-vr(1) man:vr.conf(5)
+# started by carbonian-vr start (or on plug, with start plug in vr.conf); the session's environment
+# (WAYLAND_DISPLAY) lets the runtime ask carbonian-shell for the headset's lease
+
+[Service]
+ExecStart=/usr/bin/carbonian-vr run
+# Monado: no terminal under systemd (it would wait on stdin), it keeps running when the last app leaves, and
+# the Rift's constellation tracking is on (upstream leaves it off by default: without it the CV1's sensors are
+# found but never stream, the headset has the IMU alone and the Touch controllers have no position)
+Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF RIFT_PROBER_CONSTELLATION_TRACKING=1
+Restart=on-failure
+RestartSec=3s

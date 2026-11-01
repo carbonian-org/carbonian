@@ -1,0 +1,7 @@
+[Unit]
+Description=Carbonian's VR: a headset plugged in (carbonian-vr plug)
+Documentation=man:carbonian-vr(1) man:vr.conf(5)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/carbonian-vr plug

@@ -1,0 +1,111 @@
+# VR on Carbonian
+
+Started 01/11/2026 on PC Carbonian, with an Oculus Rift CV1 (headset, two constellation sensors, Touch
+controllers) on an RTX 3070 Ti (NVIDIA 615).
+
+## The principle
+
+**A headset is never a screen of the session.** The terminal is the desktop, and the headset is not a
+place to mirror it: no floating copy of the monitors in a virtual room, as the headset makers' own desktops
+do, no theme music. When Carbonian draws something in VR it is made for VR from the start.
+
+## How it fits together
+
+| Piece | Where | Role |
+|---|---|---|
+| carbonian-shell | shell repo | A connector whose EDID marks it non-desktop (a headset) is never made an output of the session: it is offered for lease (wp-drm-lease-v1, wlroots' `wlr_drm_lease_v1_manager`) and granted to the runtime that asks. The lease ends with the runtime, and the connector is offered again |
+| the XR runtime | Monado (OpenXR) | Takes the lease and drives the headset directly (direct mode): its own mode, rate and timing, no compositor in the way, while the desktop goes on on the other screens |
+| carbonian-vr | branding/carbonian-vr | vr.conf (which runtime, `start manual\|plug`), the user unit `carbonian-vr.service`, the command (`start`, `stop`, `status`, `headsets`); depends on xr-hardware (udev rules: the seat's user owns the headsets' USB devices) |
+
+## The runtime
+
+Debian 13's Monado (25.0) has the Rift S driver, not the CV1's. Upstream Monado has it (`rift`: the
+headset and the Touch controllers through its radio; `rift_sensor`: the cameras; constellation tracking
+through Ceres). It builds without X11, XCB, SDL2 or OpenCV (Debian's package pulls libxss1 through SDL2,
+against Carbonian's no-X goal). The plan: the factory builds upstream Monado that way (packaging), and
+carbonian-vr names it. Until then PC Carbonian runs a local build (control `tools/build-monado.sh`, into
+/var/tmp/monado-install, named in the user's vr.conf).
+
+## What the first run taught (01/11/2026, PC Carbonian, Rift CV1)
+
+- The whole path works: Monado wakes the headset over USB (its HDMI only shows a connector then), the shell
+  offers HDMI-A-2 for lease, Monado takes it and drives it in Vulkan direct mode (VK_EXT_acquire_drm_display,
+  NVIDIA 615); the session stays on DP-1 and `carbonian-ctl caps` never lists the headset. hello_xr (OpenXR
+  SDK) shows its scene, with rotation, position and both Touch controllers in hand.
+- **Constellation tracking is off by default upstream** (`RIFT_PROBER_CONSTELLATION_TRACKING`): without it the
+  sensors are found and their calibration read, but they never stream; the headset has its IMU alone and the
+  controllers no position. carbonian-vr.service turns it on, with `XRT_NO_STDIN=1` (no terminal under systemd)
+  and `IPC_EXIT_ON_DISCONNECT=OFF`.
+- Monado builds its device list when it starts: the Touch controllers must be awake then (Oculus button), or
+  they are left out until the next start. To fix in carbonian-vr (restart the runtime when a controller wakes,
+  or Monado taking them late).
+- Haptics on the left controller time out (`-110`); some camera frames arrive short at start (UVC). Open.
+- Logs per part: `RIFT_LOG`, `RIFT_SENSOR_LOG`, `CONSTELLATION_TRACKER_LOG`, `UVC_LOG` (`debug`, `trace`).
+- hello_xr quits when its stdin closes (it waits for Enter): feed it a pipe that stays open.
+
+## The Home (the vision, 01/11/2026; not built)
+
+A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
+made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.
+
+```
+                 ┌──────────┐
+     ┌───────┐   │   tmux   │   ┌───────┐
+     │ space │   │  active  │   │ space │      the shell's spaces in an arc around you
+     │   2   │   │   pane   │   │   3   │
+     └───────┘   └──────────┘   └───────┘
+        ◦ clock    ◦ sysmon    ◦ home        small widgets, floating low
+   ─────────────────────────────────────────  a horizon in the accent, the palette's background
+              [ the K68, seen in VR ]
+```
+
+| Piece | How | What exists already |
+|---|---|---|
+| Terminal panels | each tmux window or pane is a text panel: the Home is a tmux client in control mode, so what is typed in VR shows on the monitor and the other way round | the shell's tmux control mode (dock.c) |
+| Spaces | the shell's spaces in an arc; turning round changes space: the overview, in 3D | `carbonian-ctl overview`, the spaces' state |
+| Text | JetBrains Mono with the Nerd Font glyphs, drawn by the Home itself | carbonian-deck's label renderer |
+| Palette | background, surfaces and accent from /var/lib/carbonian/palette/palette; a palette change recolours the Home at once, with the keyboard, the mouse and the deck | those three daemons do it already |
+| Styles | scanlines, phosphor, CRT as optional shaders, from the same style.conf | the shell's styles |
+| Widgets | clock, sysmon, carbonian-home (the house's scenes): terminal programs already, so panels | widgets.conf |
+| Notifications | carbonian-notify's toasts in the field of view | carbonian-notify |
+
+Hands and devices:
+
+- The Touch controllers are pointers: focus a panel, drag it, change its distance and curve; the trigger
+  clicks, the stick scrolls.
+- The physical keyboard stays the keyboard (the CV1 has no passthrough): the Home draws a K68 whose keys light
+  as they are pressed (the keys' bitmap), and carbonian-keyboard lights the home row on the real K68 (F and J
+  brighter) while VR runs, so the hands find it (the per-key LED positions, reports/k68-rgb-protocol.md in the
+  control repository).
+- The Stream Deck gets a VR page in deck.conf: start and stop, recentre, change space, switch the audio.
+
+Behaviour:
+
+- The proximity sensor (`HEAD_DETECT`): the headset off the head pauses the Home, and the deck and the keyboard
+  go back to normal.
+- **Silence by default**, no theme music. Starting VR moves the audio to the Rift's earphones, stopping it moves
+  it back (WirePlumber had picked the Rift by accident on this machine; here it is deliberate and undone).
+- The desktop is untouched: DP-1 keeps the session; the lease keeps everything of the desktop off the headset.
+- Later and optional: one chosen Wayland window (a browser) as a panel, its buffer shared by the compositor;
+  a window picked by the user, never the whole monitor.
+
+Architecture:
+
+```
+carbonian-vr start
+  └─ Monado (OpenXR, no X)  ←── the HDMI lease ──  carbonian-shell
+       └─ carbonian-vr-home (Rust: OpenXR + Vulkan, the openxr and ash crates; no SDL, no X)
+            ├─ tmux (control mode)  → panels
+            ├─ carbonian-ctl watch  → spaces, state, overview
+            ├─ palette, style.conf  → colours and shaders
+            └─ carbonian-notify     → toasts
+```
+
+vr.conf would grow, by the convention (when, what, how it looks): `home on`, `audio rift|keep`,
+`distance 1.2m`, `curve 30°`, `floor grid|none`, `style off|scanlines|...`. A feature where the hardware
+allows it; the Pi 2 stays the floor of Carbonian, not of VR.
+
+An order: (1) close what is there (the lease, carbonian-vr, Monado packaged by the factory); (2) the smallest
+Home: an empty space in the palette and **one tmux pane**, readable and typed into; (3) the spaces in an arc and
+the Touch pointers; (4) widgets, notifications, the deck's VR page; (5) the keyboard seen in VR and the home row
+lit on the K68.

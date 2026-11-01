@@ -1,0 +1,25 @@
+.TH VR.CONF 5 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+vr.conf \- Carbonian's VR runtime
+.SH DESCRIPTION
+One \fBkey value\fR per line; \fB#\fR starts a comment.
+/etc/carbonian/vr.conf is read first, then ~/.config/carbonian/vr.conf, whose lines win.
+.BR carbonian\-vr (1)
+reads them when it starts the runtime.
+.SH KEYS
+When:
+.TP
+.B start manual
+\fBmanual\fR: the runtime starts with \fBcarbonian\-vr start\fR. \fBplug\fR: also when a headset is plugged in.
+.PP
+What:
+.TP
+.B program monado\-service
+The XR runtime: an OpenXR runtime that takes the headset through wp\-drm\-lease\-v1 (the compositor never makes
+it a screen).
+.SH FILES
+.I /etc/carbonian/vr.conf
+.br
+.I ~/.config/carbonian/vr.conf
+.SH SEE ALSO
+.BR carbonian\-vr (1)

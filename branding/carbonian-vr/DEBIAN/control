@@ -1,0 +1,15 @@
+Package: carbonian-vr
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: xr-hardware
+Recommends: carbonian-shell (>= 0.24.73)
+Section: utils
+Priority: optional
+Description: Carbonian's VR: the headset, the XR runtime and their settings
+ carbonian-vr gathers what a VR headset needs on Carbonian: vr.conf (which XR runtime,
+ when it starts), the user unit that runs it, and the carbonian-vr command (start, stop,
+ status, the headsets seen). The headset is never a screen of the session:
+ carbonian-shell leases its connector to the runtime (wp-drm-lease-v1), which drives it
+ directly while the desktop goes on on the other screens. xr-hardware gives the seat's
+ user the headsets' USB devices. Tried on an Oculus Rift CV1, with Monado.
