@@ -14,3 +14,5 @@ ExecStart=/usr/bin/carbonian-vr run
 Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF RIFT_PROBER_CONSTELLATION_TRACKING=1 RIFT_PROBER_TRACKING_ON_DEMAND=1
 Restart=on-failure
 RestartSec=3s
+# A runtime stuck on a USB device must not hold a restart for systemd's default 90 s.
+TimeoutStopSec=5s
