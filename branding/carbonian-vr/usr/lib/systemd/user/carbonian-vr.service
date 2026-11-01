@@ -8,7 +8,9 @@ Documentation=man:carbonian-vr(1) man:vr.conf(5)
 ExecStart=/usr/bin/carbonian-vr run
 # Monado: no terminal under systemd (it would wait on stdin), it keeps running when the last app leaves, and
 # the Rift's constellation tracking is on (upstream leaves it off by default: without it the CV1's sensors are
-# found but never stream, the headset has the IMU alone and the Touch controllers have no position)
-Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF RIFT_PROBER_CONSTELLATION_TRACKING=1
+# found but never stream, the headset has the IMU alone and the Touch controllers have no position), but only
+# while an app's session runs: RIFT_PROBER_TRACKING_ON_DEMAND (Carbonian's Monado, topic/idle-tracking; an idle
+# service went from ~120% CPU to ~7%). A Monado without the patch ignores it.
+Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF RIFT_PROBER_CONSTELLATION_TRACKING=1 RIFT_PROBER_TRACKING_ON_DEMAND=1
 Restart=on-failure
 RestartSec=3s
