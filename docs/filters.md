@@ -38,7 +38,7 @@ commented lines, and an example (`dim`). See docs/configuration.md.
    matrix between two filters on a timer, damages the whole screen of each output on every step (the scene
    does not know the renderer's state changed), and keeps direct scanout off while a filter is on or fading
    (a scanned-out buffer never goes through the renderer, so a fullscreen app would stay in colour).
-3. **Quick settings** (`quick-settings`: the Filter tile) and `filters.conf`.
+3. **Quick settings** (`carbonian-widget quick`: the Filter tile) and `filters.conf`.
 
 Night light (gamma table, KMS) and the filter are independent and stack. Screenshots and recordings
 (screencopy) show the filtered picture.

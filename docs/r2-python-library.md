@@ -86,7 +86,8 @@ Changes, all in `branding/carbonian-theme`:
   `sys.path.insert(0, '/usr/lib/carbonian')` plus `import carbonianpalette as op`. Check whether
   it needs `/usr/lib/carbonian` on the path for anything else; today it does not.
 - The widgets that use panelstate (`widget-about`, `widget-calendar`, `widget-clock`,
-  `widget-nowplaying`, `widget-todo`): `from carbonian import panelstate`. Drop their
+  `widget-nowplaying`, `widget-todo`): `from carbonian import panelstate`. (02/11: about, calendar,
+  nowplaying and todo, and the quick settings, are Rust now: carbonian-widget, its own panelstate.) Drop their
   `sys.path.insert(0, dirname(realpath(__file__)))` if nothing else in /usr/lib/carbonian is
   imported (check each widget).
 - The quick settings and the palette hooks (`etc/carbonian/palette.d/*`): grep them again for
