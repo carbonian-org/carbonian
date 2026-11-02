@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""phone-ctl: the phone's picture settings, live (the app Carbonian HMD listens on :7703).
+
+    phone-ctl get                       every setting
+    phone-ctl set KEY VALUE [KEY VALUE ...]
+    phone-ctl save                      keep the settings on the phone
+    phone-ctl apply [FILE]              send the settings of phone.conf (~/.config/carbonian, then /etc/carbonian) and keep them
+    phone-ctl tune                      adjust with the keyboard: up/down pick, left/right change (shift: ten times), s save, r reset, q quit
+Global: --host ADDR (default: the USB tethering interface's neighbour), --port 7703.
+
+Settings (the lens and the picture, as the app draws them):
+    k1 k2     the lens's barrel pre-distortion: a ray's tangent from the lens centre is p * (1 + k1 r^2 + k2 r^4) * fs
+    fs        the picture's scale: how much of the scene the screen shows (bigger: wider view, smaller picture)
+    lens      the lens centres' distance from the screen's centre, in screens' widths (0.225: 54 mm on a 155 mm wide screen)
+    voff      the lens centres' height, in screens' heights (up is positive)
+    aspect    stretch the picture vertically
+    bright    brightness, a multiplier     gamma     the tone curve
+    warp      1: timewarp on, 0: off (the picture as it was drawn)
+phone.conf is `KEY VALUE` per line, # for comments.
+"""
+import argparse
+import os
+import select
+import socket
+import subprocess
+import sys
+import termios
+import tty
+
+DEFAULT = {'k1': 0.20, 'k2': 0.10, 'fs': 0.75, 'lens': 0.225, 'voff': 0.0, 'aspect': 1.0, 'bright': 1.0, 'gamma': 1.0, 'warp': 1.0}
+STEP = {'k1': 0.01, 'k2': 0.01, 'fs': 0.01, 'lens': 0.005, 'voff': 0.005, 'aspect': 0.01, 'bright': 0.02, 'gamma': 0.02, 'warp': 1.0}
+
+
+def find_phone():
+    sh = ('for d in /sys/class/net/*; do case $(basename $(readlink $d/device/driver 2>/dev/null)) in rndis_host|cdc_ncm|cdc_ether) '
+          "ip -4 neigh show dev $(basename $d) | awk '$NF!=\"FAILED\" && $NF!=\"INCOMPLETE\" {print $1; exit}';; esac; done | head -1")
+    return subprocess.run(['sh', '-c', sh], capture_output=True, text=True).stdout.strip()
+
+
+class Phone:
+    def __init__(self, host, port):
+        host = host or find_phone()
+        if not host:
+            sys.exit('phone-ctl: no phone on the USB tethering (is it plugged and USB tethering on?)')
+        self.s = socket.create_connection((host, port), timeout=3)
+        self.f = self.s.makefile('rw', newline='\n')
+
+    def ask(self, line):
+        self.f.write(line + '\n')
+        self.f.flush()
+        out = []
+        for l in self.f:
+            l = l.strip()
+            if l == 'end':
+                break
+            out.append(l)
+        return out
+
+    def get(self):
+        return {k: float(v) for k, v in (l.split() for l in self.ask('get'))}
+
+    def set(self, k, v):
+        r = self.ask('set %s %g' % (k, v))
+        if r != ['ok']:
+            sys.exit('phone-ctl: %s' % ' '.join(r))
+
+
+def read_conf(path=None):
+    out = {}
+    paths = [path] if path else ['/etc/carbonian/phone.conf', os.path.expanduser('~/.config/carbonian/phone.conf')]
+    for p in paths:
+        try:
+            for l in open(p):
+                l = l.split('#')[0].split()
+                if len(l) == 2:
+                    out[l[0]] = float(l[1])
+        except OSError:
+            pass
+    return out
+
+
+def tune(ph):
+    keys = list(DEFAULT)
+    cur = ph.get()
+    sel = 0
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+    try:
+        while True:
+            sys.stdout.write('\x1b[H\x1b[2J phone-ctl tune   up/down pick   left/right change   shift: x10   s save   r reset   q quit\n\n')
+            for i, k in enumerate(keys):
+                sys.stdout.write(' %s %-7s %8.3f\n' % ('>' if i == sel else ' ', k, cur[k]))
+            sys.stdout.flush()
+            ch = os.read(fd, 8)
+            k = keys[sel]
+            if ch in (b'q', b'\x03'):
+                break
+            elif ch in (b'\x1b[A',):
+                sel = (sel - 1) % len(keys)
+            elif ch in (b'\x1b[B',):
+                sel = (sel + 1) % len(keys)
+            elif ch in (b'\x1b[C', b'\x1b[D', b'\x1b[1;2C', b'\x1b[1;2D'):
+                mult = 10 if b';2' in ch else 1
+                sign = 1 if ch.endswith(b'C') else -1
+                cur[k] = round(cur[k] + sign * mult * STEP[k], 4)
+                if k == 'warp':
+                    cur[k] = 1.0 if cur[k] > 0.5 else 0.0
+                ph.set(k, cur[k])
+            elif ch == b's':
+                ph.ask('save')
+            elif ch == b'r':
+                for kk, v in DEFAULT.items():
+                    cur[kk] = v
+                    ph.set(kk, v)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        print()
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument('--host', default='')
+    ap.add_argument('--port', type=int, default=7703)
+    ap.add_argument('cmd', choices=['get', 'set', 'save', 'apply', 'tune'])
+    ap.add_argument('args', nargs='*')
+    a = ap.parse_args()
+    ph = Phone(a.host, a.port)
+    if a.cmd == 'get':
+        for k, v in ph.get().items():
+            print('%-7s %g' % (k, v))
+    elif a.cmd == 'set':
+        if len(a.args) < 2 or len(a.args) % 2:
+            sys.exit('phone-ctl set KEY VALUE [KEY VALUE ...]')
+        for k, v in zip(a.args[::2], a.args[1::2]):
+            ph.set(k, float(v))
+    elif a.cmd == 'save':
+        print(' '.join(ph.ask('save')))
+    elif a.cmd == 'apply':
+        conf = read_conf(a.args[0] if a.args else None)
+        for k, v in conf.items():
+            ph.set(k, v)
+        ph.ask('save')
+        print('phone-ctl: %d settings sent and kept' % len(conf))
+    elif a.cmd == 'tune':
+        tune(ph)
+
+
+if __name__ == '__main__':
+    main()

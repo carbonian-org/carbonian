@@ -6,7 +6,7 @@ import android.media.MediaCodec;
 import android.media.MediaFormat;
 import android.view.Surface;
 import android.view.SurfaceHolder;
-import android.view.SurfaceView;
+import android.opengl.GLSurfaceView;
 import android.widget.FrameLayout;
 import java.io.DataInputStream;
 import android.hardware.Sensor;
@@ -31,9 +31,16 @@ import java.net.Socket;
  *   'Q' 'H' 'M' 'D' (4 bytes) | sensor timestamp ns (long) | x y z w (4 floats) | sequence (int)
  * The quaternion is the device frame's rotation to the world (x east, y north, z up), as Android gives it, untouched.
  */
-public class Main extends Activity implements SensorEventListener, SurfaceHolder.Callback {
+public class Main extends Activity implements SensorEventListener {
     static final int PORT = 7701, VIDEO_PORT = 7702;
     volatile Surface surface;
+    final double[][] poses = new double[256][4];   // the head's pose of each frame, by frame id (x y z w)
+    volatile double rx, ry, rz, rw = 1;            // the yaw the Dell's driver took off ('RCTR')
+    float k1 = 0.20f, k2 = 0.10f, fs = 0.75f;      // the lens: am start --ef k1 .. --ef k2 .. --ef fs ..
+    boolean warp = true;                           // --ez warp false: the picture as drawn, no timewarp
+    GLSurfaceView gv;
+    Warp warpR;
+    static final int CONTROL_PORT = 7703;
     volatile boolean videoOn;
     volatile int lastFrame;
     TextView out;
@@ -53,10 +60,23 @@ public class Main extends Activity implements SensorEventListener, SurfaceHolder
         out.setTypeface(Typeface.MONOSPACE);
         out.setTextSize(16);
         out.setGravity(Gravity.CENTER);
-        SurfaceView sv = new SurfaceView(this);
-        sv.getHolder().addCallback(this);
+        android.content.Intent it = getIntent();
+        k1 = it.getFloatExtra("k1", k1); k2 = it.getFloatExtra("k2", k2); fs = it.getFloatExtra("fs", fs);
+        warp = it.getBooleanExtra("warp", true);
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredRefreshRate = 120f;   // the timewarp redraws at every refresh: the picture is 60 Hz, the head 120
+        getWindow().setAttributes(lp);
+        getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        gv = new GLSurfaceView(this);
+        gv.setEGLContextClientVersion(2);
+        warpR = new Warp(this);
+        gv.setRenderer(warpR);
+        new Thread(this::control, "hmd-control").start();
         FrameLayout fl = new FrameLayout(this);
-        fl.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        fl.addView(gv, new FrameLayout.LayoutParams(-1, -1));
         fl.addView(out, new FrameLayout.LayoutParams(-1, -1));
         setContentView(fl);
         new Thread(this::video, "hmd-video").start();
@@ -72,9 +92,63 @@ public class Main extends Activity implements SensorEventListener, SurfaceHolder
                 c.setTcpNoDelay(true);
                 o = new DataOutputStream(c.getOutputStream());
                 sock = c;
+                new Thread(() -> readDriver(c), "hmd-driver").start();
             }
         } catch (Exception e) {
             say("cannot listen on " + PORT + ": " + e);
+        }
+    }
+
+    /** What the driver tells the phone: 'RCTR' x y z w, the yaw it took off, so the phone finds the head's pose in its frame. */
+    void readDriver(Socket c) {
+        try {
+            DataInputStream in = new DataInputStream(c.getInputStream());
+            for (;;) {
+                int magic = in.readInt();
+                double x = in.readFloat(), y = in.readFloat(), z = in.readFloat(), w = in.readFloat();
+                if (magic == 0x52435452) { rx = x; ry = y; rz = z; rw = w; }
+            }
+        } catch (Exception e) {
+            // the Dell left
+        }
+    }
+
+    /**
+     * Settings from the Dell (phone-ctl), a line each: 'set KEY VALUE', 'get' (every setting), 'save' (kept on the phone).
+     * Answers 'ok', 'KEY VALUE' lines or 'error ...', and ends each answer with a line 'end'.
+     */
+    void control() {
+        try (ServerSocket ss = new ServerSocket(CONTROL_PORT)) {
+            for (;;) {
+                try (Socket c = ss.accept()) {
+                    java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream()));
+                    java.io.PrintWriter w = new java.io.PrintWriter(c.getOutputStream(), true);
+                    for (String line; (line = r.readLine()) != null; ) {
+                        String[] t = line.trim().split("\\s+");
+                        if (t[0].equals("set") && t.length == 3) {
+                            try {
+                                w.println(warpR.set(t[1], Float.parseFloat(t[2])) ? "ok" : "error unknown setting " + t[1]);
+                            } catch (NumberFormatException e) {
+                                w.println("error not a number: " + t[2]);
+                            }
+                        } else if (t[0].equals("get")) {
+                            for (String k : Warp.KEYS) w.println(k + " " + warpR.get(k));
+                        } else if (t[0].equals("save")) {
+                            warpR.save();
+                            w.println("ok");
+                        } else if (t[0].equals("quit")) {
+                            break;
+                        } else {
+                            w.println("error " + line);
+                        }
+                        w.println("end");
+                    }
+                } catch (Exception e) {
+                    // the Dell left
+                }
+            }
+        } catch (Exception e) {
+            // port taken
         }
     }
 
@@ -140,11 +214,14 @@ public class Main extends Activity implements SensorEventListener, SurfaceHolder
                 if (len <= 40) continue;
                 java.nio.ByteBuffer hb = java.nio.ByteBuffer.wrap(buf, 0, 40).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 lastFrame = hb.getInt();
+                hb.getLong();
+                double[] pq = poses[lastFrame & 255];
+                pq[0] = hb.getFloat(); pq[1] = hb.getFloat(); pq[2] = hb.getFloat(); pq[3] = hb.getFloat();
                 int i = mc.dequeueInputBuffer(100_000);
                 if (i < 0) continue;   // the decoder is behind: drop this unit (the next key frame repairs it)
                 mc.getInputBuffer(i).clear();
                 mc.getInputBuffer(i).put(buf, 40, len - 40);
-                mc.queueInputBuffer(i, 0, len - 40, pts += 16_666, 0);
+                mc.queueInputBuffer(i, 0, len - 40, lastFrame, 0);   // its time is the frame id: the surface texture gives it back
             }
         } finally {
             drain.interrupt();
@@ -156,6 +233,7 @@ public class Main extends Activity implements SensorEventListener, SurfaceHolder
     @Override
     protected void onResume() {
         super.onResume();
+        if (gv != null) gv.onResume();
         Sensor s = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
         if (s == null) { out.setText("no game rotation vector sensor"); return; }
         // the network may not be touched on the main thread: the sensor reports on a thread of its own, at a high priority
@@ -170,6 +248,7 @@ public class Main extends Activity implements SensorEventListener, SurfaceHolder
     @Override
     protected void onPause() {
         super.onPause();
+        if (gv != null) gv.onPause();
         sm.unregisterListener(this);
         if (ht != null) { ht.quitSafely(); ht = null; }
     }
@@ -238,10 +317,6 @@ public class Main extends Activity implements SensorEventListener, SurfaceHolder
             runOnUiThread(() -> out.setText(t));
         }
     }
-
-    public void surfaceCreated(SurfaceHolder h) { surface = h.getSurface(); }
-    public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { surface = h.getSurface(); }
-    public void surfaceDestroyed(SurfaceHolder h) { surface = null; }
 
     @Override
     public void onAccuracyChanged(Sensor s, int a) { }
