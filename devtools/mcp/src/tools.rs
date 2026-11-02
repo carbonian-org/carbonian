@@ -56,6 +56,10 @@ enum Kind {
     Screenshot,
     Man,
     Suspend,
+    HouseStatus,
+    HouseScene,
+    HouseAircon,
+    HouseTv,
 }
 
 #[derive(Debug, Clone)]
@@ -199,6 +203,27 @@ fn utilities() -> Vec<Tool> {
         tool("suspend", "Suspend", Confirm, K::Suspend,
             "Suspend the machine (carbonian-suspend: locks first). It stops this conversation until the person wakes it: ask first.",
             obj(&json!({}), &[])),
+        // the house's devices: carbonian-home(1), each maker through its cloud (LG ThinQ, Samsung SmartThings)
+        tool("house_status", "House: status", Read, K::HouseStatus,
+            "The house's devices (carbonian-home, not the VR home): every air conditioner (on or off, mode, target, fan, the room's temperature) and TV (on or off, input, volume, sound mode). kind narrows it to aircon or tv, name to one device. Read through the makers' clouds: a few seconds.",
+            obj(&json!({
+                "kind": {"type": "string", "enum": ["all", "aircon", "tv"]},
+                "name": {"type": "string", "description": "a device's name as in the maker's app (any case, accents optional, a unique start), or its id"}}), &[])),
+        tool("house_scene", "House: scenes", Change, K::HouseScene,
+            "The scenes of home.conf (several devices set at once, e.g. inverno, sair, filme): with no name the list and their lines; with a name it runs it; dry_run shows what it would send and sends nothing.",
+            obj(&json!({"name": {"type": "string"}, "dry_run": {"type": "boolean"}}), &[])),
+        tool("house_aircon", "House: air conditioner", Change, K::HouseAircon,
+            "Set an air conditioner (LG ThinQ): on, off, temp (the target in °C, for the mode it is in), mode (cool, air_dry, fan, heat, auto), fan (low, mid, high, auto). name is the unit (or all); without it, the one home.conf names or the only one.",
+            obj(&json!({
+                "name": {"type": "string"},
+                "action": {"type": "string", "enum": ["on", "off", "temp", "mode", "fan"]},
+                "value": {"type": "string", "description": "the temperature, mode or fan speed"}}), &["action"])),
+        tool("house_tv", "House: TV", Change, K::HouseTv,
+            "Control a TV (Samsung SmartThings): on, off (an older set does not turn on over the network), volume (N, up or down), mute, unmute, input (tv, hdmi1...), sound (a sound mode), key (a remote key: HOME, BACK, UP, DOWN, LEFT, RIGHT, OK, MENU, SOURCE, 0 to 9, CHUP, CHDOWN). name is the TV (or all); without it, the only one.",
+            obj(&json!({
+                "name": {"type": "string"},
+                "action": {"type": "string", "enum": ["on", "off", "volume", "mute", "unmute", "input", "sound", "key"]},
+                "value": {"type": "string"}}), &["action"])),
     ]
 }
 
@@ -375,6 +400,7 @@ pub fn call(t: &Tool, a: &Value) -> Reply {
             if o.ok { text(plain(&o.text())) } else { Err(o.told()) }
         }
         Kind::Suspend => detach("carbonian-suspend", &[]).and_then(|()| text("suspending")),
+        Kind::HouseStatus | Kind::HouseScene | Kind::HouseAircon | Kind::HouseTv => house(&t.kind, a),
     }
 }
 
@@ -444,4 +470,73 @@ fn screenshot(a: &Value) -> Reply {
         return Err(o.told());
     }
     Ok(vec![json!({"type": "image", "mimeType": "image/png", "data": crate::base64(&o.out)})])
+}
+
+// carbonian-home's words for a call: [-q, kind, name words..., action, value...]
+fn house_args(kind: &Kind, a: &Value) -> Result<Vec<String>, String> {
+    let mut v = vec!["-q".to_string()];
+    let name = || words(s(a, "name").unwrap_or_default());
+    match kind {
+        Kind::HouseStatus => match s(a, "kind").unwrap_or("all") {
+            "all" if s(a, "name").is_none() => v.push("status".into()),
+            k @ ("aircon" | "tv") => {
+                v.push(k.into());
+                v.extend(name()?);
+                v.push("status".into());
+            }
+            _ => return Err("kind aircon or tv, to name a device".into()),
+        },
+        Kind::HouseScene => {
+            v.push("scene".into());
+            v.extend(name()?);
+            if a.get("dry_run").and_then(Value::as_bool) == Some(true) {
+                v.push("--dry-run".into());
+            }
+        }
+        _ => {
+            v.push(if matches!(kind, Kind::HouseTv) { "tv" } else { "aircon" }.into());
+            v.extend(name()?);
+            let action = s(a, "action").ok_or("action")?;
+            v.push(action.into());
+            let value = words(s(a, "value").unwrap_or_default())?;
+            if matches!(action, "temp" | "mode" | "fan" | "volume" | "input" | "sound" | "key") && value.is_empty() {
+                return Err(format!("value: {action} needs one"));
+            }
+            v.extend(value);
+        }
+    }
+    if v.iter().skip(1).any(|w| w.starts_with('-') && w != "--dry-run") {
+        return Err("a name or value cannot start with -".into());
+    }
+    Ok(v)
+}
+
+fn house(kind: &Kind, a: &Value) -> Reply {
+    let args = house_args(kind, a)?;
+    let o = run("carbonian-home", &args.iter().map(String::as_str).collect::<Vec<_>>(), SLOW);
+    if o.err.contains("No such file") {
+        return Err("carbonian-home is not installed (the package carbonian-home)".into());
+    }
+    // status says what it could read even when a unit is offline (exit 1): that is still an answer
+    if matches!(kind, Kind::HouseStatus) && !o.out.is_empty() { text(o.told()) } else { answer(&o) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(kind: &Kind, a: &Value) -> String {
+        house_args(kind, a).map_or_else(|e| format!("error: {e}"), |v| v.join(" "))
+    }
+
+    #[test]
+    fn house_words() {
+        assert_eq!(args(&Kind::HouseStatus, &json!({})), "-q status");
+        assert_eq!(args(&Kind::HouseStatus, &json!({"kind": "tv"})), "-q tv status");
+        assert_eq!(args(&Kind::HouseAircon, &json!({"name": "sala de jantar", "action": "temp", "value": "23"})), "-q aircon sala de jantar temp 23");
+        assert_eq!(args(&Kind::HouseTv, &json!({"action": "volume", "value": "up"})), "-q tv volume up");
+        assert_eq!(args(&Kind::HouseScene, &json!({"name": "inverno", "dry_run": true})), "-q scene inverno --dry-run");
+        assert!(args(&Kind::HouseAircon, &json!({"action": "temp"})).starts_with("error"));
+        assert!(args(&Kind::HouseTv, &json!({"name": "--x", "action": "on"})).starts_with("error"));
+    }
 }

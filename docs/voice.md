@@ -13,7 +13,7 @@ network, and the third only reaches out when asked.
   a `ctl_*` tool of every verb that is not internal, so a new verb is a new tool with no change here.
 - System utilities next to it, chosen, each a tool with typed arguments (never a shell line): status,
   volume, network, brightness, palette, notification, apps, files, 3D models, VR status, screenshot, manual
-  pages, suspend. Reboot and power off are deliberately absent.
+  pages, suspend, and the house (carbonian-home: air conditioners, TVs, scenes). Reboot and power off are deliberately absent.
 - Tiers: `read`, `change` (the same tool undoes it), `confirm` (a person's yes first). In MCP they are the
   annotations `readOnlyHint` and `destructiveHint`, so a client's own permission prompt applies.
 - Resources: the state, windows, capabilities, the verb table, and every carbonian manual page.

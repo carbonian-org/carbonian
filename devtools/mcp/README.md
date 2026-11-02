@@ -6,7 +6,9 @@ Carbonian as an MCP server (Model Context Protocol): a model can see and drive t
   `carbonian-ctl describe` (the table in shell's `src/ctl-verbs.h`, checked against `ctl.c` by
   `tests/ctl-verbs.sh`), so they follow the installed shell. Beside them are chosen system utilities:
   `system_status`, `audio` (wpctl), `network` and `network_set` (nmcli), `brightness`, `palette`, `notify`,
-  `apps` and `open_app`, `open_file`, `view_3d`, `vr_status`, `screenshot` (grim), `manual`, `suspend`.
+  `apps` and `open_app`, `open_file`, `view_3d`, `vr_status`, `screenshot` (grim), `manual`, `suspend`; and
+  the house's devices of carbonian-home (LG ThinQ air conditioners, Samsung TVs, the scenes of home.conf):
+  `house_status`, `house_aircon`, `house_tv`, `house_scene`.
 - **Tiers.** Every tool is `read` (only tells), `change` (the same tool puts it back) or `confirm` (lock, screens
   off, display layout, network, suspend: a person says yes first). The tier is in the description and in the
   MCP annotations (`readOnlyHint`, `destructiveHint`).

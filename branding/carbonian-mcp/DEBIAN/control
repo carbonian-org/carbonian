@@ -1,9 +1,9 @@
 Package: carbonian-mcp
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-shell (>= 0.24.82), man-db
-Recommends: wireplumber, network-manager, brightnessctl, grim, carbonian-vr
+Recommends: wireplumber, network-manager, brightnessctl, grim, carbonian-vr, carbonian-home
 Section: utils
 Priority: optional
 Description: Carbonian's desktop and utilities as an MCP server
@@ -12,6 +12,7 @@ Description: Carbonian's desktop and utilities as an MCP server
  desktop: every verb of carbonian-ctl, made from carbonian-ctl describe so they
  follow the installed shell, and the system's utilities (status, volume, network,
  brightness, palette, notifications, apps, files, 3D models, VR, a look at the
- screen, manual pages, suspend). Each tool is read, change or confirm (a person
+ screen, manual pages, suspend), and the house's devices of carbonian-home
+ (air conditioners, TVs, scenes). Each tool is read, change or confirm (a person
  says yes first). Programs run with their arguments as given, never through a
  shell; nothing leaves the machine through it.
