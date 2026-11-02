@@ -66,26 +66,66 @@ def send(rgba, title="", turnable=False, keep=False):
     return None
 
 
+LIGHT = (0.88, 0.89, 0.93, 1.0)    # dark text and lines become this: the home is dark behind a clear figure
+
+
+def _dark(c):
+    import matplotlib.colors as mc
+    try:
+        r, g, b, a = mc.to_rgba(c)
+    except ValueError:
+        return False
+    return a > 0 and 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.35
+
+
 def _clear_backgrounds(fig):
-    """The figure's background clear and the axes' faint, so the plot is what shows; returns how to put them back."""
-    saved = [(fig.patch, fig.patch.get_facecolor())]
+    """The figure's background clear and the axes' faint, so the plot is what shows; dark text, spines, ticks and
+    axis lines made light (they would vanish against the home's dark), a legend's frame dark and see-through.
+    Returns how to put it all back: (setter, value) pairs."""
+    from matplotlib.text import Text
+    saved = [(fig.patch.set_facecolor, fig.patch.get_facecolor())]
     fig.patch.set_alpha(0.0)
+    for t in fig.findobj(Text):
+        if _dark(t.get_color()):
+            saved.append((t.set_color, t.get_color()))
+            t.set_color(LIGHT)
     for ax in fig.axes:
-        saved.append((ax.patch, ax.patch.get_facecolor()))
+        saved.append((ax.patch.set_facecolor, ax.patch.get_facecolor()))
         c = ax.patch.get_facecolor()
         ax.patch.set_facecolor((c[0], c[1], c[2], 0.25))
-        for pane in (getattr(ax, "xaxis", None), getattr(ax, "yaxis", None), getattr(ax, "zaxis", None)):
-            p = getattr(pane, "pane", None)
+        for sp in ax.spines.values():
+            if _dark(sp.get_edgecolor()):
+                saved.append((sp.set_edgecolor, sp.get_edgecolor()))
+                sp.set_edgecolor(LIGHT)
+        for axis in (getattr(ax, "xaxis", None), getattr(ax, "yaxis", None), getattr(ax, "zaxis", None)):
+            if axis is None:
+                continue
+            p = getattr(axis, "pane", None)
             if p is not None:
-                saved.append((p, p.get_facecolor()))
+                saved.append((p.set_facecolor, p.get_facecolor()))
                 pc = p.get_facecolor()
                 p.set_facecolor((pc[0], pc[1], pc[2], 0.15))
+            line = getattr(axis, "line", None)      # a 3D axis's own line
+            if line is not None and _dark(line.get_color()):
+                saved.append((line.set_color, line.get_color()))
+                line.set_color(LIGHT)
+            for tl in axis.get_ticklines():
+                if _dark(tl.get_color()):
+                    saved.append((tl.set_color, tl.get_color()))
+                    tl.set_color(LIGHT)
+        leg = ax.get_legend()
+        if leg is not None:
+            fr = leg.get_frame()
+            saved.append((fr.set_facecolor, fr.get_facecolor()))
+            saved.append((fr.set_edgecolor, fr.get_edgecolor()))
+            fr.set_facecolor((0.10, 0.10, 0.14, 0.55))
+            fr.set_edgecolor((0.88, 0.89, 0.93, 0.35))
     return saved
 
 
 def _restore(saved):
-    for patch, colour in saved:
-        patch.set_facecolor(colour)
+    for setter, value in saved:
+        setter(value)
 
 
 def render(fig, width=WIDTH):

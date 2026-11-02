@@ -928,6 +928,7 @@ fn main() {
     let mut figs = figures::Figures::new();
     let mut fig_client: [Option<usize>; link::PANELS] = [None; link::PANELS];
     let mut fig_turnable = [false; link::PANELS];
+    let mut fig_last: Vec<Option<(u32, u32, Vec<u8>)>> = vec![None; link::PANELS];
     let mut last_fig: Option<usize> = None;
     let mut fig_pointed: Option<usize> = None;
     let mut fig_drag: Option<usize> = None;
@@ -1501,6 +1502,7 @@ fn main() {
                     }
                     fig_client[id] = Some(f.client);
                     fig_turnable[id] = f.turnable;
+                    fig_last[id] = Some((f.width, f.height, f.rgba.clone())); // for a picture of it (carbonian-vr-shot)
                     if panel_scs[id].as_ref().is_none_or(|s| s.width != f.width || s.height != f.height) {
                         panel_scs[id] = gpu::Gpu::swapchain(&session, format, f.width, f.height);
                     }
@@ -2249,6 +2251,19 @@ fn main() {
                 let ask = std::path::Path::new(&dir).join("carbonian-vr-shot");
                 if std::fs::remove_file(&ask).is_ok() {
                     sd.shot = Some(ask.with_extension("png"));
+                    // the figures too, as they came (RGBA, clear where the plot is): carbonian-vr-shot-figN.png
+                    for (i, f) in fig_last.iter().enumerate() {
+                        let Some((w, h, px)) = f.clone().filter(|_| own[i].is_some()) else { continue };
+                        let path = std::path::Path::new(&dir).join(format!("carbonian-vr-shot-fig{i}.png"));
+                        std::thread::spawn(move || {
+                            let ok = std::fs::File::create(&path).ok().and_then(|file| {
+                                let mut e = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+                                e.set_color(png::ColorType::Rgba);
+                                e.write_header().ok()?.write_image_data(&px).ok()
+                            });
+                            eprintln!("carbonian-vr-home: picture {}{}", path.display(), if ok.is_some() { "" } else { ": not written" });
+                        });
+                    }
                 }
             }
         }
