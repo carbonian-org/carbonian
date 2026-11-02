@@ -17,8 +17,44 @@ What:
 .B program monado\-service
 The XR runtime: an OpenXR runtime that takes the headset through wp\-drm\-lease\-v1 (the compositor never makes
 it a screen).
+.TP
+.B idle_tracking 5Hz
+While no VR app runs, the headset's cameras still give the tracker this many frames a second (and its motion
+sensors keep going), so an app starts with the headset already tracked; about a tenth of a CPU core.
+\fBoff\fR: they rest, and the first app after a long rest waits a few seconds for the headset to be found.
+Read when the runtime starts (\fBcarbonian\-vr stop\fR, then \fBstart\fR).
+.TP
+.B lens_scale 1
+The headset's lens model scaled (the Rift CV1's: metres on its panel a unit of the tangent of the angle). Under 1
+the field of view is wider and the world looks smaller and farther; over 1, bigger and nearer. For a world that
+does not look its size (the floor too near). Read when the runtime starts.
+.TP
+.B ipd slider
+The distance between the eyes the headset is drawn for. \fBslider\fR: what the headset reads from its own IPD
+slider (on the Rift CV1 that reading is a guess); a distance (\fB63mm\fR): that, whatever the slider says. The
+world's scale depends on it: too small, everything looks big and the floor near; too big, a model of a world.
+Read when the runtime starts.
+.TP
+.B gaze mouse
+The gaze VR apps see (XR_EXT_eye_gaze_interaction), for apps that point with it. \fBmouse\fR: a direction around
+the head that the mouse turns, from where the head is, while a VR app has the focus (carbonian\-shell sends it the
+mouse's motion, and its clicks do not reach the desktop then); \fBcarbonian\-ctl vr home recenter\fR aims it ahead
+again. \fBhead\fR: the head's own forward, for tests. \fBoff\fR: no gaze. Read when the runtime starts, and by
+carbonian\-shell when a session starts.
 .PP
 How it looks:
+.TP
+.B eye_height 135cm
+The head's height over the floor, seated (\fBcm\fR or \fBm\fR): the VR home and the VR lab put their floor this
+far under the head when they start and on each recenter, wherever the runtime's own floor is.
+.TP
+.B mode hybrid
+The VR home (\fBcarbonian\-ctl vr home on\fR). \fBhybrid\fR: the screens stay as they are, the mouse is the
+home's pointer or the desktop's (Super+Esc, \fBcarbonian\-ctl vr home mouse\fR); the status bar shows VR,
+bright while the mouse is in VR. \fBexclusive\fR: every screen says "look in the headset" (drawn twice a second),
+the mouse and the keyboard are all VR's; Super+Esc gives the screen back for the moment. \fBauto\fR: exclusive while
+the headset is worn (its presence sensor), hybrid when it is lifted off. \fBcarbonian\-ctl vr home mode\fR changes
+it for the session.
 .TP
 .B desktop_rate 10Hz
 While a VR session runs, the desktop (out of sight in the headset) is drawn, and its apps are let draw, this

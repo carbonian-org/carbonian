@@ -1,0 +1,141 @@
+.TH VR-HOME.CONF 5 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+vr\-home.conf \- Carbonian\(aqs VR home
+.SH DESCRIPTION
+One \fBkey value\fR per line; \fB#\fR starts a comment. /etc/carbonian/vr\-home.conf is read first, then ~/.config/carbonian/vr\-home.conf, whose lines win.
+.BR carbonian\-vr\-home (1)
+reads them when it starts, again within a second of a change to either file, and on \fBcarbonian\-ctl vr home reload\fR: no restart. A key it does not know, or a value that does not read, is said in its log (the session journal) with the file and the line, and the default is kept.
+Values carry their unit: \fBm\fR, \fBcm\fR, \fBmm\fR; \fBdeg\fR; \fB%\fR; \fBs\fR, \fBms\fR. The head\(aqs height over the floor, seated, is
+.BR vr.conf (5)\(aqs
+\fBeye_height\fR (the VR lab reads it too).
+.SH KEYS
+.TP
+.B panel_distance 1.3m
+The main panel's distance (and its curve's radius).
+.TP
+.B panel_width 1.5m
+The main panel's width at the start.
+.TP
+.B panel_drop 12cm
+How far under the eyes the main panel's middle is.
+.TP
+.B terminal_distance 1.5m
+A new VR terminal (B, the mouse's middle button): this far along the ray.
+.TP
+.B keyboard_distance 45cm
+The keyboard (Y): this far ahead.
+.TP
+.B keyboard_drop 35cm
+... this far under the eyes.
+.TP
+.B keyboard_tilt 45deg
+... its top tilted away this much.
+.TP
+.B figure_distance 1.1m
+A first figure: this far.
+.TP
+.B figure_turn 25.8deg
+... this far to the right of where the head looks.
+.TP
+.B model_distance 90cm
+A new 3D model: this far ahead.
+.TP
+.B model_drop 25cm
+... this far under the eyes.
+.TP
+.B model_fit 50cm
+... fitted into a box this big (unless at its real size).
+.TP
+.B model_gap 60cm
+... the next one this far to the right when the place is taken.
+.TP
+.B model_turn_speed 0.344deg
+The mouse's drag turns a model this much a pixel.
+.TP
+.B zoom_distance 70cm
+The zoom: the panel this far ahead.
+.TP
+.B zoom_width 1.35m
+... as big as fits this wide.
+.TP
+.B zoom_height 85cm
+... and this high.
+.TP
+.B zoom_grow 2.5
+... at most this many times as big as it looked.
+.TP
+.B focus_dim 88%
+The focus: how dark the other panels go.
+.TP
+.B focus_speed 8
+... how fast it fades (a rate a second).
+.TP
+.B mouse_speed 0.0859deg
+The mouse in the space: how much a pixel of its motion turns the pointer.
+.TP
+.B mouse_pitch 68.8deg
+... how far up or down it may point.
+.TP
+.B mouse_hide 5s
+... its dot goes this long after the mouse last moved.
+.TP
+.B controllers_hide 5s
+A controller still this long is not drawn.
+.TP
+.B fade_start_hold 0.3s
+The start: black this long.
+.TP
+.B fade_start 1.5s
+... then the fade in.
+.TP
+.B fade_in 0.4s
+Back from another VR app: the fade in.
+.TP
+.B video_dip 0.35s
+A video around the head: the dip to black into it and out.
+.TP
+.B video_in 0.6s
+... and back from black.
+.TP
+.B cinema_radius 4m
+A flat video's cinema screen: its curve's radius.
+.TP
+.B cinema_angle 74.5deg
+... how much of the view it takes.
+.TP
+.B video_panel_distance 1.4m
+A video as a panel: this far.
+.TP
+.B video_panel_width 1.2m
+... this wide.
+.TP
+.B video_bar_hide 3s
+A video's progress bar shows this long after a control.
+.TP
+.B panel_size_step 1.1
+Super + the wheel: a panel's size changes by this factor a step.
+.TP
+.B panel_push_step 10cm
+Super + Shift + the wheel: its distance by this much a step.
+.TP
+.B measure_surface 0cm
+Measuring the floor (left menu held, carbonian\-ctl vr home floor): the height of what the controller lies on (0: the floor; a desk the cameras see: its height).
+.TP
+.B floor_darken 55%
+The floor: the palette's background darkened by this much.
+.TP
+.B floor_grid 20%
+... the grid's lines with this much of their colour.
+.TP
+.B floor_grid_major 28%
+... every fourth metre's.
+.TP
+.B floor_ruler 40%
+... the ruler's ticks and numbers, and the seat's cross.
+.SH FILES
+.I /etc/carbonian/vr-home.conf
+.br
+.I ~/.config/carbonian/vr-home.conf
+.SH SEE ALSO
+.BR vr.conf (5),
+.BR carbonian\-ctl (1)

@@ -1,2 +1,3 @@
 /etc/carbonian/vr.conf
 /etc/security/limits.d/90-carbonian-vr.conf
+/etc/carbonian/vr-home.conf

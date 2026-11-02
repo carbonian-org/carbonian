@@ -29,6 +29,35 @@ case "${1:-status}" in
   run)
     program=$(conf program monado-service)
     command -v "${program%% *}" >/dev/null 2>&1 || { echo "carbonian-vr: no runtime: $program (vr.conf program)" >&2; exit 1; }
+    # idle_tracking: frames a second the sensors give the tracker while no session runs (Carbonian's Monado)
+    idle=$(conf idle_tracking 5Hz)
+    case $idle in
+      off|0|0Hz) RIFT_IDLE_TRACKING_HZ=0 ;;
+      *[0-9]Hz|*[0-9]) RIFT_IDLE_TRACKING_HZ=${idle%Hz} ;;
+      *) echo "carbonian-vr: idle_tracking $idle: a rate (5Hz) or off; 5Hz then" >&2; RIFT_IDLE_TRACKING_HZ=5 ;;
+    esac
+    export RIFT_IDLE_TRACKING_HZ
+    # gaze: what XR_EXT_eye_gaze_interaction gives apps (Carbonian's Monado: drivers/carbonian_pointer)
+    CARBONIAN_GAZE=$(conf gaze mouse)
+    case $CARBONIAN_GAZE in
+      mouse|head|off) ;;
+      *) echo "carbonian-vr: gaze $CARBONIAN_GAZE: mouse, head or off; mouse then" >&2; CARBONIAN_GAZE=mouse ;;
+    esac
+    export CARBONIAN_GAZE
+    # ipd: the distance between the eyes the headset is drawn for (63mm), instead of what the headset's slider says
+    # (the CV1's reading of it is a guess upstream); the world's scale depends on it
+    # lens_scale: the headset's lens model scaled (1: as the driver has it); under 1 everything looks farther
+    lens=$(conf lens_scale 1)
+    case $lens in
+      *[!0-9.]*|'') echo "carbonian-vr: lens_scale $lens: a number (1, 0.9); 1 then" >&2 ;;
+      *) RIFT_LENS_SCALE=$lens; export RIFT_LENS_SCALE ;;
+    esac
+    ipd=$(conf ipd slider)
+    case $ipd in
+      slider) unset RIFT_OVERRIDE_ICD ;;
+      *[0-9]mm) RIFT_OVERRIDE_ICD=${ipd%mm}; export RIFT_OVERRIDE_ICD ;;
+      *) echo "carbonian-vr: ipd $ipd: a distance (63mm) or slider; slider then" >&2 ;;
+    esac
     exec $program
     ;;
   plug)   # 71-carbonian-vr.rules, through carbonian-vr-plug.service: a headset was plugged in
