@@ -3,8 +3,9 @@
 # gitlab.freedesktop.org/monado/monado plus Carbonian's commits, CARBONIAN.md there) from the clone
 # ${MONADO_SRC:-~/dev/carbonian/monado}, with the Rift CV1 driver (rift + rift_sensor, constellation tracking through
 # Ceres), without X11, XCB, SDL2 or OpenCV, into /var/tmp/monado-install (nothing goes into /usr), then restarts
-# carbonian-vr on it. Debian's monado 25.0 has the Rift S driver only. Until the factory packages it (packaging),
-# this is how a machine runs it; vr.conf names the binary.
+# carbonian-vr on it. Debian's monado 25.0 has the Rift S driver only. The factory packages the same fork
+# (packaging/build-monado.sh: monado-service, libopenxr1-monado, monado-cli); this is the quick loop for working on it
+# (vr.conf names the binary).
 set -e
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
 	cmake ninja-build pkg-config libeigen3-dev libvulkan-dev glslang-tools libwayland-dev wayland-protocols \
