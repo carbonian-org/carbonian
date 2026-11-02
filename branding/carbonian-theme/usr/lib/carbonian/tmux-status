@@ -1,6 +1,6 @@
 #!/bin/sh
-# The right side of the Carbonian tmux status bar: git branch of the active pane, cpu, memory,
-# temperature, network rate, pending updates and battery. Run by tmux every status-interval;
+# The right side of the Carbonian tmux status bar: VR (while the VR home runs: bright with the mouse in VR, dim
+# with it here), git branch of the active pane, cpu, memory, temperature, network rate, pending updates and battery. Run by tmux every status-interval;
 # an item with no source on this machine is left out. Rates come from the previous call; with
 # several clients (a terminal per screen, the panels) calls come in the same second: then the
 # figures of the call before are shown again, so no item ever drops out (the bar would jump).
@@ -33,7 +33,8 @@ for b in /sys/class/power_supply/BAT*; do
   [ -r "$b/capacity" ] && { bat=$b; break; }
 done
 
-awk -v glyphs="$glyphs" -v state="$state" -v head="$head" -v bat="$bat" '
+vr="${XDG_RUNTIME_DIR:-/nonexistent}/carbonian-vr-mode"   # carbonian-shell's: "MODE MOUSE" while the VR home runs
+awk -v glyphs="$glyphs" -v state="$state" -v head="$head" -v bat="$bat" -v vr="$vr" '
 function human(b) {   # always MB/s (1M = 1024 k), five columns: the bar never shifts
   return sprintf("%4.1fM", b / 1048576)
 }
@@ -60,6 +61,8 @@ FILENAME == state { p[$1] = $2 }
 END {
   g["cpu"] = "\xf3\xb0\x93\x85 "; g["mem"] = "\xf3\xb0\x8d\x9b "; g["temp"] = "\xef\x8b\x89 "; g["bat"] = "\xf3\xb0\x81\xb9 "; g["bat ↑"] = "\xf3\xb0\x82\x84 "; g["net"] = "\xf3\xb0\x93\xa2 "; g["apt"] = "\xf3\xb0\x8f\x94 "; g["git"] = "\xee\x82\xa0 "
   now = systime()
+  vm = first(vr)
+  if (vm != "") { split(vm, v, " "); item("", "VR", v[2] == "vr" ? "cyan" : "brightblack") }
   if (head != "") {
     ref = first(head)
     if (ref ~ /^ref: refs\/heads\//) { sub(/^ref: refs\/heads\//, "", ref); item("git", ref, "magenta") }
