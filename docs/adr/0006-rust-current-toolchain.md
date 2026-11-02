@@ -18,8 +18,9 @@ backported by hand, as wlroots 0.20 was): the newest versions, language features
 Raspberry Pi 2 kept in mind from the start.
 
 ## Decision
-- A Rust program pins the current stable toolchain in its `rust-toolchain.toml` (rustup), with edition
-  2024, and its crates at their current releases in a committed `Cargo.lock`; builds are `--locked`. The
+- Carbonian's Rust programs pin the current stable toolchain in the repository's one `rust-toolchain.toml`
+  (rustup), with edition 2024, and their crates at their current releases in a committed `Cargo.lock`;
+  builds are `--locked`. The
   pin moves forward when a new stable is out and the program still passes its tests and lints.
 - It is built and tested for every port of factory/ports.conf it is meant for. For the Pi 2 that is
   `armv7-unknown-linux-gnueabihf` with `-C target-cpu=cortex-a7`, linked by Debian's cross gcc, and its tests
@@ -28,7 +29,13 @@ Raspberry Pi 2 kept in mind from the start.
   (Debian armhf moved to a 64-bit `time_t`; the libc crate's default there is 32-bit).
 - clippy pedantic with no warning on x86-64 and on armv7 (a lint fix made on 64-bit can break 32-bit: it
   happened once, `tm_gmtoff`); every `unsafe` in one module, each with a SAFETY note.
-- Each program's `Cargo.lock` pins its crates; nothing is vendored in the repository (02/11: a crate in
+- The programs are one Cargo workspace (`Cargo.toml` at the repository's root; 02/11, the user: the same
+  versions of the same crates on every system): one `Cargo.lock` pins every crate for all of them and for
+  every port, so a crate two programs use is the same version in both, on the Pi and on x86 alike. The
+  release profiles are the workspace's (`release`; `release-unwind` for a program that catches its panics;
+  `opt-level "s"` per package for the small resident tools); a member keeps no `[profile]`, lock or toolchain
+  file of its own. Programs from upstream stay out, with their own lock.
+- The lock pins the crates; nothing is vendored in the repository (02/11: a crate in
   several programs was copied once per program, and every update was a heap of files in the diff). The
   factory fetches what a lock pins, for the target being built only (`cargo fetch --locked --target`), into
   its one cargo cache, shared by every package, and builds offline and `--locked` from it; a program from

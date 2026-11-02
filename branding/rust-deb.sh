@@ -6,8 +6,10 @@
 #                          binary's libc (and libgcc) put before the Depends the control names (the packages
 #                          of what it opens at run time: libvulkan1, libwayland-client0...)
 #   branding/<package>/rust             one "key value" per line:
-#     source  <dir>        the cargo package, relative to the repository (e.g. notebook/sixel): its Cargo.lock
-#                          pins every crate; nothing is vendored in the repository. The crates come into the
+#     source  <dir>        the cargo package, relative to the repository (e.g. notebook/sixel), a member of
+#                          the repository's Cargo workspace (Cargo.toml at its root): the workspace's one
+#                          Cargo.lock pins every crate, the same version for every program and every port;
+#                          nothing is vendored in the repository. The crates come into the
 #                          factory's one cargo cache (~/.cargo/registry, shared by every package: a version is
 #                          there once) by `cargo fetch --locked --target <the port's>` (the only step that
 #                          reaches the network; crates of other targets, windows-sys and the like, never come)
@@ -18,6 +20,8 @@
 #                          one branding/<package>/rust-toolchain.toml pins (it replaces upstream's).
 #                          The vendored tree is a cache: a fresh factory makes it again from the pins.
 #     bin     <name>       optional: the binary, when it is not the cargo package's name (skim: sk)
+#     profile <name>       optional: the cargo profile (default release; the workspace's Cargo.toml has them,
+#                          e.g. release-unwind for a program that catches its panics)
 #     install <path> <dest> [<mode>]   optional, any number: a file of the source into the .deb (dest
 #                          relative to /; a dest ending in .gz is gzipped, as man pages are)
 #     test    <command>    optional: run in <dir> with {} replaced by the port's binary; the package
@@ -45,7 +49,7 @@ A=$(port_get $PORT arch); CROSS=$(port_get $PORT cross)
 REPO=$BUILD_ROOT/carbonian/repo
 export GNUPGHOME=$BUILD_ROOT/carbonian/gnupg
 conf() { sed -n "s/^$1[[:space:]]\{1,\}//p" $D/$P/rust | head -1; }
-TEST=$(conf test); FETCH=$(conf fetch)
+TEST=$(conf test); FETCH=$(conf fetch); PROF=$(conf profile); PROF=${PROF:-release}
 V=$(awk '/^Version:/{print $2}' $D/$P/DEBIAN/control)
 if [ -z "${RUST_DEB_OUT:-}" ] && [ "$(reprepro -b $REPO --list-format '${version}' list $SUITE $P | head -1)" = "$V" ]; then
 	exit 0
@@ -73,8 +77,12 @@ if [ -n "$FETCH" ]; then
 	fi
 else
 	SRC=$(dirname "$D")/$(conf source)
+	# the workspace's lock, at the repository's root (a member has none of its own)
+	[ -f "$(dirname "$D")/Cargo.lock" ] || die "$P: no Cargo.lock at the repository's root (the workspace's)"
 fi
-[ -f "$SRC/Cargo.toml" ] && [ -f "$SRC/Cargo.lock" ] || die "$P: no Cargo.toml and Cargo.lock in $SRC"
+[ -f "$SRC/Cargo.toml" ] || die "$P: no Cargo.toml in $SRC"
+if [ -n "$FETCH" ]; then [ -f "$SRC/Cargo.lock" ] || die "$P: no Cargo.lock in $SRC (upstream's)"
+else [ ! -f "$SRC/Cargo.lock" ] || die "$P: $SRC has a Cargo.lock of its own: the workspace's, at the root, pins its crates"; fi
 
 T=$(rust_target $A) || die "no Rust target for $A (factory/ports.sh: rust_target)"
 TV=$(echo $T | tr 'a-z-' 'A-Z_')
@@ -85,12 +93,12 @@ W=$BUILD_ROOT/work-rust/$P; mkdir -p $W $BUILD_ROOT/logs
 LOG=$BUILD_ROOT/logs/rust-$P-$PORT.log
 NAME=$(conf bin)
 [ -n "$NAME" ] || NAME=$(awk -F'"' '/^\[package\]/{f=1} f && /^name[[:space:]]*=/{print $2; exit}' $SRC/Cargo.toml)
-BIN=$W/$T/release/$NAME
+BIN=$W/$T/$PROF/$NAME
 echo "== $(date -Is) $P $V for $PORT ($T $FLAGS)" > $LOG
 # cd: rustup takes the toolchain from the source's rust-toolchain.toml
 # the crates the lock pins, for this target only, into the factory's cargo cache (a fetched source: already vendored)
 (cd $SRC && cargo fetch --locked --target $T) >> $LOG 2>&1 || die "$P: cargo fetch for $T failed ($LOG)"
-(cd $SRC && cargo build --release --locked --offline --target $T --target-dir $W --bin $NAME) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
+(cd $SRC && cargo build --profile $PROF --locked --offline --target $T --target-dir $W --bin $NAME) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
 
 if [ -n "$TEST" ]; then
 	run=$BIN

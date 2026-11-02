@@ -3,7 +3,7 @@
 
     python3 tests/differential.py [BINARY] [NOTEBOOK.ipynb...]
 
-BINARY defaults to target/release/carbonian-sixel. The pictures: the figures saved in the notebooks
+BINARY defaults to the workspace's target/release/carbonian-sixel. The pictures: the figures saved in the notebooks
 (run with `carbonian-nb --save` first), each at its size and fitted as nbreport.py does (LANCZOS),
 noise with thousands of colours, a few flat colours, gradients, odd sizes (one pixel wide, heights
 that are not a multiple of six), each with 256 and with 16 colours.
@@ -23,7 +23,7 @@ REF = os.path.normpath(os.path.join(HERE, '../../../branding/carbonian-notebook/
 sys.path.insert(0, REF)
 from carbonian_sixel import encode_sixel, quantize  # noqa: E402
 
-binary = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].endswith('.ipynb') else os.path.join(HERE, '../target/release/carbonian-sixel')
+binary = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].endswith('.ipynb') else os.path.join(HERE, '../../../target/release/carbonian-sixel')
 notebooks = [a for a in sys.argv[1:] if a.endswith('.ipynb')]
 
 

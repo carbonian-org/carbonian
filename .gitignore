@@ -58,6 +58,7 @@ branding/carbonian-theme/usr/share/carbonian/git/gitconfig
 branding/carbonian-theme/usr/share/carbonian/foot/foot.ini
 branding/carbonian-theme/usr/share/themes/Carbonian/gtk-3.0/colors.css
 # cargo build output of the Rust programs
+/target/
 launcher/target/
 devtools/deck/target/
 devtools/keyboard/target/

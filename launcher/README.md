@@ -36,8 +36,8 @@ Against the old pick() (`items | fzf` with the qalc header), on the Pi 2 (31/10,
 
 ## Building and testing
 
-Rust 1.99.1 (`rust-toolchain.toml`), edition 2024. The crates are vendored (`vendor/`, `.cargo/config.toml`)
-because the factory builds offline: after a change to `Cargo.toml`, `cargo vendor --locked vendor`. Two
+Rust 1.99.1 (the repository's `rust-toolchain.toml`), edition 2024; a member of the repository's Cargo
+workspace, its crates pinned by the root's `Cargo.lock` (ADR 0006). Two
 crates only: nucleo-matcher without its grapheme feature, and memchr; the C calls are declared in `sys.rs`
 instead of vendoring `libc`.
 
@@ -45,8 +45,8 @@ instead of vendoring `libc`.
 cargo build --release --locked --offline
 cargo test --release --locked --offline        # matching and ranking, the list, keys, rows, decisions
 cargo clippy --release --all-targets           # pedantic, clean (also --target armv7-unknown-linux-gnueabihf)
-python3 tests/pty_run.py target/release/carbonian-launcher
-target/release/carbonian-launcher --bench firefox
+python3 tests/pty_run.py ../target/release/carbonian-launcher
+../target/release/carbonian-launcher --bench firefox
 ```
 
 `tests/pty_run.py` runs it in a pseudo-terminal with a fake compositor socket and fake tmux, qalc and

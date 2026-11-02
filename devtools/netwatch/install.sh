@@ -20,10 +20,12 @@ fi
 
 # The daemon is Rust (netwatchd/): built here when the binary is missing or older than its sources.
 # The command needs python3 only.
-BIN=netwatchd/target/release/carbonian-netwatchd
-if [ ! -x "$BIN" ] || [ -n "$(find netwatchd/src netwatchd/Cargo.toml netwatchd/Cargo.lock -newer "$BIN" 2>/dev/null | head -n1)" ]; then
+# It is a member of the repository's Cargo workspace: the root's Cargo.lock and target/; profile release-unwind
+# (it catches a bad packet's panic and goes on).
+BIN=../../target/release-unwind/carbonian-netwatchd
+if [ ! -x "$BIN" ] || [ -n "$(find netwatchd/src netwatchd/Cargo.toml ../../Cargo.lock ../../Cargo.toml -newer "$BIN" 2>/dev/null | head -n1)" ]; then
     command -v cargo >/dev/null || { echo "cargo is missing: install Rust (README.md, \"The daemon in Rust\")" >&2; exit 1; }
-    (cd netwatchd && cargo build --release --locked)
+    (cd netwatchd && cargo build --profile release-unwind --locked)
 fi
 
 $S install -d -m755 "$LIB"

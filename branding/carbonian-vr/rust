@@ -3,3 +3,4 @@
 source devtools/vr-home
 bin carbonian-vr-home
 test {} --version
+profile release-unwind

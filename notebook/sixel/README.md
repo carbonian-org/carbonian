@@ -25,12 +25,12 @@ What is left is R (3.3 s for the ggplot gallery), the kernel's start and the LAN
 ## Building and testing
 
 No dependencies: nothing to vendor, every port builds it with the toolchain alone (Rust 1.99.1, edition
-2024, `rust-toolchain.toml`).
+2024, the repository's `rust-toolchain.toml`; a member of its Cargo workspace).
 
 ```
 cargo build --release --locked
 cargo clippy --release --all-targets          # clean
-python3 tests/differential.py target/release/carbonian-sixel NOTEBOOK.ipynb...
+python3 tests/differential.py ../../target/release/carbonian-sixel NOTEBOOK.ipynb...
 ```
 
 The differential test holds it to the Python (`branding/carbonian-notebook/usr/lib/carbonian/notebook/
@@ -41,5 +41,5 @@ ggplot and 3D galleries). The Python's `np.argsort` of the colour counts is stab
 the palette no longer depends on how NumPy breaks ties.
 
 Not packaged yet: it needs an architecture-dependent package built by the factory (its Rust toolchain is
-asked of the PC). Until then it is installed by hand: `sudo install -m755 target/release/carbonian-sixel
+asked of the PC). Until then it is installed by hand: `sudo install -m755 ../../target/release/carbonian-sixel
 /usr/local/bin/`.

@@ -547,6 +547,12 @@ fn model_turn(m: &mut Model3d, head: xr::Vector3f, dx: f32, dy: f32) {
     m.pose.orientation = qmul(q, m.pose.orientation);
 }
 
+/// A file's inode as u64 on every port: `ino_t` is 32 bits on armv7 (the Pi 2), 64 elsewhere.
+#[allow(clippy::useless_conversion)]
+fn st_ino(st: &libc::stat) -> u64 {
+    u64::from(st.st_ino)
+}
+
 /// A client's shm pool mapped (zero copy), kept while the pool is the same file and as big.
 struct ShmMap {
     ptr: *mut u8,
@@ -565,7 +571,7 @@ impl ShmMap {
                 return None;
             }
             let len = st.st_size as usize;
-            let same = cache.as_ref().is_some_and(|m| m.dev == st.st_dev && m.ino == st.st_ino && m.len == len);
+            let same = cache.as_ref().is_some_and(|m| m.dev == st.st_dev && m.ino == st_ino(&st) && m.len == len);
             if !same {
                 if let Some(old) = cache.take() {
                     libc::munmap(old.ptr.cast(), old.len);
@@ -574,7 +580,7 @@ impl ShmMap {
                 if p == libc::MAP_FAILED {
                     return None;
                 }
-                *cache = Some(ShmMap { ptr: p.cast(), len, dev: st.st_dev, ino: st.st_ino });
+                *cache = Some(ShmMap { ptr: p.cast(), len, dev: st.st_dev, ino: st_ino(&st) });
             }
             cache.as_ref()
         }
@@ -1377,9 +1383,9 @@ fn main() {
                                     }
                                     wait_dmabuf(fd0);
                                     // SAFETY: fstat of a descriptor the shell passed
-                                    let ino = unsafe {
+                                    let ino: u64 = unsafe {
                                         let mut st: libc::stat = std::mem::zeroed();
-                                        if libc::fstat(fd0, &raw mut st) == 0 { st.st_ino } else { 0 }
+                                        if libc::fstat(fd0, &raw mut st) == 0 { st_ino(&st) } else { 0 }
                                     };
                                     let cache = &mut imported[id];
                                     // another size: the old ones go

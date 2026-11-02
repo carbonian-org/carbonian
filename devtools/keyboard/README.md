@@ -22,5 +22,5 @@ Carbonian's RGB keyboard: a Corsair K68 RGB in the palette's colour, with its br
 - **Privacy.** The keys' bitmap carries every key, so the seat's user can read it; that user already gets every
   key through the keyboard itself. The program reads only the two ids it acts on and keeps nothing.
 
-Build: `cargo build --release --locked --offline` (toolchain pinned by `rust-toolchain.toml`, ADR 0006); lints:
+Build: `cargo build --release --locked --offline` (a member of the repository's workspace: toolchain and crates pinned at its root, ADR 0006); lints:
 `cargo clippy --release -- -D warnings` (pedantic); tests: `cargo test`.

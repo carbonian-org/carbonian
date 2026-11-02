@@ -22,5 +22,5 @@ pressed (`deck.conf`).
 `carbonian-deck --list` names the decks plugged in; `--preview DIR` writes every key of an XL to `DIR/key-NN.jpg`
 (upright), to see a layout without the device.
 
-Build: `cargo build --release --locked --offline` (toolchain pinned by `rust-toolchain.toml`, ADR 0006); lints:
+Build: `cargo build --release --locked --offline` (a member of the repository's workspace: toolchain and crates pinned at its root, ADR 0006); lints:
 `cargo clippy --release -- -D warnings` (pedantic); tests: `cargo test`.

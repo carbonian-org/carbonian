@@ -79,7 +79,7 @@ A Raspbian-style port (its own baked chroot and toolchain) needs the armhf facto
 
 Rust programs (docs/adr/0006) are built on the factory host with rustup, not in a chroot: cargo
 cross-compiles each port's binary and links it with the port's cross gcc (ports.conf `cross`), so
-no port needs a Rust toolchain from its archive, and the program's `rust-toolchain.toml` pin is
+no port needs a Rust toolchain from its archive, and the repository's `rust-toolchain.toml` pin is
 what builds it (Debian trixie's rustc 1.85 is too old for them).
 
 - **The toolchain**: rustup in `~/.cargo` (not on the PATH of the factory's shells; the scripts add
@@ -92,14 +92,15 @@ what builds it (Debian trixie's rustc 1.85 is too old for them).
   the sync builds with it. A new port's architecture needs a line in `rust_target`.
 - **The packages**: a branding package with a file `rust` (`branding/carbonian-sixel/`: `source
   notebook/sixel`, `test python3 tests/differential.py {}`). `branding/rust-deb.sh <port> <package>`
-  runs `cargo build --release --locked --offline` for the port's target, runs the test (foreign
+  runs `cargo build --profile <release, or the rust file's profile> --locked --offline` for the port's target, runs the test (foreign
   binaries through `qemu-<arch> -L /usr/<cross>`; the package is published only when it passes),
   and makes an architecture-dependent .deb with dpkg-deb: the binary in `/usr/bin`, Depends from the
   binary itself (`libc6 (>= <newest GLIBC_ symbol>)`, `libgcc-s1`). The branding step of the sync
   calls it for every port (`branding/build.sh` for pi2, `publish-port.sh` for the others), so a
   new Version in the package's `DEBIAN/control` is built and published everywhere on the next
-  sync; a change to the program without a new Version is not. The crates are pinned by the source's
-  `Cargo.lock` and not kept in git: rust-deb.sh fetches them for the port's target (`cargo fetch --locked
+  sync; a change to the program without a new Version is not. The crates are pinned by the
+  workspace's one `Cargo.lock` (the repository's root: every program a member, the same crate versions for
+  all of them and on every port) and not kept in git: rust-deb.sh fetches them for the port's target (`cargo fetch --locked
   --target`, the only step that reaches the network) into the factory's one cargo cache (`~/.cargo/registry`,
   shared by every package: a version is there once), then builds offline; carbonian-sixel has none.
 - **Programs from upstream** (`branding/skim/`, sk in place of fzf): the `rust` file says `fetch <url>

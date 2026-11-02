@@ -22,4 +22,4 @@ carbonian-theme's `/usr/lib/carbonian/pause-hidden` (the name widgets.conf and h
 It replaced a Python script of 80 lines (carbonian-theme 113 to 122) that held 4.2 MB of PSS per instance on the Pi 2,
 with three instances in a session (the bonsai, the hot spot, the launcher). Nobody customises it, unlike the widgets,
 so it does not need to be a script. Its test is `test.py` here, against a fake compositor socket:
-`python3 test.py target/release/carbonian-pause-hidden` (add `legacy` for a shell without `watch`).
+`python3 test.py ../../target/release/carbonian-pause-hidden` (add `legacy` for a shell without `watch`).

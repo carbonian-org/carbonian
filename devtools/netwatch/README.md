@@ -130,8 +130,8 @@ as the **reference**: it is not installed, and the differential test holds the R
 | resident memory during the self-test | 24.0 MB | 4.3 MB (Pi 2: 3.6 MB) |
 | binary | script + python3 + python3-cryptography | 1.8 MB x86-64, 1.4 MB armv7, glibc 2.34 |
 
-Toolchain: Rust 1.99.1, edition 2024 (`rust-toolchain.toml`; rustup installs it), crates at their current
-releases pinned by `Cargo.lock`: libc, regex, and RustCrypto's aes, aes-gcm, hmac, sha2 (the QUIC Initial).
+Toolchain: Rust 1.99.1, edition 2024 (the repository's `rust-toolchain.toml`; rustup installs it), crates at their current
+releases pinned by the workspace's `Cargo.lock` (the repository's root): libc, regex, and RustCrypto's aes, aes-gcm, hmac, sha2 (the QUIC Initial).
 Lints: clippy pedantic, no warning on x86-64 or armv7; every `unsafe` is in `src/sys.rs`.
 
 ```

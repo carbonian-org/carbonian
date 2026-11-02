@@ -1,0 +1,41 @@
+# Carbonian's Rust programs: one workspace, so one Cargo.lock pins every crate for all of them and for every
+# port (the same version of a crate in every program and on every system; docs/adr/0006). A program joins by
+# being listed here; its own Cargo.toml keeps its dependencies and lints, never a [profile] (ignored in a
+# workspace: the profiles are below). Upstream programs (skim) stay out: they keep their own lock.
+[workspace]
+resolver = "3"
+members = [
+    "launcher",
+    "notebook/sixel",
+    "devtools/clock",
+    "devtools/deck",
+    "devtools/keyboard",
+    "devtools/pause-hidden",
+    "devtools/netwatch/netwatchd",
+    "devtools/vr-home",
+    "devtools/vr/xr-pose-probe",
+]
+
+# what the factory builds (branding/rust-deb.sh: --profile, from the branding package's rust file)
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# the small resident tools: size first (the Pi 2 is the floor)
+[profile.release.package.carbonian-clock]
+opt-level = "s"
+[profile.release.package.carbonian-deck]
+opt-level = "s"
+[profile.release.package.carbonian-keyboard]
+opt-level = "s"
+[profile.release.package.carbonian-pause-hidden]
+opt-level = "s"
+
+# programs that catch a panic and go on (netwatchd: a bad packet is counted, never stops the monitor) or
+# that leave the headset's session cleanly on one (the VR home): panic cannot be set per package
+[profile.release-unwind]
+inherits = "release"
+panic = "unwind"
