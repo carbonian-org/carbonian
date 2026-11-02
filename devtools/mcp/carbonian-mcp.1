@@ -29,6 +29,20 @@ manual pages and suspend; and the house's devices of
 its air conditioners and TVs, and the scenes of
 .BR home.conf (5).
 .PP
+A package adds tools for its own command line with a file
+.BI /usr/share/carbonian/mcp/ PACKAGE .json
+(and a person with one in
+.IR ~/.local/share/carbonian/mcp/ ):
+each entry names the program, the arguments as a template
+.RB ( {x} ,
+.B {x*}
+split into words,
+.B {x:LITERAL}
+when x is given), the JSON Schema of its input and a tier.
+A tool is offered only when its program is installed, and
+.B carbonian_packages
+lists the carbonian packages of the machine with the tools each gives.
+.PP
 Each tool has a tier, written at the end of its description and in its annotations:
 .B read
 only tells,
@@ -57,6 +71,9 @@ Print the tools, one per line: the name and the tier.
 Print the version.
 .SH ENVIRONMENT
 .TP
+.B CARBONIAN_MCP_DIRS
+The directories of the packages' files, colon separated, in place of the two above.
+.TP
 .B CARBONIAN_CTL
 The carbonian-ctl to run (default: the one in PATH).
 .SH EXAMPLES
@@ -65,6 +82,13 @@ In Claude Code:
 .EX
 claude mcp add \-\-scope user carbonian \-\- carbonian\-mcp
 .EE
+.SH FILES
+.TP
+.I /usr/share/carbonian/mcp/*.json
+The tools the packages declare.
+.TP
+.I ~/.local/share/carbonian/mcp/*.json
+A person's own.
 .SH SEE ALSO
 .BR carbonian (7),
 .BR carbonian-ctl (1),

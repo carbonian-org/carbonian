@@ -1,0 +1,47 @@
+{
+ "package": "carbonian-vr",
+ "tools": [
+  {
+   "name": "vr_status",
+   "title": "VR: status",
+   "tier": "read",
+   "program": "carbonian-vr",
+   "description": "The VR runtime: which one, whether it runs, when it starts, and the headsets seen (headsets: the plugged ones only).",
+   "args": [
+    "{what}"
+   ],
+   "input": {
+    "what": {
+     "type": "string",
+     "enum": [
+      "status",
+      "headsets"
+     ]
+    }
+   }
+  },
+  {
+   "name": "vr_runtime",
+   "title": "VR: start or stop",
+   "tier": "change",
+   "program": "carbonian-vr",
+   "timeout": 30,
+   "description": "Start or stop the VR runtime (Monado). Stopping it ends what runs in the headset; the headset goes back to the compositor. The VR home itself is ctl_vr_home.",
+   "args": [
+    "{action}"
+   ],
+   "input": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "start",
+      "stop"
+     ]
+    }
+   },
+   "required": [
+    "action"
+   ]
+  }
+ ]
+}

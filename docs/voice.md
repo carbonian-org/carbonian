@@ -14,6 +14,9 @@ network, and the third only reaches out when asked.
 - System utilities next to it, chosen, each a tool with typed arguments (never a shell line): status,
   volume, network, brightness, palette, notification, apps, files, 3D models, VR status, screenshot, manual
   pages, suspend, and the house (carbonian-home: air conditioners, TVs, scenes). Reboot and power off are deliberately absent.
+- Each carbonian package can declare its command line as tools in `/usr/share/carbonian/mcp/<package>.json`
+  (a template of the argv and the JSON Schema of its input); only what is installed is offered, and
+  `carbonian_packages` tells the model what the machine has.
 - Tiers: `read`, `change` (the same tool undoes it), `confirm` (a person's yes first). In MCP they are the
   annotations `readOnlyHint` and `destructiveHint`, so a client's own permission prompt applies.
 - Resources: the state, windows, capabilities, the verb table, and every carbonian manual page.

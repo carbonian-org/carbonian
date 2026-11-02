@@ -1,0 +1,5 @@
+{"package": "carbonian-keyboard", "tools": [
+ {"name": "keyboard_list", "title": "RGB keyboards", "tier": "read", "program": "carbonian-keyboard",
+  "description": "The RGB keyboards carbonian-keyboard paints in the palette (a Corsair K68 RGB) plugged in now, and their nodes.",
+  "args": ["--list"], "input": {}}
+]}

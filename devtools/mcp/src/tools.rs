@@ -4,6 +4,7 @@
 //   change   changes something the same tool puts back
 //   confirm  a person says yes first (the client asks: destructiveHint); the voice core asks out loud
 // Programs are run with their arguments as given, never through a shell.
+use crate::manifest::{self, Cli};
 use crate::run::{Output, run, run_env, words};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -46,20 +47,16 @@ enum Kind {
     Network,
     NetworkSet,
     Brightness,
-    Palette,
     Notify,
     Apps,
     OpenApp,
     OpenFile,
     View3d,
-    Vr,
     Screenshot,
     Man,
     Suspend,
-    HouseStatus,
-    HouseScene,
-    HouseAircon,
-    HouseTv,
+    Cli(Box<Cli>),
+    Packages,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +67,23 @@ pub struct Tool {
     schema: Value,
     pub tier: Tier,
     kind: Kind,
+    pub package: String,
+}
+
+// the program a utility runs, when it may be missing
+fn needs(k: &Kind) -> Option<&'static str> {
+    match k {
+        Kind::Audio => Some("wpctl"),
+        Kind::Network | Kind::NetworkSet => Some("nmcli"),
+        Kind::Brightness => Some("brightnessctl"),
+        Kind::Notify => Some("busctl"),
+        Kind::OpenApp | Kind::OpenFile => Some("gio"),
+        Kind::View3d => Some("carbonian-view3d"),
+        Kind::Screenshot => Some("grim"),
+        Kind::Man => Some("man"),
+        Kind::Suspend => Some("carbonian-suspend"),
+        _ => None,
+    }
 }
 
 pub fn ctl_program() -> String {
@@ -104,7 +118,7 @@ fn obj(props: &Value, required: &[&str]) -> Value {
 }
 
 fn tool(name: &str, title: &str, tier: Tier, kind: Kind, description: &str, schema: Value) -> Tool {
-    Tool { name: name.into(), title: title.into(), description: description.into(), schema, tier, kind }
+    Tool { name: name.into(), title: title.into(), description: description.into(), schema, tier, kind, package: "carbonian-mcp".into() }
 }
 
 // the shell's verbs, as carbonian-ctl describes them; none when it is older than describe or absent
@@ -140,7 +154,9 @@ fn ctl_tools() -> (Vec<Tool>, Option<String>) {
         };
         let name = format!("ctl_{}", verb.replace(' ', "_"));
         let title = format!("Shell: {verb}");
-        tools.push(tool(&name, &title, tier, Kind::Ctl(verb.split(' ').map(String::from).collect()), &d, schema));
+        let mut t = tool(&name, &title, tier, Kind::Ctl(verb.split(' ').map(String::from).collect()), &d, schema);
+        t.package = "carbonian-shell".into();
+        tools.push(t);
     }
     (tools, None)
 }
@@ -149,6 +165,9 @@ fn utilities() -> Vec<Tool> {
     use Kind as K;
     use Tier::{Change, Confirm, Read};
     vec![
+        tool("carbonian_packages", "Carbonian packages", Read, K::Packages,
+            "The carbonian packages installed on this machine, their versions and what each is, and the tools of this server each one gives (a package's command line becomes tools through its /usr/share/carbonian/mcp file).",
+            obj(&json!({}), &[])),
         tool("system_status", "System status", Read, K::Status,
             "The machine now: name, system, kernel, uptime, load, memory, battery, disk space of / and the home.",
             obj(&json!({}), &[])),
@@ -171,11 +190,6 @@ fn utilities() -> Vec<Tool> {
             obj(&json!({
                 "action": {"type": "string", "enum": ["get", "set", "up", "down"]},
                 "percent": {"type": "number", "minimum": 1, "maximum": 100}}), &["action"])),
-        tool("palette", "Colour palette", Change, K::Palette,
-            "The system's colour palette (every app, the shell, the terminal): list the names, the current one, or set one by name.",
-            obj(&json!({
-                "action": {"type": "string", "enum": ["list", "current", "set"]},
-                "name": {"type": "string"}}), &["action"])),
         tool("notify", "Notification", Change, K::Notify,
             "Show a notification (a toast of the shell) with a summary line and a body.",
             obj(&json!({"summary": {"type": "string"}, "body": {"type": "string"}}), &["summary"])),
@@ -191,9 +205,6 @@ fn utilities() -> Vec<Tool> {
         tool("view_3d", "Show a 3D model", Change, K::View3d,
             "Show a 3D file (OBJ with its MTL, STL, PLY) in a window of its own (carbonian-view3d: drag turns it, the wheel sizes it), or with vr true as an object in the VR home.",
             obj(&json!({"path": {"type": "string"}, "vr": {"type": "boolean"}}), &["path"])),
-        tool("vr_status", "VR status", Read, K::Vr,
-            "The VR runtime (carbonian-vr status): which runtime, whether it runs, the headsets plugged in.",
-            obj(&json!({}), &[])),
         tool("screenshot", "Look at the screen", Read, K::Screenshot,
             "A picture of the screens as they are now (grim), half size unless scale is given; screen names one (as ctl_caps lists them). The picture goes to the model: ask before looking when the person may have private things open.",
             obj(&json!({"screen": {"type": "string"}, "scale": {"type": "number", "minimum": 0.1, "maximum": 1}}), &[])),
@@ -203,41 +214,55 @@ fn utilities() -> Vec<Tool> {
         tool("suspend", "Suspend", Confirm, K::Suspend,
             "Suspend the machine (carbonian-suspend: locks first). It stops this conversation until the person wakes it: ask first.",
             obj(&json!({}), &[])),
-        // the house's devices: carbonian-home(1), each maker through its cloud (LG ThinQ, Samsung SmartThings)
-        tool("house_status", "House: status", Read, K::HouseStatus,
-            "The house's devices (carbonian-home, not the VR home): every air conditioner (on or off, mode, target, fan, the room's temperature) and TV (on or off, input, volume, sound mode). kind narrows it to aircon or tv, name to one device. Read through the makers' clouds: a few seconds.",
-            obj(&json!({
-                "kind": {"type": "string", "enum": ["all", "aircon", "tv"]},
-                "name": {"type": "string", "description": "a device's name as in the maker's app (any case, accents optional, a unique start), or its id"}}), &[])),
-        tool("house_scene", "House: scenes", Change, K::HouseScene,
-            "The scenes of home.conf (several devices set at once, e.g. inverno, sair, filme): with no name the list and their lines; with a name it runs it; dry_run shows what it would send and sends nothing.",
-            obj(&json!({"name": {"type": "string"}, "dry_run": {"type": "boolean"}}), &[])),
-        tool("house_aircon", "House: air conditioner", Change, K::HouseAircon,
-            "Set an air conditioner (LG ThinQ): on, off, temp (the target in °C, for the mode it is in), mode (cool, air_dry, fan, heat, auto), fan (low, mid, high, auto). name is the unit (or all); without it, the one home.conf names or the only one.",
-            obj(&json!({
-                "name": {"type": "string"},
-                "action": {"type": "string", "enum": ["on", "off", "temp", "mode", "fan"]},
-                "value": {"type": "string", "description": "the temperature, mode or fan speed"}}), &["action"])),
-        tool("house_tv", "House: TV", Change, K::HouseTv,
-            "Control a TV (Samsung SmartThings): on, off (an older set does not turn on over the network), volume (N, up or down), mute, unmute, input (tv, hdmi1...), sound (a sound mode), key (a remote key: HOME, BACK, UP, DOWN, LEFT, RIGHT, OK, MENU, SOURCE, 0 to 9, CHUP, CHDOWN). name is the TV (or all); without it, the only one.",
-            obj(&json!({
-                "name": {"type": "string"},
-                "action": {"type": "string", "enum": ["on", "off", "volume", "mute", "unmute", "input", "sound", "key"]},
-                "value": {"type": "string"}}), &["action"])),
     ]
 }
 
 #[derive(Debug)]
 pub struct Catalog {
     pub tools: Vec<Tool>,
-    pub warning: Option<String>,
+    pub warnings: Vec<String>,
 }
 
 impl Catalog {
     pub fn load() -> Catalog {
         let (mut tools, warning) = ctl_tools();
-        tools.extend(utilities());
-        Catalog { tools, warning }
+        let mut warnings: Vec<String> = warning.into_iter().collect();
+        // a utility whose program is not here is not offered
+        tools.extend(utilities().into_iter().filter(|t| needs(&t.kind).is_none_or(manifest::installed)));
+        let (declared, problems) = manifest::load();
+        warnings.extend(problems);
+        for d in declared {
+            if tools.iter().any(|t| t.name == d.name) {
+                warnings.push(format!("{}: {} is a tool already", d.package, d.name));
+                continue;
+            }
+            tools.push(Tool { name: d.name, title: d.title, description: d.description, schema: d.schema,
+                tier: Tier::of(&d.tier), kind: Kind::Cli(Box::new(d.cli)), package: d.package });
+        }
+        Catalog { tools, warnings }
+    }
+
+    pub fn call(&self, t: &Tool, a: &Value) -> Reply {
+        if matches!(t.kind, Kind::Packages) { text(self.packages()) } else { call(t, a) }
+    }
+
+    // the carbonian packages installed, and the tools each gives here
+    fn packages(&self) -> String {
+        let o = run("dpkg-query", &["-W", "-f", "${Package}\t${Version}\t${binary:Summary}\n", "carbonian*"], QUICK);
+        let mut out = String::new();
+        for line in o.text().lines() {
+            let mut f = line.splitn(3, '\t');
+            let (Some(p), Some(v), summary) = (f.next(), f.next(), f.next().unwrap_or_default()) else { continue };
+            if v.is_empty() {
+                continue;   // known to dpkg, not installed
+            }
+            let names: Vec<&str> = self.tools.iter().filter(|t| t.package == p).map(|t| t.name.as_str()).collect();
+            let _ = writeln!(out, "{p} {v}: {summary}");
+            if !names.is_empty() {
+                let _ = writeln!(out, "  tools: {}", names.join(", "));
+            }
+        }
+        if out.is_empty() { o.told() } else { out }
     }
 
     pub fn list(&self) -> Value {
@@ -290,7 +315,7 @@ fn home_path(p: &str) -> PathBuf {
     }
 }
 
-fn existing(p: &str) -> Result<String, String> {
+pub fn existing(p: &str) -> Result<String, String> {
     let path = home_path(p);
     if !path.is_absolute() {
         return Err(format!("{p}: give an absolute path (or ~/...)"));
@@ -334,16 +359,6 @@ pub fn call(t: &Tool, a: &Value) -> Reply {
             answer(&o)
         }
         Kind::Brightness => brightness(a),
-        Kind::Palette => {
-            let o = match (s(a, "action"), s(a, "name")) {
-                (Some("list"), _) => run("carbonian-palette", &["list"], QUICK),
-                (Some("current"), _) => run("carbonian-palette", &["current"], QUICK),
-                (Some("set"), Some(n)) => run("carbonian-palette", &["set", n], SLOW),
-                (Some("set"), None) => return Err("name: which palette (palette list)".into()),
-                _ => return Err("action: list, current or set".into()),
-            };
-            answer(&o)
-        }
         Kind::Notify => {
             let summary = s(a, "summary").ok_or("summary")?;
             let body = s(a, "body").unwrap_or_default();
@@ -384,7 +399,6 @@ pub fn call(t: &Tool, a: &Value) -> Reply {
                 detach("carbonian-view3d", &[&p]).and_then(|()| text(format!("{p} in a window")))
             }
         }
-        Kind::Vr => answer(&run("carbonian-vr", &["status"], QUICK)),
         Kind::Screenshot => screenshot(a),
         Kind::Man => {
             let name = s(a, "name").ok_or("name")?;
@@ -400,7 +414,8 @@ pub fn call(t: &Tool, a: &Value) -> Reply {
             if o.ok { text(plain(&o.text())) } else { Err(o.told()) }
         }
         Kind::Suspend => detach("carbonian-suspend", &[]).and_then(|()| text("suspending")),
-        Kind::HouseStatus | Kind::HouseScene | Kind::HouseAircon | Kind::HouseTv => house(&t.kind, a),
+        Kind::Cli(c) => cli(c, a),
+        Kind::Packages => Err("packages is answered by the catalog".into()),
     }
 }
 
@@ -472,71 +487,14 @@ fn screenshot(a: &Value) -> Reply {
     Ok(vec![json!({"type": "image", "mimeType": "image/png", "data": crate::base64(&o.out)})])
 }
 
-// carbonian-home's words for a call: [-q, kind, name words..., action, value...]
-fn house_args(kind: &Kind, a: &Value) -> Result<Vec<String>, String> {
-    let mut v = vec!["-q".to_string()];
-    let name = || words(s(a, "name").unwrap_or_default());
-    match kind {
-        Kind::HouseStatus => match s(a, "kind").unwrap_or("all") {
-            "all" if s(a, "name").is_none() => v.push("status".into()),
-            k @ ("aircon" | "tv") => {
-                v.push(k.into());
-                v.extend(name()?);
-                v.push("status".into());
-            }
-            _ => return Err("kind aircon or tv, to name a device".into()),
-        },
-        Kind::HouseScene => {
-            v.push("scene".into());
-            v.extend(name()?);
-            if a.get("dry_run").and_then(Value::as_bool) == Some(true) {
-                v.push("--dry-run".into());
-            }
-        }
-        _ => {
-            v.push(if matches!(kind, Kind::HouseTv) { "tv" } else { "aircon" }.into());
-            v.extend(name()?);
-            let action = s(a, "action").ok_or("action")?;
-            v.push(action.into());
-            let value = words(s(a, "value").unwrap_or_default())?;
-            if matches!(action, "temp" | "mode" | "fan" | "volume" | "input" | "sound" | "key") && value.is_empty() {
-                return Err(format!("value: {action} needs one"));
-            }
-            v.extend(value);
-        }
-    }
-    if v.iter().skip(1).any(|w| w.starts_with('-') && w != "--dry-run") {
-        return Err("a name or value cannot start with -".into());
-    }
-    Ok(v)
-}
 
-fn house(kind: &Kind, a: &Value) -> Reply {
-    let args = house_args(kind, a)?;
-    let o = run("carbonian-home", &args.iter().map(String::as_str).collect::<Vec<_>>(), SLOW);
-    if o.err.contains("No such file") {
-        return Err("carbonian-home is not installed (the package carbonian-home)".into());
+// a tool a package declared: its line filled in, run (or left running on its own)
+fn cli(c: &Cli, a: &Value) -> Reply {
+    let line = c.argv(a)?;
+    let args: Vec<&str> = line.iter().map(String::as_str).collect();
+    if c.detach {
+        return detach(&c.program, &args).and_then(|()| text(format!("{} started", c.program)));
     }
-    // status says what it could read even when a unit is offline (exit 1): that is still an answer
-    if matches!(kind, Kind::HouseStatus) && !o.out.is_empty() { text(o.told()) } else { answer(&o) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(kind: &Kind, a: &Value) -> String {
-        house_args(kind, a).map_or_else(|e| format!("error: {e}"), |v| v.join(" "))
-    }
-
-    #[test]
-    fn house_words() {
-        assert_eq!(args(&Kind::HouseStatus, &json!({})), "-q status");
-        assert_eq!(args(&Kind::HouseStatus, &json!({"kind": "tv"})), "-q tv status");
-        assert_eq!(args(&Kind::HouseAircon, &json!({"name": "sala de jantar", "action": "temp", "value": "23"})), "-q aircon sala de jantar temp 23");
-        assert_eq!(args(&Kind::HouseTv, &json!({"action": "volume", "value": "up"})), "-q tv volume up");
-        assert_eq!(args(&Kind::HouseScene, &json!({"name": "inverno", "dry_run": true})), "-q scene inverno --dry-run");
-        assert!(args(&Kind::HouseAircon, &json!({"action": "temp"})).starts_with("error"));
-        assert!(args(&Kind::HouseTv, &json!({"name": "--x", "action": "on"})).starts_with("error"));
-    }
+    let o = run(&c.program, &args, Duration::from_secs(c.timeout));
+    if c.partial && !o.out.is_empty() { text(o.told()) } else { answer(&o) }
 }

@@ -1,0 +1,8 @@
+{"package": "carbonian-vscode", "tools": [
+ {"name": "vscode_theme_preview", "title": "VS Code theme: preview", "tier": "read", "program": "carbonian-vscode", "timeout": 20,
+  "description": "What carbonian-vscode would change in VS Code's settings.json to follow the palette (or the palette named): a diff, nothing written.",
+  "args": ["--dry-run", "--palette", "{palette}"], "input": {"palette": {"type": "string", "description": "a palette's name, or current"}}, "required": ["palette"]},
+ {"name": "vscode_theme_apply", "title": "VS Code theme: apply", "tier": "change", "program": "carbonian-vscode", "timeout": 20,
+  "description": "Write VS Code's colours from the palette (or the one named) into its settings.json, keeping the person's own keys.",
+  "args": ["--apply", "--palette", "{palette}"], "input": {"palette": {"type": "string", "description": "a palette's name, or current"}}, "required": ["palette"]}
+]}

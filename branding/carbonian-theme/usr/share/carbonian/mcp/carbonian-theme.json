@@ -1,0 +1,11 @@
+{"package": "carbonian-theme", "tools": [
+ {"name": "palette_list", "title": "Palettes", "tier": "read", "program": "carbonian-palette",
+  "description": "The colour palettes of the system (every app, the shell, the terminal), the current one marked with *; current gives its name alone.",
+  "args": ["{what}"], "input": {"what": {"type": "string", "enum": ["list", "current"]}}},
+ {"name": "palette_set", "title": "Set the palette", "tier": "change", "program": "carbonian-palette", "timeout": 60,
+  "description": "Change the palette of the whole system, by name (palette_list gives them). Every app follows within seconds.",
+  "args": ["set", "{name}"], "input": {"name": {"type": "string"}}, "required": ["name"]},
+ {"name": "browse", "title": "Open a web page", "tier": "change", "program": "carbonian-browse", "detach": true,
+  "description": "Open web pages in Chromium: in new tabs if it runs, otherwise in a tmux window of its own (web).",
+  "args": ["{url*}"], "input": {"url": {"type": "string", "description": "one or more http(s) URLs, space separated"}}, "required": ["url"]}
+]}

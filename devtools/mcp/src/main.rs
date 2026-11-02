@@ -5,6 +5,7 @@
 // A model client (Claude Code: claude mcp add carbonian -- carbonian-mcp) or the voice core runs it.
 // Nothing leaves the machine through it: it only runs local programs, with their arguments as given.
 mod apps;
+mod manifest;
 mod run;
 mod status;
 mod tools;
@@ -115,7 +116,7 @@ fn handle(cat: &Catalog, method: &str, params: &Value) -> Result<Value, (i64, St
             let t = cat.find(name).ok_or((-32602, format!("unknown tool {name}")))?;
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             eprintln!("carbonian-mcp: {name} {args}");
-            Ok(match tools::call(t, &args) {
+            Ok(match cat.call(t, &args) {
                 Ok(content) => json!({"content": content, "isError": false}),
                 Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
             })
@@ -141,12 +142,12 @@ fn main() {
         return;
     }
     let cat = Catalog::load();
-    if let Some(w) = &cat.warning {
-        eprintln!("carbonian-mcp: no shell verbs ({w})");
+    for w in &cat.warnings {
+        eprintln!("carbonian-mcp: {w}");
     }
     if std::env::args().nth(1).as_deref() == Some("--list") {   // the tools, a line each: name, tier
         for t in &cat.tools {
-            println!("{}\t{}", t.name, t.tier.name());
+            println!("{}\t{}\t{}", t.name, t.tier.name(), t.package);
         }
         return;
     }

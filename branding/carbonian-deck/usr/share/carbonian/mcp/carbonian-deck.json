@@ -1,0 +1,5 @@
+{"package": "carbonian-deck", "tools": [
+ {"name": "deck_list", "title": "Stream Decks", "tier": "read", "program": "carbonian-deck",
+  "description": "The Elgato Stream Decks plugged in (their keys are set in deck.conf), with their size and node.",
+  "args": ["--list"], "input": {}}
+]}

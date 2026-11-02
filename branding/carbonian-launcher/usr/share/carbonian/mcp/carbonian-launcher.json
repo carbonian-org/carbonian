@@ -1,0 +1,5 @@
+{"package": "carbonian-launcher", "tools": [
+ {"name": "launcher_search", "title": "Find what to run", "tier": "read", "program": "carbonian-launcher",
+  "description": "What the launcher would offer for a query, best first (apps and commands, ranked as when typing in the launcher); n is how many (default 10).",
+  "args": ["--rank", "{query}", "{n}"], "input": {"query": {"type": "string"}, "n": {"type": "integer", "minimum": 1, "maximum": 50}}, "required": ["query"]}
+]}
