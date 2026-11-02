@@ -14,6 +14,7 @@ members = [
     "devtools/netwatch/netwatchd",
     "devtools/vr-home",
     "devtools/vr/xr-pose-probe",
+    "devtools/widget",
 ]
 
 # what the factory builds (branding/rust-deb.sh: --profile, from the branding package's rust file)
@@ -32,6 +33,8 @@ opt-level = "s"
 [profile.release.package.carbonian-keyboard]
 opt-level = "s"
 [profile.release.package.carbonian-pause-hidden]
+opt-level = "s"
+[profile.release.package.carbonian-widget]
 opt-level = "s"
 
 # programs that catch a panic and go on (netwatchd: a bad packet is counted, never stops the monitor) or

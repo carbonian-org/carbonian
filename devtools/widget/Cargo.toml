@@ -1,0 +1,24 @@
+[package]
+name = "carbonian-widget"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian's widgets (about, calendar, glance, nowplaying, todo, weather): one small binary, asleep while their panel is hidden"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
