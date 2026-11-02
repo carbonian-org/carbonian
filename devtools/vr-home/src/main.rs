@@ -767,7 +767,8 @@ fn main() {
     let mut mouse_uv = (u32::MAX, u32::MAX, usize::MAX);
     let mut mouse_ray: Option<(xr::Vector3f, xr::Vector3f)> = None;
     let mut zoom_req: Option<Option<usize>> = None; // a zoom asked for: on this panel (None: none pointed at)
-    let mut panel_drag: Option<(usize, f32, xr::Vector3f)> = None; // Super + drag: the panel, its distance, its offset // the mouse's ray now (from the head), while it shows
+    let mut panel_drag: Option<(usize, f32, xr::Vector3f)> = None;
+    let mut model_move: Option<(usize, f32, xr::Vector3f)> = None; // Super + drag on a model: it, its distance, offset // Super + drag: the panel, its distance, its offset // the mouse's ray now (from the head), while it shows
     // the video (video.rs): its frames' swapchain; shown immersive (the home out of sight) after a dip to black, and
     // back the same way; where it was started facing (the head's yaw, where it is); the progress bar's last showing
     // OpenGL for libmpv (gl.rs), made at the first video; the image it draws into, shared with Vulkan
@@ -875,6 +876,7 @@ fn main() {
                     for m in msgs {
                         if matches!(m, link::Message::MouseButton(0x110, false) | link::Message::PanelButton(0x110, false)) {
                             panel_drag = None; // the left button let go (Super may have gone first)
+                            model_move = None;
                         }
                         match m {
                             link::Message::Frame(id, slot) => {
@@ -966,6 +968,7 @@ fn main() {
                                         model_pointed = None;
                                         model_under = None;
                                         model_drag = None;
+                                        model_move = None;
                                         model_grab = [None, None];
                                         last_model = None;
                                     }
@@ -1043,6 +1046,34 @@ fn main() {
                             }
                             link::Message::MouseButton(_, false) => {}
                             // Super + the mouse on a panel: the left button drags it, the middle zooms it
+                            // Super + the left button on a loose model: it follows the mouse's point, its distance kept
+                            link::Message::PanelButton(0x110, true) if model_pointed.is_some() => {
+                                if let (Some(i), Some((o, d))) = (model_pointed, mouse_ray) {
+                                    let p = models3d[i].pose.position;
+                                    let v = sub(p, o);
+                                    let dist = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+                                    model_move = Some((i, dist, sub(p, add_scaled(o, d, dist))));
+                                    last_model = Some(i);
+                                }
+                            }
+                            // Super + the wheel on a model: its size; with Shift its distance (up: farther), as a panel's
+                            link::Message::PanelAxis(steps, mods) if model_move.map(|m| m.0).or(model_pointed).is_some() => {
+                                let i = model_move.map(|m| m.0).or(model_pointed).unwrap_or(0);
+                                if let (Some(m), Some((o, _))) = (models3d.get_mut(i), mouse_ray) {
+                                    if mods & 2 != 0 {
+                                        let step = -steps as f32 * cfg().panel_push_step;
+                                        let v = sub(m.pose.position, o);
+                                        let n = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt().max(1e-3);
+                                        let to = (n + step).clamp(0.2, 8.0);
+                                        m.pose.position = add_scaled(o, v, to / n);
+                                        if let Some(g) = model_move.as_mut() {
+                                            g.1 = (g.1 + step).clamp(0.2, 8.0);
+                                        }
+                                    } else {
+                                        m.scale = (m.scale * cfg().panel_size_step.powi(-steps)).clamp(1e-6, 1e6);
+                                    }
+                                }
+                            }
                             link::Message::PanelButton(code, pressed) => match (code, pressed) {
                                 (0x110, true) => {
                                     if let (Some(id), Some((o, d))) = (mouse_pointed, mouse_ray) {
@@ -1548,7 +1579,28 @@ fn main() {
                                     models3d[i].scale = (s0 * dist / d0).clamp(1e-6, 1e6);
                                 }
                             } else if !both || h == 0 {
-                                models3d[i].pose = pose_mul(l.pose, off);
+                                // the stick while holding: forward and back push it away and bring it near, sideways sizes
+                                // it (as a panel)
+                                let mut p = pose_mul(l.pose, off);
+                                if let Ok(st) = stick.state(&session, hands[h]) {
+                                    let x = if st.current_state.x.abs() > 0.2 { st.current_state.x } else { 0.0 };
+                                    let y = if st.current_state.y.abs() > 0.2 { st.current_state.y } else { 0.0 };
+                                    if y != 0.0 {
+                                        let v = sub(p.position, l.pose.position);
+                                        let n = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+                                        let step = y * dt * 1.2;
+                                        if n > 1e-3 && n + step > 0.05 && n + step < 8.0 {
+                                            p.position = add_scaled(p.position, v, step / n);
+                                        }
+                                    }
+                                    if x != 0.0 {
+                                        models3d[i].scale = (models3d[i].scale * (x * dt * 0.8).exp()).clamp(1e-6, 1e6);
+                                    }
+                                    if x != 0.0 || y != 0.0 {
+                                        model_grab[h] = Some((i, pose_mul(pose_inv(l.pose), p)));
+                                    }
+                                }
+                                models3d[i].pose = p;
                             }
                         }
                         _ => {
@@ -1813,6 +1865,7 @@ fn main() {
                             model_pointed = None;
                             model_under = None;
                             model_drag = None;
+                            model_move = None;
                             model_grab = [None, None];
                             last_model = None;
                         } else if let Some(id) = hit.map(|x| x.4) {
@@ -2078,6 +2131,10 @@ fn main() {
             let dir = xr::Vector3f { x: -yaw.sin() * pitch.cos(), y: pitch.sin(), z: -yaw.cos() * pitch.cos() };
             mouse_ray = Some((hd, dir));
             // Super + drag: the panel follows the mouse's point, its distance kept, facing the head
+            if let Some(m) = model_move.and_then(|(i, _, _)| models3d.get_mut(i)) {
+                let (_, dist, off) = model_move.unwrap_or((0, 1.0, xr::Vector3f { x: 0.0, y: 0.0, z: 0.0 }));
+                m.pose.position = add_scaled(add_scaled(hd, dir, dist), off, 1.0);
+            }
             if let Some((id, dist, off)) = panel_drag {
                 let np = add_scaled(add_scaled(hd, dir, dist), off, 1.0);
                 let pose = xr::Posef { orientation: facing(hd, np), position: np };
