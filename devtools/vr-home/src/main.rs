@@ -970,6 +970,9 @@ fn main() {
                                     let (w, h) = (pic.width as u32, pic.height as u32);
                                     if panel_scs[id].as_ref().is_none_or(|s| s.width != w || s.height != h) {
                                         panel_scs[id] = gpu::Gpu::swapchain(&session, format, w, h);
+                                        if id >= link::FIRST_OWN {
+                                            eprintln!("carbonian-vr-home: panel {id}: a picture {w}x{h}");
+                                        }
                                     }
                                     if let Some(sc) = panel_scs[id].as_mut() {
                                         if bgra {
@@ -1274,6 +1277,9 @@ fn main() {
                                     let (w, h) = (f.width, f.height);
                                     if panel_scs[id].as_ref().is_none_or(|s| s.width != w || s.height != h) {
                                         panel_scs[id] = gpu::Gpu::swapchain(&session, format, w, h);
+                                        if id >= link::FIRST_OWN {
+                                            eprintln!("carbonian-vr-home: panel {id}: a picture {w}x{h}");
+                                        }
                                     }
                                     wait_dmabuf(fd0);
                                     // SAFETY: fstat of a descriptor the shell passed
@@ -1316,6 +1322,9 @@ fn main() {
                                     let (w, h) = (f.width, f.height);
                                     if panel_scs[id].as_ref().is_none_or(|s| s.width != w || s.height != h) {
                                         panel_scs[id] = gpu::Gpu::swapchain(&session, format, w, h);
+                                        if id >= link::FIRST_OWN {
+                                            eprintln!("carbonian-vr-home: panel {id}: a picture {w}x{h}");
+                                        }
                                     }
                                     if canvases[id].as_ref().is_none_or(|c| c.width != w || c.height != h) {
                                         if let Some(old) = canvases[id].take() {
@@ -1367,6 +1376,7 @@ fn main() {
                             link::Message::Panel(id, from) => {
                                 if id < link::PANELS && own[id].is_none() {
                                     own[id] = Some(Own { pose: None, from, scale: 1.0, radius: cfg().panel_distance });
+                                    eprintln!("carbonian-vr-home: panel {id} (beside {from})");
                                 }
                             }
                             link::Message::PanelGone(id) => {
