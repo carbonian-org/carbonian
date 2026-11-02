@@ -63,6 +63,9 @@ fn pose_inv(a: xr::Posef) -> xr::Posef {
     xr::Posef { orientation: qi, position: xr::Vector3f { x: -t.x, y: -t.y, z: -t.z } }
 }
 
+/// A video's depth at most (radians between the eyes' pictures, either way): more and the eyes cannot fuse them.
+const VIDEO_DEPTH_MAX: f32 = 0.026;
+
 /// A turn about the x axis (up when positive).
 fn pitch_quat(pitch: f32) -> xr::Quaternionf {
     let h = pitch / 2.0;
@@ -646,6 +649,10 @@ fn main() {
     // 360 and 180 videos as spheres the runtime draws (video.rs)
     exts.khr_composition_layer_equirect2 = available.khr_composition_layer_equirect2;
     let equirect = available.khr_composition_layer_equirect2;
+    eprintln!(
+        "carbonian-vr-home: layers: equirect2 {}, cylinder {}",
+        available.khr_composition_layer_equirect2, available.khr_composition_layer_cylinder
+    );
     // the headset's presence sensor (worn or not): the shell's auto mode follows it
     exts.ext_user_presence = available.ext_user_presence;
     let cylinder = available.khr_composition_layer_cylinder;
@@ -1168,7 +1175,7 @@ fn main() {
                             // its tilt; the middle button puts its front where the head looks
                             link::Message::PanelAxis(steps, mods) if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) => {
                                 if mods & 2 != 0 {
-                                    video_depth = (video_depth - steps as f32 * 0.25f32.to_radians()).clamp(-0.08, 0.08);
+                                    video_depth = (video_depth - steps as f32 * 0.1f32.to_radians()).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX);
                                 } else if mods & 4 != 0 {
                                     video_front.orientation = qmul(video_front.orientation, pitch_quat(-steps as f32 * 2f32.to_radians()));
                                 } else {
@@ -1178,6 +1185,8 @@ fn main() {
                             link::Message::PanelButton(0x112, true) if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) => {
                                 if let Some(l) = last_time.and_then(|lt| view.locate(&base, lt).ok()) {
                                     video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
+                    video_zoom = 1.0;
                                 }
                             }
                             // Super + the mouse on a panel: the left button drags it, the middle zooms it
@@ -1396,6 +1405,8 @@ fn main() {
                             link::Message::Recenter if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) => {
                                 if let Some(l) = last_time.and_then(|lt| view.locate(&base, lt).ok()) {
                                     video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
+                    video_zoom = 1.0;
                                 }
                             }
                             link::Message::Recenter => {
@@ -1705,6 +1716,8 @@ fn main() {
                         // a video around the head: its front where the head looks (the panels stay)
                         if let Ok(l) = view.locate(&base, t) {
                             video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
+                    video_zoom = 1.0;
                         }
                         menu_down = None;
                     } else if !m.current_state {
@@ -1955,7 +1968,7 @@ fn main() {
                             osd_until = Instant::now() + Duration::from_secs_f32(cfg().video_bar_hide);
                         }
                         let (x, y) = stick.state(&session, hands[h]).map_or((0.0, 0.0), |s| (s.current_state.x, s.current_state.y));
-                        let dead = |v: f32| if v.abs() > 0.25 { v } else { 0.0 };
+                        let dead = |v: f32| if v.abs() > 0.4 { v } else { 0.0 };
                         if h == 1 {
                             // the right stick: sideways seeks 10 s a flick, up and down its size
                             let flick = x.abs() > 0.7;
@@ -1967,7 +1980,7 @@ fn main() {
                             video_zoom = (video_zoom * (dead(y) * dt * 0.4).exp()).clamp(0.5, 1.4);
                         } else {
                             // the left stick: sideways its depth (right: nearer), up and down its tilt
-                            video_depth = (video_depth + dead(x) * dt * 2f32.to_radians()).clamp(-0.08, 0.08);
+                            video_depth = (video_depth + dead(x) * dt * 0.5f32.to_radians()).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX);
                             if dead(y) != 0.0 {
                                 video_front.orientation = qmul(video_front.orientation, pitch_quat(dead(y) * dt * 20f32.to_radians()));
                             }
@@ -2352,6 +2365,8 @@ fn main() {
                         if mode.immersive() {
                             // around the head, its front where the head looks now
                             video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
+                    video_zoom = 1.0;
                             video_trans = Some((Instant::now(), true));
                         } else {
                             video_front = in_front(l.pose, cfg().video_panel_distance);
@@ -3126,6 +3141,8 @@ fn main() {
             if immersive_now {
                 if let Ok(l) = view.locate(&base, t) {
                     video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
+                    video_zoom = 1.0;
                     eprintln!("carbonian-vr-home: the video turned to where the head looks");
                 }
             }
