@@ -26,8 +26,12 @@ CONFIG_MODULE_SIG_ALL=y
 # CONFIG_PCMCIA is not set
 # 7.x made these bool: Debian's 6.12 config has them =m, which olddefconfig turns into n without an error
 # (follow.sh fails on any such line now). Hyper-V: the storage, network, video and input drivers of Hyper-V and
-# Azure need it; binder: Waydroid.
+# Azure need it. Binder (Waydroid) built in but with no device made at boot: binderfs, mounted by Waydroid
+# when it starts, makes its binder, hwbinder and vndbinder (Debian's =m loaded on demand; built in with the
+# default "binder" every machine would have a /dev/binder).
 CONFIG_HYPERV=y
 CONFIG_ANDROID_BINDER_IPC=y
+CONFIG_ANDROID_BINDERFS=y
+CONFIG_ANDROID_BINDER_DEVICES=""
 # Newer than Debian's 6.12 config, so olddefconfig leaves it off: Wine's and Proton's NT synchronisation.
 CONFIG_NTSYNC=m
