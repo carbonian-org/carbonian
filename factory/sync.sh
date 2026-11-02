@@ -39,6 +39,9 @@ else
 	exec >> $B/logs/sync.log 2>&1
 fi
 mountpoint -q $B/chroots/tools/src || { [ $DRY = 1 ] || sudo mount --bind $B/src $B/chroots/tools/src; }
+# the tools chroot resolves names with this host's resolver: its resolv.conf is a copy made by mk-chroot.sh on the
+# host it was made on (the WSL's 10.255.255.254 stayed in it when the factory moved to PC Carbonian, 02/11)
+cmp -s /etc/resolv.conf $B/chroots/tools/etc/resolv.conf || { [ $DRY = 1 ] || sudo cp -L /etc/resolv.conf $B/chroots/tools/etc/resolv.conf; }
 
 # the ports
 declare -A SUITE ARCH BUILD FROZEN BRANDING CHROOT
