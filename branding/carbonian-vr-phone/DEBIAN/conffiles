@@ -1,1 +1,2 @@
 /etc/carbonian/vr-phone.conf
+/etc/NetworkManager/dispatcher.d/90-carbonian-vr-phone

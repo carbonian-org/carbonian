@@ -1,0 +1,19 @@
+#!/bin/sh
+# carbonian-vr-phone: a phone on USB tethering is a network device for the headset, never the Dell's way out.
+# The phone announces itself as the gateway, which would send the whole internet through its mobile data: as soon as
+# a USB tethering interface (rndis_host, cdc_ncm, cdc_ether) is up, its profile is marked never-default and the
+# default route it brought is removed. The interface's name (enx + a random MAC) changes with every cable, so it is
+# matched by its driver.
+IFACE=$1
+ACTION=$2
+case $ACTION in up|dhcp4-change|dhcp6-change) ;; *) exit 0 ;; esac
+case $(basename "$(readlink "/sys/class/net/$IFACE/device/driver" 2>/dev/null)") in
+rndis_host|cdc_ncm|cdc_ether) ;;
+*) exit 0 ;;
+esac
+if [ -n "$CONNECTION_UUID" ]; then
+	nmcli connection modify uuid "$CONNECTION_UUID" ipv4.never-default yes ipv6.never-default yes 2>/dev/null
+fi
+ip route del default dev "$IFACE" 2>/dev/null
+ip -6 route del default dev "$IFACE" 2>/dev/null
+exit 0
