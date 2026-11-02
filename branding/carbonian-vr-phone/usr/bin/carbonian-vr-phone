@@ -1,0 +1,31 @@
+#!/bin/sh
+# carbonian-vr-phone: a phone in a cardboard holder as a VR headset (man carbonian-vr-phone).
+lib=${CARBONIAN_VR_PHONE_LIB:-/usr/lib/carbonian/vr-phone}
+case ${1:-} in
+get|set|save|apply|tune) exec python3 "$lib/phone-ctl" "$@" ;;
+ctl) shift; exec python3 "$lib/phone-ctl" "$@" ;;
+track) shift; exec python3 "$lib/phone-track" "$@" ;;
+view) shift; exec python3 "$lib/phone-view" "$@" ;;
+encode) shift; exec python3 "$lib/phone-encode" "$@" ;;
+xfer) shift; exec python3 "$lib/xfer-server" "$@" ;;
+install) shift; exec sh "$lib/phone-build" "${1:-hmd}" install ;;
+build) shift; exec sh "$lib/phone-build" "${1:-hmd}" ;;
+status)
+	echo "USB network interface:"; for d in /sys/class/net/*; do
+		case $(basename "$(readlink "$d/device/driver" 2>/dev/null)") in rndis_host|cdc_ncm|cdc_ether) echo "  $(basename "$d") $(ip -br -4 addr show dev "$(basename "$d")" | awk '{print $3}')  phone: $(ip -4 neigh show dev "$(basename "$d")" | awk '{print $1; exit}')" ;; esac
+	done
+	command -v adb >/dev/null && { echo "adb:"; adb devices | sed 1d | sed 's/^/  /'; } ;;
+*) cat <<'H'
+carbonian-vr-phone COMMAND
+  install [hmd|xfer]   build the Android app on this machine and install it on the phone (adb, USB debugging)
+  build [hmd|xfer]     only build it (/var/tmp/phone-build/APP.apk)
+  status               the USB tethering interface, the phone's address, adb
+  tune                 the lens, centring and picture with the keyboard, live
+  get | set KEY VALUE... | save | apply [FILE]    the same settings, one at a time (vr-phone.conf)
+  track                the head tracking as the Dell reads it (rate, gaps, angles)
+  xfer                 the transfer test's server (the app xfer)
+  encode | view        the encoder Monado starts, and a plain screen-to-phone stream
+The picture: XRT_COMPOSITOR_FORCE_PHONE=1 SIMULATED_PHONE=1 monado-service (devtools/vr/vr-sim run --phone).
+H
+	[ -z "${1:-}" ] || exit 2 ;;
+esac

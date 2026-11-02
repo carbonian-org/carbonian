@@ -15,3 +15,4 @@ run them from the clone. The scene they drive is the VR lab (devtools/vr-lab).
 
 A session's analysis (camera agreement, the guards' decisions, jitter per stage, aim error) is done with these
 files; what was found and fixed is in carbonian-control `reports/monado-study.md`.
+| `vr-sim run --phone [--monado PREFIX]` | the VR home on a phone as the headset (package `carbonian-vr-phone`: the app, the encoder, the settings): Monado's phone target, no window |

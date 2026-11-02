@@ -227,3 +227,31 @@ An order: (1) close what is there (the lease, carbonian-vr, Monado packaged by t
 Home: an empty space in the palette and **one tmux pane**, readable and typed into; (3) the spaces in an arc and
 the Touch pointers; (4) widgets, notifications, the deck's VR page; (5) the keyboard seen in VR and the home row
 lit on the K68.
+
+## A phone as the headset (02/11/2026, the Dell; package carbonian-vr-phone)
+
+An Android phone in a cardboard holder is a head-mounted display for the Home, no headset needed. Tried on a Galaxy S21+
+(2400x1080, 120 Hz) with the Dell (HD 630 + GTX 1050 Ti).
+
+- **Head tracking**: the app on the phone (`carbonian-vr-phone install`) reads the game rotation vector (100 Hz, the Samsung's
+  fusion) and the gyroscope (500 Hz), fuses them (the gyro integrated, pulled towards the rotation vector so yaw does not drift)
+  and sends 32-byte packets over TCP. The phone listens (:7701) and the Dell connects; the Dell finds the phone as the neighbour of
+  the USB network interface (USB tethering: rndis_host, cdc_ncm, cdc_ether), so no address is typed and the phone is only
+  a network device (no USB debugging needed at run time). `SIMULATED_PHONE=1` makes the simulated HMD of Carbonian's Monado fork follow it
+  (driver in drivers/simulated: the Android world turned to OpenXR's, the phone worn in landscape, the yaw at the first packet straight
+  ahead; the driver sends that yaw back, `RCTR`).
+- **The picture**: `XRT_COMPOSITOR_FORCE_PHONE=1` selects the compositor target of the fork (compositor/main/comp_window_phone.c,
+  modelled on the debug image target): no window, nothing presented, so it also runs on the NVIDIA GPU's graphics queue (the
+  compute-only queue 2 that cannot present is no problem). After each frame the image is copied to host memory and handed to the
+  encoder (`carbonian-vr-phone-encode`: pixels straight to ffmpeg's NVENC on descriptor 0, a header with the frame id and the head's
+  pose at the display time on descriptor 3), H.264 without B-frames, constant bitrate, a key frame every 2 s, sent to :7702.
+- **On the phone**: MediaCodec into a SurfaceTexture, a shader at every refresh with the lens's barrel pre-distortion and the timewarp
+  (the picture's pose against the head's now, from the phone's own sensors; the yaw taken off by the driver cancels out in the
+  difference). Settings live from the Dell (:7703): `carbonian-vr-phone tune`, `vr-phone.conf(5)`.
+- **Measured (02/11)**: on the HD 630 the compositor waits 36-49 ms for the GPU for 2400x1080 in stereo (15-20 frames/s); on the GTX
+  60 frames/s, 1.5 ms of waiting, 3.6 ms to write the frame, GPU 18%, NVENC 12%, 20-28 Mbit/s. Tethering over a USB 2 cable: latency
+  p50 0.26 ms (adb reverse 1.26 ms), 270-320 Mbit/s of throughput; over USB 3 (adb) 1.4-1.6 Gbit/s. Head tracking 493 Hz, no losses.
+- **Not done**: end-to-end latency (movement to pixels) measured; the app is Java with a GLSurfaceView (the next step is native: Rust with
+  the NDK, to take the garbage collector and the extra buffer out of the path); the IPD and the FOV are fixed in the Monado driver; chromatic
+  aberration; the packaged Monado does not carry the driver yet (the pin in packaging's build-monado.sh).
+

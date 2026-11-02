@@ -1,0 +1,50 @@
+.TH VR-PHONE.CONF 5 "November 2026" "Carbonian" "Carbonian manual"
+.SH NAME
+vr-phone.conf \- the phone HMD's lens and picture
+.SH DESCRIPTION
+One \fIkey value\fR per line, # for comments, in \fI/etc/carbonian/vr-phone.conf\fR and
+\fI~/.config/carbonian/vr-phone.conf\fR (the user's wins key by key). \fBcarbonian-vr-phone apply\fR sends it to the
+phone's app, which keeps it. Every setting can also be changed live (\fBcarbonian-vr-phone tune\fR).
+.SS The lens
+.TP
+.B k1, k2
+The barrel pre-distortion: a ray's tangent from the lens's centre is p (1 + k1 r\(S2 + k2 r\(S4) fs.
+Defaults 0.20 and 0.10.
+.TP
+.B fs
+How much of the scene the screen shows (bigger: wider view, smaller picture). Default 0.75.
+.SS Where the lenses are
+.TP
+.B lens
+Each lens centre's distance from the screen's centre, in screens' widths. Default 0.225 (54 mm on a 155 mm screen).
+.TP
+.B voff
+Their height, in screens' heights (up is positive). Default 0.
+.TP
+.B shiftx, shifty
+Both pictures together, for a holder that is not centred on the screen.
+.TP
+.B lensl, lensr, voffl, voffr
+Each eye's lens centre alone, added to \fBlens\fR and \fBvoff\fR.
+.TP
+.B rot
+The roll of the pictures, in degrees.
+.SS The border
+.TP
+.B crop
+The share cut off each eye's edges, so an eye does not see the other's picture. Default 0.
+.TP
+.B maskr, soft
+A round mask round each eye: its radius in half-heights (0 is off) and the softness of its edge (default 0.1).
+.TP
+.B wrap
+What to draw beyond the picture: 0 black, 1 stretch the edge, 2 mirror, 3 repeat.
+.SS The picture
+.TP
+.B aspect, bright, gamma
+A vertical stretch, a brightness multiplier and the tone curve. Default 1.
+.TP
+.B warp
+1: the timewarp redraws the picture with the head's newest pose at every refresh; 0: the picture as it was drawn.
+.SH SEE ALSO
+.BR carbonian-vr-phone (1)

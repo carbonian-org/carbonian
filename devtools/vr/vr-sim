@@ -18,7 +18,7 @@
 # --still     the simulated head does not rotate.   --fps N: the null compositor's frame rate (60).
 # --hmd real  no simulated headset: the runtime uses the one plugged in (the Rift), through its direct mode (the output on the
 #             headset, as it is); --window or --null then override it. The same monitor and summary, to compare with a simulated run.
-# --phone     the simulated head follows a phone (devtools/vr/phone, Carbonian's Monado driver: SIMULATED_PHONE): USB tethering, the
+# --phone     the simulated head follows a phone (carbonian-vr-phone, Carbonian's Monado driver: SIMULATED_PHONE): USB tethering, the
 #             app Carbonian HMD open on the phone; no rotation by itself.   --monado PREFIX: a Monado build of one's own (PREFIX/bin/monado-service).
 # The runtime is vr.conf's program (as carbonian-vr runs it: monado-service, or a build of one's own, e.g. PC Carbonian's
 # /var/tmp/monado-install); a running carbonian-vr.service is stopped for the run and started again by `vr-sim stop`.
@@ -26,6 +26,8 @@
 # by name, the summary's GPUs), and for the GPU columns intel-gpu-tools (Intel, with passwordless sudo) and nvidia-smi (NVIDIA).
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
+phone_lib=$here/../../branding/carbonian-vr-phone/usr/lib/carbonian/vr-phone
+[ -d "$phone_lib" ] || phone_lib=/usr/lib/carbonian/vr-phone
 mon=$here/vr-monitor
 [ -x "$mon" ] || mon=$(command -v vr-monitor || true)
 
@@ -119,7 +121,7 @@ run() {
 	local env="XRT_NO_STDIN=1"
 	[ "$hmd" = real ] && [ $modeset = 0 ] && mode=direct
 	if [ "$hmd" != real ]; then env="SIMULATED_ENABLE=1 $env"; [ $rotate = 1 ] && env="$env SIMULATED_ROTATE=1"; fi
-	[ $phone = 1 ] && env="$env SIMULATED_PHONE=1 SIMULATED_ROTATE=0 PATH=$here/phone:$PATH"
+	[ $phone = 1 ] && env="$env SIMULATED_PHONE=1 SIMULATED_ROTATE=0 XRT_PHONE_ENCODER=$phone_lib/phone-encode"
 	[ $phone = 1 ] && [ $modeset = 0 ] && mode=phone
 	[ -n "$idx" ] && env="$env XRT_COMPOSITOR_FORCE_GPU_INDEX=$idx"
 	[ -n "$scale" ] && env="$env XRT_COMPOSITOR_SCALE_PERCENTAGE=$scale"

@@ -4,7 +4,7 @@
     phone-ctl get                       every setting
     phone-ctl set KEY VALUE [KEY VALUE ...]
     phone-ctl save                      keep the settings on the phone
-    phone-ctl apply [FILE]              send the settings of phone.conf (~/.config/carbonian, then /etc/carbonian) and keep them
+    phone-ctl apply [FILE]              send the settings of vr-phone.conf (/etc/carbonian, then ~/.config/carbonian, the user's winning) and keep them
     phone-ctl tune                      adjust with the keyboard: up/down pick, left/right change (shift: ten times), s save, r reset, q quit
 Global: --host ADDR (default: the USB tethering interface's neighbour), --port 7703.
 
@@ -23,7 +23,7 @@ Settings (the lens and the picture, as the app draws them):
     crop      cut this share off each eye's edges (an eye must not see the other's picture)
     maskr soft      a round mask round each eye: radius in half-heights (0: off), and how soft its edge is
     wrap      beyond the picture: 0 black, 1 stretch the edge, 2 mirror, 3 repeat
-phone.conf is `KEY VALUE` per line, # for comments.
+vr-phone.conf is `KEY VALUE` per line, # for comments.
 """
 import argparse
 import os
@@ -78,7 +78,7 @@ class Phone:
 
 def read_conf(path=None):
     out = {}
-    paths = [path] if path else ['/etc/carbonian/phone.conf', os.path.expanduser('~/.config/carbonian/phone.conf')]
+    paths = [path] if path else ['/etc/carbonian/vr-phone.conf', os.path.expanduser('~/.config/carbonian/vr-phone.conf')]
     for p in paths:
         try:
             for l in open(p):

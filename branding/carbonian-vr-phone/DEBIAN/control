@@ -1,0 +1,19 @@
+Package: carbonian-vr-phone
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-vr, python3, ffmpeg
+Recommends: adb, iproute2, monado-service (>= 25.1.0~)
+Section: utils
+Priority: optional
+Description: a phone in a cardboard holder as a VR headset
+ carbonian-vr-phone makes an Android phone a head-mounted display for Carbonian's VR home, no
+ headset needed. The phone's sensors give the head's orientation (the game rotation vector and the
+ gyroscope, 500 Hz), and the picture goes back to its screen over USB tethering: Monado's phone
+ compositor target (XRT_COMPOSITOR_FORCE_PHONE, in Carbonian's fork) renders the two eyes without
+ a window, the encoder (NVENC) sends H.264, and the app on the phone decodes it and redraws it at
+ every refresh with the lens's pre-distortion and a timewarp from its own sensors. The lens, the
+ centring and the picture are set live from the Dell (carbonian-vr-phone tune).
+ .
+ The app is built on the Dell (carbonian-vr-phone install) with the Android SDK from Debian's
+ google-android-*-installer packages (they download from Google); nothing is bundled.

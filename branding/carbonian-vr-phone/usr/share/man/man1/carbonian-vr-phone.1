@@ -1,0 +1,52 @@
+.TH CARBONIAN-VR-PHONE 1 "November 2026" "Carbonian" "Carbonian manual"
+.SH NAME
+carbonian-vr-phone \- a phone in a cardboard holder as a VR headset
+.SH SYNOPSIS
+.B carbonian-vr-phone
+.I command
+.RI [ arguments ]
+.SH DESCRIPTION
+An Android phone becomes a head-mounted display for Carbonian's VR home. The phone's sensors (the game
+rotation vector and the gyroscope, 500 Hz) give the head's orientation; the picture goes back to the phone's
+screen over USB tethering. Monado's phone compositor target (\fBXRT_COMPOSITOR_FORCE_PHONE=1\fR, in Carbonian's
+fork, with \fBSIMULATED_PHONE=1\fR for the head) renders the two eyes without a window, an encoder (NVENC, H.264)
+sends them, and the app on the phone decodes and redraws them at every refresh with the lens's pre-distortion and a
+timewarp from its own sensors.
+.PP
+Turn on USB tethering on the phone (the Dell sees a network interface, driver rndis_host, cdc_ncm or cdc_ether)
+and open the app, \fBCarbonian HMD\fR. The Dell finds the phone as that interface's neighbour: no address is typed.
+Ports on the phone: 7701 head tracking, 7702 picture, 7703 settings.
+.SH COMMANDS
+.TP
+.BR install " [" hmd | xfer ]
+Build the Android app on this machine and install it (adb, USB debugging on). Needs the Android SDK of Debian's
+google-android-platform-34-installer and google-android-build-tools-34.0.0-installer, and a JDK.
+.TP
+.BR build " [" hmd | xfer ]
+Only build it: /var/tmp/phone-build/APP.apk. \fBxfer\fR is the transfer test (throughput and latency).
+.TP
+.B status
+The USB network interface, the phone's address and adb's devices.
+.TP
+.B tune
+The lens, centring and picture with the keyboard, live: up and down pick, left and right change (shift: ten times),
+\fBs\fR keeps the values on the phone, \fBr\fR resets, \fBq\fR leaves.
+.TP
+.BR get ", " set " \fIKEY VALUE\fR..., " save ", " apply " [\fIFILE\fR]"
+The same settings, one at a time; \fBapply\fR sends \fIvr-phone.conf\fR and keeps it.
+.TP
+.B track
+The head tracking as the Dell reads it: rate, lost packets, angles.
+.TP
+.B xfer
+The transfer test's server.
+.TP
+.BR encode ", " view
+The encoder Monado starts (\fBcarbonian-vr-phone-encode\fR), and a plain screen-to-phone stream.
+.SH FILES
+.I /etc/carbonian/vr-phone.conf
+and
+.IR ~/.config/carbonian/vr-phone.conf .
+.SH SEE ALSO
+.BR vr-phone.conf (5),
+.BR carbonian-vr (1)

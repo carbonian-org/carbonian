@@ -1,10 +1,10 @@
 #!/bin/sh
-# phone-build: build $app.apk with the Android SDK from Debian's installers (/usr/lib/android-sdk): javac, d8, aapt2, apksigner.
+# phone-build (carbonian-vr-phone build|install): build $app.apk with the Android SDK from Debian's installers (/usr/lib/android-sdk): javac, d8, aapt2, apksigner.
 #   phone-build [APP] [install]   APP is xfer (transfer test) or hmd; install: adb install -r afterwards
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 app=${1:-xfer}; [ "$app" = install ] && app=xfer
-src=$here/$app
+src=$(cd "$here/../../../share/carbonian-vr-phone/app" && pwd)/$app
 sdk=${ANDROID_HOME:-/usr/lib/android-sdk}
 bt=$(ls -d "$sdk"/build-tools/* | tail -1)
 jar=$(ls -d "$sdk"/platforms/android-*/android.jar | tail -1)
