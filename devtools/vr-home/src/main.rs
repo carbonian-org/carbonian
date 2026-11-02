@@ -399,6 +399,8 @@ struct Model3d {
     light: scene::Light,
     /// Only scenery: no interaction, behind the panels.
     scenery: bool,
+    /// A thin air seen at its limb (lit by its sun).
+    atmosphere: bool,
     /// Where it is drawn now (its animations applied) and how big.
     shown: (xr::Posef, f32),
 }
@@ -441,6 +443,9 @@ fn animate(models: &mut [Model3d], clock: f64, start: f64) {
 
 /// A star's halo: a shell this many times as big as the star.
 const HALO_SIZE: f32 = 4.0;
+
+/// A planet's air: a shell this many times as big as the planet.
+const AIR_SIZE: f32 = 1.025;
 
 /// Models farther than this from the eyes are drawn this far, as much smaller (the solids' depth reaches 1 km).
 const FAR_DRAWN: f32 = 200.0;
@@ -2083,6 +2088,7 @@ fn main() {
                     let name = placed.as_ref().and_then(|p| p.name.clone());
                     let light = placed.as_ref().map(|p| p.light.clone()).unwrap_or_default();
                     let scenery = placed.as_ref().is_some_and(|p| p.scenery);
+                    let atmosphere = placed.as_ref().is_some_and(|p| p.atmosphere);
                     let (pose, scale, pinned) = match placed {
                         Some(p) => (p.pose, p.scale, p.pinned),
                         None => {
@@ -2123,6 +2129,7 @@ fn main() {
                         name,
                         light,
                         scenery,
+                        atmosphere,
                         shown: (pose, scale),
                     });
                     if !scenery {
@@ -2195,6 +2202,7 @@ fn main() {
                         name: m.name.clone(),
                         light: m.light.clone(),
                         scenery: m.scenery,
+                        atmosphere: m.atmosphere,
                     })
                     .chain(missing.iter().cloned())
                     .collect::<Vec<_>>(),
@@ -2721,11 +2729,28 @@ fn main() {
                         matrix: solid::model_matrix(pose, scale * k, m.centre),
                         turn: pose.orientation,
                         light: [v.x * k, v.y * k, v.z * k, 4.0],
-                        extra: {
-                            let r = scale * (m.max[0] - m.min[0]).max(1e-9) * 0.5;
-                            let d = sub(pose.position, e);
-                            (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() / r
-                        },
+                        extra: [
+                            {
+                                let r = scale * (m.max[0] - m.min[0]).max(1e-9) * 0.5;
+                                let d = sub(pose.position, e);
+                                (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() / r
+                            },
+                            0.0,
+                            0.0,
+                        ],
+                    });
+                }
+                if let (true, Some(e), true) = (m.atmosphere, eye_at, light[3] > 1.5 && light[3] < 2.5) {
+                    // its air: a shell a little bigger, lit from where its sun is, seen from the eyes
+                    let v = normalized(sub(pose.position, e));
+                    let l = normalized(xr::Vector3f { x: light[0], y: light[1], z: light[2] });
+                    let k = AIR_SIZE;
+                    halo = Some(solid::Item {
+                        mesh: &m.mesh,
+                        matrix: solid::model_matrix(pose, scale * k, m.centre),
+                        turn: pose.orientation,
+                        light: [l.x * k, l.y * k, l.z * k, 5.0],
+                        extra: [v.x, v.y, v.z],
                     });
                 }
                 let back = m.pinned || m.scenery;
@@ -2734,7 +2759,7 @@ fn main() {
                     matrix: solid::model_matrix(pose, scale, m.centre),
                     turn: pose.orientation,
                     light,
-                    extra: 0.0,
+                    extra: [0.0; 3],
                 }))
                 .chain(halo.map(|h| (back, h)))
             })

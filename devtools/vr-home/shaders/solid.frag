@@ -3,7 +3,8 @@
 // (it glows); 2 from light.xyz only (a sun: the far side dark but for a trace); 3 a star seen along light.xyz (from
 // the eyes to its middle): white-hot in the middle, orange and darker to the limb; 4 a star's halo, a shell
 // |light.xyz| times as big as the star (rot0.w: how far it is, in star radii): an orange glow fading away from the
-// limb, added over what is behind.
+// limb, added over what is behind; 5 a planet's air, a shell |light.xyz| times as big as the planet, lit from
+// light.xyz, seen along (rot0.w, rot1.w, rot2.w): brightest at the planet's limb, blue by day, orange at dusk.
 // Compiled to solid.frag.spv: glslangValidator -V solid.frag -o solid.frag.spv
 #version 450
 layout(location = 0) in vec3 vn;
@@ -18,6 +19,20 @@ layout(push_constant) uniform P {
 layout(location = 0) out vec4 out_colour;
 void main() {
     vec3 n = normalize(vn);
+    if (p.light.w > 4.5) {
+        float s = length(p.light.xyz);
+        vec3 v = normalize(vec3(p.rot0.w, p.rot1.w, p.rot2.w));
+        float mu = dot(n, -v);
+        if (mu < 0.0) discard;
+        float m0 = sqrt(max(1.0 - 1.0 / (s * s), 1e-6)); // where the planet's own limb is seen on the shell
+        float g = mu < m0 ? pow(smoothstep(0.0, m0, mu), 1.5) : pow(1.0 - (mu - m0) / (1.0 - m0), 6.0);
+        float sun = dot(n, p.light.xyz / s);
+        float day = smoothstep(-0.2, 0.25, sun);
+        vec3 c = mix(vec3(0.75, 0.38, 0.15), vec3(0.32, 0.58, 1.0), smoothstep(-0.05, 0.45, sun));
+        float a = g * day;
+        out_colour = vec4(c * a * 0.95, a * 0.6);
+        return;
+    }
     if (p.light.w > 3.5) {
         // the halo: how far from the star's middle this point of the shell is seen, in star radii
         float k = length(p.light.xyz);

@@ -22,6 +22,8 @@
 //! The home's `animation_speed` (vr-home.conf) runs them all faster, slower, or stops them (0%).
 //! `carbonian-ctl vr home animate ...` sets them on the last model touched.
 //!
+//! `atmosphere`: a thin air around a `sunlit` planet, seen at its limb: blue by day, orange at dusk, none by night.
+//!
 //! `scenery`: only scenery (a ground, a planet far off): the mouse, the hands, A, the middle button and Super leave it
 //! alone, and it is drawn behind the panels (as a pinned one is).
 //!
@@ -421,6 +423,7 @@ pub struct Placed {
     pub name: Option<String>,
     pub light: Light,
     pub scenery: bool,
+    pub atmosphere: bool,
 }
 
 fn file() -> Option<PathBuf> {
@@ -480,7 +483,7 @@ pub fn load() -> Vec<Placed> {
         if w.len() < 2 || w[0] != "model" {
             continue;
         }
-        let mut p = Placed { path: expand(&w[1]), pose: xr::Posef::IDENTITY, scale: 1.0, pinned: false, anim: Anim::default(), name: None, light: Light::Room, scenery: false };
+        let mut p = Placed { path: expand(&w[1]), pose: xr::Posef::IDENTITY, scale: 1.0, pinned: false, anim: Anim::default(), name: None, light: Light::Room, scenery: false, atmosphere: false };
         let mut rest: Vec<String> = Vec::new();
         let num = |s: &String| s.trim_end_matches("deg").parse::<f32>().ok();
         let mut i = 2;
@@ -490,6 +493,7 @@ pub fn load() -> Vec<Placed> {
                 "glow" => p.light = Light::Glow,
                 "star" => p.light = Light::Star,
                 "scenery" => p.scenery = true,
+                "atmosphere" => p.atmosphere = true,
                 "name" if i + 1 < w.len() => {
                     p.name = Some(w[i + 1].clone());
                     i += 1;
@@ -551,11 +555,12 @@ pub fn text(models: &[Placed]) -> String {
     for m in models {
         let (p, q) = (m.pose.position, m.pose.orientation);
         s += &format!(
-            "model {}{}{}{}{} at {:.4} {:.4} {:.4} rotate {:.5} {:.5} {:.5} {:.5} scale {:.6}{}\n",
+            "model {}{}{}{}{}{} at {:.4} {:.4} {:.4} rotate {:.5} {:.5} {:.5} {:.5} scale {:.6}{}\n",
             shorten(&m.path),
             m.name.as_ref().map(|n| format!(" name {n}")).unwrap_or_default(),
             if m.pinned { " pin" } else { "" },
             if m.scenery { " scenery" } else { "" },
+            if m.atmosphere { " atmosphere" } else { "" },
             match &m.light {
                 Light::Room => String::new(),
                 Light::Glow => " glow".into(),

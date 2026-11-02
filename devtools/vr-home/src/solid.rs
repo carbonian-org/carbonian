@@ -129,14 +129,16 @@ impl MeshGpu {
 /// A model to draw: its mesh, its matrix, its turn (for the normals), its light: `[0, 0, 0, 0]` the room's (from
 /// above and over the shoulder), `[.., .., .., 1]` none (it glows: its colours as they are), `[x, y, z, 2]` from that
 /// way only (a sun's: the side away dark), `[v, 3]` a star seen along v (from the eyes to its middle: its limb
-/// darker and redder, its middle white-hot), `[v * k, 4]` its halo (a shell k times as big, added over).
+/// darker and redder, its middle white-hot), `[v * k, 4]` its halo (a shell k times as big, added over), `[l * k, 5]`
+/// an atmosphere (a shell k times as big as its planet, lit from l: blue by day, orange at dusk, added over).
 pub struct Item<'a> {
     pub mesh: &'a MeshGpu,
     pub matrix: Mat4,
     pub turn: xr::Quaternionf,
     pub light: [f32; 4],
-    /// A halo's: how far the star is, in star radii (its edge seen in perspective).
-    pub extra: f32,
+    /// A halo's: how far the star is, in star radii (its edge seen in perspective), first; an atmosphere's: the
+    /// way it is seen (from the eyes to its middle). In the turn's spare slots.
+    pub extra: [f32; 3],
 }
 
 fn model(p: xr::Posef) -> Mat4 {
@@ -766,7 +768,7 @@ impl Solid {
         }
         let ctl = self.controller.as_ref().filter(|_| !grips.is_empty());
         let ctl_items: Vec<Item<'_>> = ctl
-            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4], extra: 0.0 }).collect())
+            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4], extra: [0.0; 3] }).collect())
             .unwrap_or_default();
         let sc = if back { &mut self.back_swap.sc } else { &mut self.swap.sc };
         let Ok(index) = sc.acquire_image() else { return false };
@@ -822,7 +824,9 @@ impl Solid {
                         push[16 + c * 4..16 + c * 4 + 3].copy_from_slice(&r[c]);
                     }
                     push[28..32].copy_from_slice(&it.light);
-                    push[19] = it.extra; // rot0.w, free
+                    push[19] = it.extra[0]; // rot0.w, rot1.w, rot2.w: free
+                    push[23] = it.extra[1];
+                    push[27] = it.extra[2];
                     let bytes = std::slice::from_raw_parts(push.as_ptr().cast::<u8>(), 128);
                     d.cmd_push_constants(self.cmd, self.layout, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT, 0, bytes);
                     d.cmd_bind_vertex_buffers(self.cmd, 0, &[it.mesh.vbuf.0], &[0]);
