@@ -63,6 +63,12 @@ fn pose_inv(a: xr::Posef) -> xr::Posef {
     xr::Posef { orientation: qi, position: xr::Vector3f { x: -t.x, y: -t.y, z: -t.z } }
 }
 
+/// A turn about the x axis (up when positive).
+fn pitch_quat(pitch: f32) -> xr::Quaternionf {
+    let h = pitch / 2.0;
+    xr::Quaternionf { x: h.sin(), y: 0.0, z: 0.0, w: h.cos() }
+}
+
 fn yaw_quat(yaw: f32) -> xr::Quaternionf {
     xr::Quaternionf { x: 0.0, y: (yaw / 2.0).sin(), z: 0.0, w: (yaw / 2.0).cos() }
 }
@@ -303,16 +309,19 @@ fn sphere<'a>(
     eye: xr::EyeVisibility,
     img: xr::SwapchainSubImage<'a, xr::Vulkan>,
     angle: f32,
+    zoom: f32,
 ) -> xr::CompositionLayerEquirect2KHR<'a, xr::Vulkan> {
+    // zoom: the angles it takes scaled (bigger, or smaller and farther); up and down at most to the poles
+    let half_v = (std::f32::consts::FRAC_PI_2 * zoom).min(std::f32::consts::FRAC_PI_2);
     xr::CompositionLayerEquirect2KHR::new()
         .space(base)
         .eye_visibility(eye)
         .sub_image(img)
         .pose(front)
         .radius(0.0)
-        .central_horizontal_angle(angle)
-        .upper_vertical_angle(std::f32::consts::FRAC_PI_2)
-        .lower_vertical_angle(-std::f32::consts::FRAC_PI_2)
+        .central_horizontal_angle((angle * zoom).min(std::f32::consts::TAU))
+        .upper_vertical_angle(half_v)
+        .lower_vertical_angle(-half_v)
 }
 
 /// The progress bar: the accent up to `frac`, the line colour after, a dark rim.
@@ -906,6 +915,10 @@ fn main() {
     let mut video_shown = false;
     let mut video_trans: Option<(Instant, bool)> = None;
     let mut video_front = xr::Posef::IDENTITY;
+    // a video around the head as the user set it: its size (the angles it takes, 1 as filmed) and its depth (each eye's
+    // picture turned toward the other's, radians: nearer when more)
+    let mut video_zoom = 1.0f32;
+    let mut video_depth = 0.0f32;
     let mut video_routed = false; // the shell was told the mouse's buttons are the player's
     let mut osd_until = Instant::now();
     let mut osd_sc = gpu::Gpu::swapchain(&session, format, OSD_W as u32, OSD_H as u32);
@@ -989,6 +1002,8 @@ fn main() {
                                 }
                             }
                             link::Message::Play(path, mode) => {
+                                video_zoom = 1.0;
+                                video_depth = 0.0;
                                 video = None;
                                 video_sc = None;
                                 video_shown = false;
@@ -1147,6 +1162,22 @@ fn main() {
                                 }
                             }
                             link::Message::MouseButton(_, false) => {}
+                            // Super + the mouse in a video around the head: the wheel its size, with Shift its depth, with Ctrl
+                            // its tilt; the middle button puts its front where the head looks
+                            link::Message::PanelAxis(steps, mods) if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) => {
+                                if mods & 2 != 0 {
+                                    video_depth = (video_depth - steps as f32 * 0.25f32.to_radians()).clamp(-0.08, 0.08);
+                                } else if mods & 4 != 0 {
+                                    video_front.orientation = qmul(video_front.orientation, pitch_quat(-steps as f32 * 2f32.to_radians()));
+                                } else {
+                                    video_zoom = (video_zoom * 1.05f32.powi(-steps)).clamp(0.5, 1.4);
+                                }
+                            }
+                            link::Message::PanelButton(0x112, true) if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) => {
+                                if let Some(l) = last_time.and_then(|lt| view.locate(&base, lt).ok()) {
+                                    video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                                }
+                            }
                             // Super + the mouse on a panel: the left button drags it, the middle zooms it
                             // Super + the left button on a loose model: it follows the mouse's point, its distance kept
                             link::Message::PanelButton(0x110, true) if model_pointed.is_some() => {
@@ -1359,6 +1390,11 @@ fn main() {
                                     unsafe { libc::close(f.fd) };
                                 }
                                 l.send(link::SHM_DONE, f.panel as u32, f.id);
+                            }
+                            link::Message::Recenter if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) => {
+                                if let Some(l) = last_time.and_then(|lt| view.locate(&base, lt).ok()) {
+                                    video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                                }
                             }
                             link::Message::Recenter => {
                                 mouse_aimed = false;
@@ -1660,6 +1696,12 @@ fn main() {
                     if m.current_state && since.elapsed() > Duration::from_millis(1500) {
                         floor_measure = true;
                         menu_down = None; // done: its release recenters nothing
+                    } else if !m.current_state && video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) {
+                        // a video around the head: its front where the head looks (the panels stay)
+                        if let Ok(l) = view.locate(&base, t) {
+                            video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                        }
+                        menu_down = None;
                     } else if !m.current_state {
                         if panel.placed {
                             moved_from = Some(panel.pose); // the other panels come along, where they are around it
@@ -1907,13 +1949,24 @@ fn main() {
                             v.toggle_pause();
                             osd_until = Instant::now() + Duration::from_secs_f32(cfg().video_bar_hide);
                         }
-                        let x = stick.state(&session, hands[h]).map_or(0.0, |s| s.current_state.x);
-                        let flick = x.abs() > 0.7;
-                        if flick && !video_flick[h] {
-                            v.seek(if x > 0.0 { 10 } else { -10 });
-                            osd_until = Instant::now() + Duration::from_secs_f32(cfg().video_bar_hide);
+                        let (x, y) = stick.state(&session, hands[h]).map_or((0.0, 0.0), |s| (s.current_state.x, s.current_state.y));
+                        let dead = |v: f32| if v.abs() > 0.25 { v } else { 0.0 };
+                        if h == 1 {
+                            // the right stick: sideways seeks 10 s a flick, up and down its size
+                            let flick = x.abs() > 0.7;
+                            if flick && !video_flick[h] {
+                                v.seek(if x > 0.0 { 10 } else { -10 });
+                                osd_until = Instant::now() + Duration::from_secs_f32(cfg().video_bar_hide);
+                            }
+                            video_flick[h] = flick;
+                            video_zoom = (video_zoom * (dead(y) * dt * 0.4).exp()).clamp(0.5, 1.4);
+                        } else {
+                            // the left stick: sideways its depth (right: nearer), up and down its tilt
+                            video_depth = (video_depth + dead(x) * dt * 2f32.to_radians()).clamp(-0.08, 0.08);
+                            if dead(y) != 0.0 {
+                                video_front.orientation = qmul(video_front.orientation, pitch_quat(dead(y) * dt * 20f32.to_radians()));
+                            }
                         }
-                        video_flick[h] = flick;
                         let b = h == 1 && new_term.state(&session, hands[1]).is_ok_and(|s| s.is_active && s.current_state);
                         if b && !buttons_was[0] && video_trans.is_none() {
                             video_trans = Some((Instant::now(), false));
@@ -3015,16 +3068,20 @@ fn main() {
             };
             let tau = std::f32::consts::TAU;
             let pi = std::f32::consts::PI;
+            // each eye's picture turned toward the other's by half the depth (nearer when more)
+            let eye_front = |d: f32| xr::Posef { orientation: qmul(video_front.orientation, yaw_quat(d)), position: video_front.position };
+            let (lf, rf) = (eye_front(-video_depth / 2.0), eye_front(video_depth / 2.0));
+            let z = video_zoom;
             match mode {
-                video::Mode::Mono360 if equirect => video_eq.push(sphere(&base, video_front, xr::EyeVisibility::BOTH, sub(0, 0, w, h), tau)),
-                video::Mode::Mono180 if equirect => video_eq.push(sphere(&base, video_front, xr::EyeVisibility::BOTH, sub(0, 0, w, h), pi)),
+                video::Mode::Mono360 if equirect => video_eq.push(sphere(&base, video_front, xr::EyeVisibility::BOTH, sub(0, 0, w, h), tau, z)),
+                video::Mode::Mono180 if equirect => video_eq.push(sphere(&base, video_front, xr::EyeVisibility::BOTH, sub(0, 0, w, h), pi, z)),
                 video::Mode::Tb360 if equirect => {
-                    video_eq.push(sphere(&base, video_front, xr::EyeVisibility::LEFT, sub(0, 0, w, h / 2), tau));
-                    video_eq.push(sphere(&base, video_front, xr::EyeVisibility::RIGHT, sub(0, h / 2, w, h / 2), tau));
+                    video_eq.push(sphere(&base, lf, xr::EyeVisibility::LEFT, sub(0, 0, w, h / 2), tau, z));
+                    video_eq.push(sphere(&base, rf, xr::EyeVisibility::RIGHT, sub(0, h / 2, w, h / 2), tau, z));
                 }
                 video::Mode::Sbs180 if equirect => {
-                    video_eq.push(sphere(&base, video_front, xr::EyeVisibility::LEFT, sub(0, 0, w / 2, h), pi));
-                    video_eq.push(sphere(&base, video_front, xr::EyeVisibility::RIGHT, sub(w / 2, 0, w / 2, h), pi));
+                    video_eq.push(sphere(&base, lf, xr::EyeVisibility::LEFT, sub(0, 0, w / 2, h), pi, z));
+                    video_eq.push(sphere(&base, rf, xr::EyeVisibility::RIGHT, sub(w / 2, 0, w / 2, h), pi, z));
                 }
                 video::Mode::Panel => {
                     let centre = Panel { pose: video_front, width: cfg().video_panel_width, radius: cfg().video_panel_distance, placed: true }.centre(0.0);
