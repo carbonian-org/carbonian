@@ -65,12 +65,34 @@ def temps():
     best = 0
     for d in os.listdir('/sys/class/hwmon'):
         try:
-            if open(f'/sys/class/hwmon/{d}/name').read().strip() == 'coretemp':
+            # Intel's coretemp; AMD's k10temp (Tctl/Tdie/Tccd, the Ryzen of PC Carbonian)
+            if open(f'/sys/class/hwmon/{d}/name').read().strip() in ('coretemp', 'k10temp'):
                 best = max(int(open(f'/sys/class/hwmon/{d}/{t}').read()) / 1000
                            for t in os.listdir(f'/sys/class/hwmon/{d}') if t.startswith('temp') and t.endswith('_input'))
         except (OSError, ValueError):
             pass
     return best
+
+
+class Rapl:
+    """The CPU package's power from RAPL's energy counter (Intel, and AMD Zen through the same powercap):
+    root-only, read through sudo -n; the fallback when intel_gpu_top gives no package power (no Intel GPU)."""
+    PATH = '/sys/class/powercap/intel-rapl:0/energy_uj'
+
+    def __init__(self):
+        self.prev = None
+
+    def read(self):
+        try:
+            r = subprocess.run(['sudo', '-n', 'cat', self.PATH], capture_output=True, text=True, timeout=2)
+            uj, t = int(r.stdout), time.monotonic()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0.0
+        w = 0.0
+        if self.prev and t > self.prev[1] and uj >= self.prev[0]:
+            w = (uj - self.prev[0]) / 1e6 / (t - self.prev[1])
+        self.prev = (uj, t)
+        return w
 
 
 class IntelGpu(threading.Thread):
@@ -123,6 +145,9 @@ def main():
     a = ap.parse_args()
     names = a.names
     gpu = IntelGpu()
+    rapl = Rapl() if os.path.exists(Rapl.PATH) else None
+    if rapl:
+        rapl.read()
     log = open(a.log, 'w')
     cols = ['time', 'cpu_all_pct', 'mem_used_mb', 'mem_avail_mb', 'temp_c', 'igpu_render_pct', 'igpu_mhz', 'pkg_w', 'ngpu_pct', 'ngpu_mem_mb', 'ngpu_w']
     for n in names:
@@ -148,6 +173,8 @@ def main():
             render = ig.get('engines', {}).get('Render/3D', {}).get('busy', 0.0)
             mhz = ig.get('frequency', {}).get('actual', 0.0)
             pkg = ig.get('power', {}).get('Package', 0.0)
+            if not pkg and rapl:
+                pkg = rapl.read()
             ng = nvidia() or [0, 0, 0, 0, 0, 0]
             row = [time.strftime('%H:%M:%S'), cpu, used, avail, temps(), render, mhz, pkg, ng[0], ng[1], ng[3]]
             lines = []
