@@ -16,7 +16,7 @@ use crate::models::Vertex;
 
 pub type Mat4 = [f32; 16]; // column-major
 
-fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
+pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
     let mut m = [0.0; 16];
     for c in 0..4 {
         for r in 0..4 {
@@ -147,7 +147,7 @@ fn model(p: xr::Posef) -> Mat4 {
     [r[0][0], r[0][1], r[0][2], 0.0, r[1][0], r[1][1], r[1][2], 0.0, r[2][0], r[2][1], r[2][2], 0.0, t.x, t.y, t.z, 1.0]
 }
 
-fn view(p: xr::Posef) -> Mat4 {
+pub fn view(p: xr::Posef) -> Mat4 {
     let r = rot(p.orientation); // columns; the inverse is the transpose
     let t = p.position;
     let d = |c: [f32; 3]| -(c[0] * t.x + c[1] * t.y + c[2] * t.z);
@@ -158,7 +158,7 @@ fn view(p: xr::Posef) -> Mat4 {
 }
 
 /// OpenXR's field of view as a Vulkan projection (y down, depth 0..1).
-fn projection(f: xr::Fovf, near: f32, far: f32) -> Mat4 {
+pub fn projection(f: xr::Fovf, near: f32, far: f32) -> Mat4 {
     let (l, r, u, d) = (f.angle_left.tan(), f.angle_right.tan(), f.angle_up.tan(), f.angle_down.tan());
     let (w, h) = (r - l, d - u);
     let mut m = [0.0; 16];
@@ -287,8 +287,14 @@ pub struct Solid {
     /// A picture of the back layer (the scene) as the left eye sees it, wanted: written there as PNG (over black).
     pub shot: Option<std::path::PathBuf>,
     bgra: bool,
-    pub swap: Swap,
-    pub back_swap: Swap,
+    /// The colour behind the solids (clear in the headset's layers; a window's background).
+    pub clear: [f32; 4],
+    /// The headset's swapchains (none for a window: its images are given, Solid::for_window).
+    pub swap: Option<Swap>,
+    pub back_swap: Option<Swap>,
+    images: Vec<vk::Image>,
+    back_images: Vec<vk::Image>,
+    width: u32,
     back_views: Vec<vk::ImageView>,
     back_fbs: Vec<vk::Framebuffer>,
     pub eye_w: u32,
@@ -347,6 +353,29 @@ impl Solid {
     pub fn new(gpu: &Gpu, session: &xr::Session<xr::Vulkan>, format: u32, eye_w: u32, eye_h: u32, c: &Colours) -> Option<Solid> {
         let swap = Gpu::swapchain(session, format, eye_w * 2, eye_h)?;
         let back_swap = Gpu::swapchain(session, format, eye_w * 2, eye_h)?;
+        let (front, back) = (swap.images.clone(), back_swap.images.clone());
+        Solid::build(gpu, format, eye_w * 2, eye_w, eye_h, front, back, Some((swap, back_swap)), c)
+    }
+
+    /// For a window (carbonian-view3d): its swapchain's images, one view filling them, presented after; drawn with
+    /// draw_view.
+    pub fn for_window(gpu: &Gpu, format: u32, w: u32, h: u32, images: Vec<vk::Image>, c: &Colours) -> Option<Solid> {
+        Solid::build(gpu, format, w, w, h, images, Vec::new(), None, c)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        gpu: &Gpu,
+        format: u32,
+        width: u32,
+        eye_w: u32,
+        eye_h: u32,
+        front: Vec<vk::Image>,
+        back: Vec<vk::Image>,
+        swaps: Option<(Swap, Swap)>,
+        c: &Colours,
+    ) -> Option<Solid> {
+        let window = swaps.is_none();
         let d = &gpu.device;
         // SAFETY: Vulkan objects of our own on the session's device, destroyed in Drop.
         unsafe {
@@ -359,7 +388,7 @@ impl Solid {
                     .load_op(vk::AttachmentLoadOp::CLEAR)
                     .store_op(vk::AttachmentStoreOp::STORE)
                     .initial_layout(vk::ImageLayout::UNDEFINED)
-                    .final_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
+                    .final_layout(if window { vk::ImageLayout::PRESENT_SRC_KHR } else { vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL }),
                 vk::AttachmentDescription::default()
                     .format(depth_fmt)
                     .samples(vk::SampleCountFlags::TYPE_1)
@@ -377,7 +406,7 @@ impl Solid {
             let pass = d.create_render_pass(&vk::RenderPassCreateInfo::default().attachments(&atts).subpasses(&sub), None).ok()?;
 
             // the depth buffer, as big as the image
-            let (w, h) = (eye_w * 2, eye_h);
+            let (w, h) = (width, eye_h);
             let dimg = d
                 .create_image(
                     &vk::ImageCreateInfo::default()
@@ -406,7 +435,7 @@ impl Solid {
             let dview = view_of(dimg, depth_fmt, vk::ImageAspectFlags::DEPTH).ok()?;
             let mut views = Vec::new();
             let mut fbs = Vec::new();
-            for &img in &swap.images {
+            for &img in &front {
                 let v = view_of(img, colour_fmt, vk::ImageAspectFlags::COLOR).ok()?;
                 let at = [v, dview];
                 fbs.push(
@@ -420,7 +449,7 @@ impl Solid {
             }
             let mut back_views = Vec::new();
             let mut back_fbs = Vec::new();
-            for &img in &back_swap.images {
+            for &img in &back {
                 let v = view_of(img, colour_fmt, vk::ImageAspectFlags::COLOR).ok()?;
                 let at = [v, dview];
                 back_fbs.push(
@@ -553,11 +582,19 @@ impl Solid {
                 )
                 .ok()?[0];
             let fence = d.create_fence(&vk::FenceCreateInfo::default(), None).ok()?;
+            let (swap, back_swap) = match swaps {
+                Some((a, b)) => (Some(a), Some(b)),
+                None => (None, None),
+            };
             let mut s = Solid {
                 shot: None,
-                bgra: format == 50, // VK_FORMAT_B8G8R8A8_SRGB
+                bgra: format == 50 || format == 44, // VK_FORMAT_B8G8R8A8_SRGB, _UNORM
+                clear: [0.0; 4],
                 swap,
                 back_swap,
+                images: front,
+                back_images: back,
+                width,
                 back_views,
                 back_fbs,
                 eye_w,
@@ -766,15 +803,45 @@ impl Solid {
         if views.len() < 2 || (grips.is_empty() && models.is_empty()) {
             return false;
         }
-        let ctl = self.controller.as_ref().filter(|_| !grips.is_empty());
-        let ctl_items: Vec<Item<'_>> = ctl
-            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4], extra: [0.0; 3] }).collect())
-            .unwrap_or_default();
-        let sc = if back { &mut self.back_swap.sc } else { &mut self.swap.sc };
+        let Some(sc) = (if back { self.back_swap.as_mut() } else { self.swap.as_mut() }).map(|s| &mut s.sc) else { return false };
         let Ok(index) = sc.acquire_image() else { return false };
         if sc.wait_image(xr::Duration::INFINITE).is_err() {
             return false;
         }
+        // each eye: its projection and view, its half of the image
+        let specs: Vec<(Mat4, u32)> =
+            views.iter().take(2).enumerate().map(|(eye, v)| (mul(&projection(v.fov, 0.05, 1000.0), &view(v.pose)), eye as u32 * self.eye_w)).collect();
+        self.render(gpu, index, back, &specs, grips, models, None);
+        let sc = if back { self.back_swap.as_mut() } else { self.swap.as_mut() };
+        if let Some(s) = sc {
+            s.sc.release_image().ok();
+        }
+        true
+    }
+
+    /// A window's frame: the models seen through `vp` (projection times view), into its image `index`, the work
+    /// waiting on `acquired` and signalling `done` (for the present).
+    pub fn draw_view(&mut self, gpu: &Gpu, index: u32, vp: Mat4, models: &[Item<'_>], acquired: vk::Semaphore, done: vk::Semaphore) -> bool {
+        self.render(gpu, index, false, &[(vp, 0)], &[], models, Some((acquired, done)))
+    }
+
+    /// Recorded and submitted (and waited for): the controllers at `grips` and the models, from each of `specs`
+    /// (a projection times view, and where its viewport starts across the image).
+    #[allow(clippy::too_many_arguments)]
+    fn render(
+        &mut self,
+        gpu: &Gpu,
+        index: u32,
+        back: bool,
+        specs: &[(Mat4, u32)],
+        grips: &[xr::Posef],
+        models: &[Item<'_>],
+        sems: Option<(vk::Semaphore, vk::Semaphore)>,
+    ) -> bool {
+        let ctl = self.controller.as_ref().filter(|_| !grips.is_empty());
+        let ctl_items: Vec<Item<'_>> = ctl
+            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4], extra: [0.0; 3] }).collect())
+            .unwrap_or_default();
         let d = &gpu.device;
         let Some(white) = self.white.as_ref().map(|w| w.set) else { return false };
         // SAFETY: recording and submitting on our own command buffer; the image is ours until released.
@@ -782,17 +849,17 @@ impl Solid {
             d.reset_command_buffer(self.cmd, vk::CommandBufferResetFlags::empty()).ok();
             d.begin_command_buffer(self.cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).ok();
             let clear = [
-                vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } },
+                vk::ClearValue { color: vk::ClearColorValue { float32: self.clear } },
                 vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } },
             ];
-            let area = vk::Rect2D { offset: vk::Offset2D { x: 0, y: 0 }, extent: vk::Extent2D { width: self.eye_w * 2, height: self.eye_h } };
+            let area = vk::Rect2D { offset: vk::Offset2D { x: 0, y: 0 }, extent: vk::Extent2D { width: self.width, height: self.eye_h } };
             d.cmd_begin_render_pass(
                 self.cmd,
                 &vk::RenderPassBeginInfo::default().render_pass(self.pass).framebuffer(if back { self.back_fbs[index as usize] } else { self.fbs[index as usize] }).render_area(area).clear_values(&clear),
                 vk::SubpassContents::INLINE,
             );
-            for (eye, v) in views.iter().take(2).enumerate() {
-                let x = (eye as u32 * self.eye_w) as f32;
+            for &(vp, x0) in specs {
+                let x = x0 as f32;
                 d.cmd_set_viewport(self.cmd, 0, &[vk::Viewport {
                     x,
                     y: 0.0,
@@ -805,7 +872,6 @@ impl Solid {
                     offset: vk::Offset2D { x: x as i32, y: 0 },
                     extent: vk::Extent2D { width: self.eye_w, height: self.eye_h },
                 }]);
-                let vp = mul(&projection(v.fov, 0.05, 1000.0), &view(v.pose));
                 // the solids, then the halos over them (light.w 4)
                 let all: Vec<&Item<'_>> = ctl_items.iter().chain(models.iter()).collect();
                 let halo = |it: &&&Item<'_>| it.light[3] > 3.5;
@@ -840,9 +906,11 @@ impl Solid {
             }
             d.cmd_end_render_pass(self.cmd);
             // the picture asked for: the left eye's half copied out (and the image back as the runtime wants it)
-            let images = if back { &self.back_swap.images } else { &self.swap.images };
+            let images = if back { &self.back_images } else { &self.images };
             let image = images[index as usize];
-            let shot_buf = if back && self.shot.is_some() {
+            // the layout the image ends the pass in: the headset's layers keep it as an attachment, a window presents it
+            let fin = if self.swap.is_none() { vk::ImageLayout::PRESENT_SRC_KHR } else { vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL };
+            let shot_buf = if (back || self.swap.is_none()) && self.shot.is_some() {
                 host_buffer(gpu, &vec![0u8; (self.eye_w * self.eye_h * 4) as usize], vk::BufferUsageFlags::TRANSFER_DST)
             } else {
                 None
@@ -861,19 +929,26 @@ impl Solid {
                         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 };
                 d.cmd_pipeline_barrier(self.cmd, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::TRANSFER,
-                    vk::DependencyFlags::empty(), &[], &[], &[bar(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                    vk::DependencyFlags::empty(), &[], &[], &[bar(fin,
                     vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::AccessFlags::TRANSFER_READ)]);
                 d.cmd_copy_image_to_buffer(self.cmd, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, buf, &[vk::BufferImageCopy::default()
                     .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
                     .image_extent(vk::Extent3D { width: self.eye_w, height: self.eye_h, depth: 1 })]);
                 d.cmd_pipeline_barrier(self.cmd, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
                     vk::DependencyFlags::empty(), &[], &[], &[bar(vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::COLOR_ATTACHMENT_WRITE)]);
+                    fin, vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::COLOR_ATTACHMENT_WRITE)]);
             }
             d.end_command_buffer(self.cmd).ok();
             d.reset_fences(&[self.fence]).ok();
             let cmds = [self.cmd];
-            d.queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], self.fence).ok();
+            let (waits, signals) = sems.map_or((Vec::new(), Vec::new()), |(a, b)| (vec![a], vec![b]));
+            let stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
+            let submit = vk::SubmitInfo::default()
+                .command_buffers(&cmds)
+                .wait_semaphores(&waits)
+                .wait_dst_stage_mask(&stages[..waits.len()])
+                .signal_semaphores(&signals);
+            d.queue_submit(gpu.queue, &[submit], self.fence).ok();
             d.wait_for_fences(&[self.fence], true, u64::MAX).ok();
             if let (Some((buf, mem, size)), Some(path)) = (shot_buf, self.shot.take()) {
                 if let Ok(ptr) = d.map_memory(mem, 0, size, vk::MemoryMapFlags::empty()) {
@@ -898,7 +973,6 @@ impl Solid {
                 d.free_memory(mem, None);
             }
         }
-        if back { self.back_swap.sc.release_image().ok() } else { self.swap.sc.release_image().ok() };
         true
     }
 

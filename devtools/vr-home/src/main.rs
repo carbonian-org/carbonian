@@ -25,6 +25,7 @@ mod marks;
 mod solid;
 mod video;
 mod videobar;
+mod window;
 
 use openxr as xr;
 use settings::cfg;
@@ -653,6 +654,18 @@ fn mark_quad<'a>(
 }
 
 fn main() {
+    // another entry: a 3D file in a window on the desktop (window.rs), the home's own solids drawing it
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let called_view = args.first().and_then(|a| std::path::Path::new(a).file_name()).is_some_and(|n| n == "carbonian-view3d");
+    let view_at = args.iter().position(|a| a == "--view");
+    if called_view || view_at.is_some() {
+        let file = view_at.map_or(1, |i| i + 1);
+        let Some(path) = args.get(file) else {
+            eprintln!("usage: carbonian-view3d FILE (OBJ, STL, PLY)   or   carbonian-vr-home --view FILE");
+            std::process::exit(2);
+        };
+        std::process::exit(window::run(std::path::Path::new(path)));
+    }
     let mut link = link::Link::from_env();
     if link.is_none() {
         eprintln!("carbonian-vr-home: no CARBONIAN_VR_FD (carbonian-shell starts it: carbonian-ctl vr home on)");
@@ -2977,7 +2990,7 @@ fn main() {
                     for (i, v) in views.iter().take(2).enumerate() {
                         back_views.push(
                             xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov).sub_image(
-                                xr::SwapchainSubImage::new().swapchain(&sd.back_swap.sc).image_rect(xr::Rect2Di {
+                                xr::SwapchainSubImage::new().swapchain(&sd.back_swap.as_ref().expect("the headset's").sc).image_rect(xr::Rect2Di {
                                     offset: xr::Offset2Di { x: i as i32 * w, y: 0 },
                                     extent: xr::Extent2Di { width: w, height: h },
                                 }),
@@ -2989,7 +3002,7 @@ fn main() {
                     for (i, v) in views.iter().take(2).enumerate() {
                         proj_views.push(
                             xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov).sub_image(
-                                xr::SwapchainSubImage::new().swapchain(&sd.swap.sc).image_rect(xr::Rect2Di {
+                                xr::SwapchainSubImage::new().swapchain(&sd.swap.as_ref().expect("the headset's").sc).image_rect(xr::Rect2Di {
                                     offset: xr::Offset2Di { x: i as i32 * w, y: 0 },
                                     extent: xr::Extent2Di { width: w, height: h },
                                 }),

@@ -10,6 +10,7 @@ the figure and draws each new view.
     carbonian-vr-figure --fig3d FILE.fig3d                                  a 3D matplotlib figure, live
     python3 -c 'import carbonian_vrfig as v; v.show(fig)'                   from matplotlib (carbonian_mplsixel does it)
     python3 -c 'import carbonian_vrfig as v; v.model(fig)'                  a 3D figure as an object in the space
+    python3 -c 'import carbonian_vrfig as v; v.view3d(fig)'                 the same in a window on the desktop (no headset)
 
 --key: the colour that becomes clear (auto: the picture's corners when they agree, as a plot's background does).
 CARBONIAN_VR_FIGURES=no keeps figures out of the home. The protocol is in carbonian/devtools/vr-home/src/figures.rs.
@@ -396,6 +397,15 @@ def model(fig, path=None, view=True):
         f.write(ft.tobytes())
     if view and home_on():
         subprocess.run(["carbonian-ctl", "vr", "home", "view", path], stdout=subprocess.DEVNULL, check=False)
+    return path
+
+
+def view3d(fig, path=None):
+    """A 3D figure as a solid on the desktop, in a window of its own (carbonian-view3d: the VR home's renderer, no
+    headset): drag turns it, the wheel zooms, the right button moves it, a spins, r resets, p a picture, q closes.
+    The PLY's path."""
+    path = model(fig, path, view=False)
+    subprocess.Popen(["carbonian-view3d", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return path
 
 

@@ -117,6 +117,24 @@ impl Gpu {
                 .map_err(|e| format!("Vulkan device: {}", vk::Result::from_raw(e)))?;
             let device = ash::Device::load(instance.fp_v1_0(), vk::Device::from_raw(raw_dev as _));
             let queue = device.get_device_queue(queue_family, 0);
+            let mut gpu = Gpu::from_device(instance, physical, device, queue_family, queue)?;
+            gpu.mem_fd = has_mem_fd.then(|| ash::khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device));
+            gpu.dmabuf = has_dmabuf;
+            Ok(gpu)
+        }
+    }
+
+    /// Around a Vulkan device made elsewhere (a window's: carbonian-view3d), its command buffer and fence made here;
+    /// no sharing with OpenGL, no dmabufs.
+    pub fn from_device(
+        instance: ash::Instance,
+        physical: vk::PhysicalDevice,
+        device: ash::Device,
+        queue_family: u32,
+        queue: vk::Queue,
+    ) -> Result<Gpu, String> {
+        // SAFETY: objects of our own on that device.
+        unsafe {
             let pool = device
                 .create_command_pool(
                     &vk::CommandPoolCreateInfo::default()
@@ -134,10 +152,9 @@ impl Gpu {
                 )
                 .map_err(|e| e.to_string())?[0];
             let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(|e| e.to_string())?;
-            let mem_fd = has_mem_fd.then(|| ash::khr::external_memory_fd::Device::new(&instance, &device));
             Ok(Gpu {
-                mem_fd,
-                dmabuf: has_dmabuf,
+                mem_fd: None,
+                dmabuf: false,
                 instance,
                 physical,
                 device,

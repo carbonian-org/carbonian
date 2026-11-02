@@ -154,7 +154,11 @@ Then (the same night, carbonian-shell 0.24.77, not yet released):
   paused): back 10 s, play / pause, ahead 10 s, the progress (a click goes there) and the time, smaller, bigger,
   less depth, more depth, recentre, close. No other button ends it. The wheel seeks; the left menu recentres (so
   do carbonian-ctl vr home recenter and the headset put on); Super + the wheel sizes it, + Shift its depth, + Ctrl
-  its tilt. Next: glTF/GLB, FBX through Blender when installed, the
+  its tilt. The same solids on the desktop, no headset: `carbonian-view3d FILE` (the home's
+  binary, another entry: `carbonian-vr-home --view FILE`; window.rs) opens a Wayland window with its own Vulkan
+  device and swapchain, solid.rs drawing into it (Solid::for_window, draw_view): drag turns, the wheel zooms, the
+  right button moves, a spins, r resets, p writes a picture, q closes; carbonian_vrfig.view3d(fig) opens a
+  matplotlib 3D figure there. Next: glTF/GLB, FBX through Blender when installed, the
   solar system generator (carbonian-vr-solar: the planets where they are now, an orrery or the real sky).
 
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
