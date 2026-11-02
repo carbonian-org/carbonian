@@ -3,8 +3,9 @@
 
     phone-encode --size WxH [--fps 60] [--host ADDR] [--port 7702] [--bitrate 25M] [--codec h264_nvenc]
 
-Monado starts it with the pixels on its standard input: for each frame 'PHF1', frame id (u32), time ns (u64), the head's pose
-at the display time (qx qy qz qw px py pz, 7 x f32), width, height (u32), then width*height RGBA bytes. It encodes H.264 (the GTX's
+Monado starts it with two pipes: on descriptor 3 a header for each frame, 'PHF1', frame id (u32), time ns (u64), the head's pose
+at the display time (qx qy qz qw px py pz, 7 x f32), width, height (u32); on the standard input width*height RGBA bytes, which go
+straight to ffmpeg (this program never touches them). It encodes H.264 (the GTX's
 NVENC by default, no B-frames, constant bitrate, a key frame every 2 s) and sends each unit to the app on the phone (ADDR, or the
 USB tethering interface's neighbour) as: length (u32, the rest), frame id (u32), time ns (u64), pose (7 x f32), the encoded unit.
 While the phone is not there the frames are dropped.
@@ -94,7 +95,7 @@ def main():
     w, h = map(int, a.size.split('x'))
     frame_bytes = w * h * 4
     snd = Sender(a.host, a.port)
-    stdin = sys.stdin.buffer
+    hdr = os.fdopen(3, 'rb', buffering=0)
 
     enc = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '%dx%d' % (w, h),
            '-framerate', '%g' % a.fps, '-i', 'pipe:0', '-c:v', a.codec]
@@ -103,7 +104,7 @@ def main():
     else:
         enc += ['-preset', 'ultrafast', '-tune', 'zerolatency', '-bf', '0']
     enc += ['-b:v', a.bitrate, '-g', str(int(a.fps * 2)), '-bsf:v', 'h264_metadata=aud=insert', '-f', 'h264', 'pipe:1']
-    ff = subprocess.Popen(enc, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    ff = subprocess.Popen(enc, stdin=sys.stdin.fileno(), stdout=subprocess.PIPE)
 
     meta = collections.deque(maxlen=64)   # (frame, time, pose) of the frames inside the encoder, in order
     stats = {'in': 0, 'out': 0, 'bytes': 0, 'lat': 0.0}
@@ -126,6 +127,8 @@ def main():
             if not meta:
                 continue
             frame, t_ns, pose = meta.popleft()
+            if not snd.connected():
+                continue   # nobody to show it to
             body = struct.pack('<IQ7f', frame, t_ns, *pose) + unit
             if snd.send(struct.pack('>I', len(body)) + body):
                 stats['out'] += 1
@@ -143,28 +146,16 @@ def main():
     threading.Thread(target=keep_connected, daemon=True).start()
 
     t0 = time.monotonic()
-    pix = bytearray(frame_bytes)
-    view = memoryview(pix)
     try:
         while True:
-            hd = read_exact(stdin, HEAD.size)
+            hd = read_exact(hdr, HEAD.size)
             if hd is None:
                 break
             magic, frame, t_ns, qx, qy, qz, qw, px, py, pz, fw, fh = HEAD.unpack(hd)
             if magic != b'PHF1' or fw * fh * 4 != frame_bytes:
                 print('phone-encode: bad frame header', file=sys.stderr)
                 break
-            got = 0
-            while got < frame_bytes:
-                n = stdin.readinto(view[got:])
-                if not n:
-                    return
-                got += n
-            if not snd.connected():
-                continue   # nobody to show it to: drop
             meta.append((frame, t_ns, (qx, qy, qz, qw, px, py, pz)))
-            ff.stdin.write(view)
-            ff.stdin.flush()
             stats['in'] += 1
             now = time.monotonic()
             if now - t0 > 2:
@@ -172,17 +163,12 @@ def main():
                 n_out = max(stats['out'], 1)
                 print('phone-encode: %.0f frames/s in, %.0f units/s out, %.1f Mbit/s, %.1f ms from the compositor to the socket' % (
                     stats['in'] / dt, stats['out'] / dt, stats['bytes'] * 8 / dt / 1e6, stats['lat'] / n_out), file=sys.stderr, flush=True)
-                stats.update(inn=0)
                 stats['in'] = stats['out'] = stats['bytes'] = 0
                 stats['lat'] = 0.0
                 t0 = now
     except (BrokenPipeError, KeyboardInterrupt):
         pass
     finally:
-        try:
-            ff.stdin.close()
-        except OSError:
-            pass
         ff.terminate()
 
 
