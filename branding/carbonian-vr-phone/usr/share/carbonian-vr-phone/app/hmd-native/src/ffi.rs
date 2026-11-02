@@ -13,6 +13,7 @@ pub enum AImageReader {}
 pub enum AImage {}
 pub enum AHardwareBuffer {}
 pub enum AInputQueue {}
+pub enum AInputEvent {}
 
 #[repr(C)]
 pub struct ANativeActivity {
@@ -83,6 +84,11 @@ pub const AMEDIA_OK: i32 = 0;
 #[link(name = "android")]
 unsafe extern "C" {
     pub fn ANativeActivity_setWindowFlags(a: *mut ANativeActivity, add: u32, remove: u32);
+    pub fn AInputQueue_attachLooper(q: *mut AInputQueue, l: *mut ALooper, ident: c_int, cb: *const c_void, data: *mut c_void);
+    pub fn AInputQueue_detachLooper(q: *mut AInputQueue);
+    pub fn AInputQueue_getEvent(q: *mut AInputQueue, ev: *mut *mut AInputEvent) -> i32;
+    pub fn AInputQueue_preDispatchEvent(q: *mut AInputQueue, ev: *mut AInputEvent) -> i32;
+    pub fn AInputQueue_finishEvent(q: *mut AInputQueue, ev: *mut AInputEvent, handled: c_int);
     pub fn ALooper_prepare(opts: c_int) -> *mut ALooper;
     pub fn ALooper_pollOnce(timeout: c_int, fd: *mut c_int, events: *mut c_int, data: *mut *mut c_void) -> c_int;
     pub fn ASensorManager_getInstance() -> *mut ASensorManager;

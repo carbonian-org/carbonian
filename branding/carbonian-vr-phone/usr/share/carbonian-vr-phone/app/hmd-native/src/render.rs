@@ -103,7 +103,7 @@ unsafe fn shader(kind: u32, src: &str) -> u32 {
 pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
     unsafe {
         let win = win.0;
-        let (w, h) = (ANativeWindow_getWidth(win), ANativeWindow_getHeight(win));
+        let (mut w, mut h) = (ANativeWindow_getWidth(win), ANativeWindow_getHeight(win));
         ANativeWindow_setFrameRate(win, 120.0, 0);
         state::log(&format!("window {}x{}", w, h));
 
@@ -197,6 +197,12 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
                 }
             }
 
+            // the size changes when the bars go (immersive mode): the viewport and the lens layout follow
+            let (nw, nh) = (ANativeWindow_getWidth(win), ANativeWindow_getHeight(win));
+            if (nw, nh) != (w, h) {
+                (w, h) = (nw, nh);
+                state::log(&format!("window {}x{}", w, h));
+            }
             glViewport(0, 0, w, h);
             glClearColor(0.0, 0.0, 0.0, 1.0);
             glClear(GL_COLOR_BUFFER_BIT);
