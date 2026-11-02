@@ -1,6 +1,7 @@
 #!/bin/sh
-# phone-build (carbonian-vr-phone build|install): build $app.apk with the Android SDK from Debian's installers (/usr/lib/android-sdk): javac, d8, aapt2, apksigner.
-#   phone-build [APP] [install]   APP is xfer (transfer test) or hmd; install: adb install -r afterwards
+# phone-build (carbonian-vr-phone build|install): build $app.apk with the Android SDK and NDK from Debian's installers (/usr/lib/android-sdk).
+#   phone-build [APP] [install]   APP is xfer (transfer test), hmd (Java) or hmd-native (Rust, NDK only); install: adb install -r afterwards
+# Java: javac, d8, aapt2, apksigner. Native (a Cargo.toml in the app): cargo for aarch64-linux-android with the NDK's clang, aapt2, apksigner.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 app=${1:-xfer}; [ "$app" = install ] && app=xfer
@@ -10,10 +11,22 @@ bt=$(ls -d "$sdk"/build-tools/* | tail -1)
 jar=$(ls -d "$sdk"/platforms/android-*/android.jar | tail -1)
 out=${XFER_OUT:-/var/tmp/phone-build}
 rm -rf "$out"; mkdir -p "$out/classes"
+if [ -f "$src/Cargo.toml" ]; then
+	[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+	ndk=$(ls -d "$sdk"/ndk/* | tail -1)
+	clang=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang
+	CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+		cargo build --release --locked --offline --target aarch64-linux-android --manifest-path "$src/Cargo.toml" --target-dir "$out/cargo" 2>&1 | tail -20
+	"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 30 --target-sdk-version 34
+	mkdir -p "$out/lib/arm64-v8a"
+	cp "$out"/cargo/aarch64-linux-android/release/lib*.so "$out/lib/arm64-v8a/"
+	(cd "$out" && zip -q unsigned.apk lib/arm64-v8a/*.so)
+else
 javac -source 8 -target 8 -Xlint:-options -classpath "$jar" -d "$out/classes" $(find "$src/src" -name '*.java')
 "$bt/d8" --lib "$jar" --min-api 26 --output "$out" $(find "$out/classes" -name '*.class')
 "$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34
 (cd "$out" && zip -q -j unsigned.apk classes.dex)
+fi
 "$bt/zipalign" -f 4 "$out/unsigned.apk" "$out/aligned.apk"
 ks=${XFER_KEYSTORE:-$HOME/.android/carbonian-debug.keystore}
 if [ ! -f "$ks" ]; then mkdir -p "$(dirname "$ks")"; keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias debug -dname 'CN=Carbonian debug' -keyalg RSA -keysize 2048 -validity 10000 >/dev/null; fi

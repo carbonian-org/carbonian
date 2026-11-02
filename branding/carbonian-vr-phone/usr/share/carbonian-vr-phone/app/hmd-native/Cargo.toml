@@ -1,0 +1,23 @@
+[package]
+name = "hmd-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian HMD for Android, native: sensors, H.264 decoder and the lens/timewarp shader, NDK only (no crates)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "hmd_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
