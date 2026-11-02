@@ -9,6 +9,7 @@ run them from the clone. The scene they drive is the VR lab (devtools/vr-lab).
 | `build-monado.sh` | builds Carbonian's Monado without X/SDL/OpenCV into /var/tmp/monado-install and restarts carbonian-vr on it |
 | `vr-record.sh [note]` | records a session inside the VR lab: the constellation tracker's dataset, raw IMU of each device, the Touch poses the driver gives out, the app's poses, B markers and shots; in /var/tmp/carbonian-vr/recordings |
 | `ct-dataset.py` | reads a constellation dataset: summary, CSV of priors and found poses, `--render` both cameras as an animated WebP |
+| `vr-monitor [--interval S] [--log FILE] [PROCESS ...]` | CPU, memory (PSS) and GPU (Intel through intel_gpu_top, NVIDIA through nvidia-smi) of the VR processes and of the whole machine, live in the terminal and in a CSV (`/var/tmp/vr-monitor-DATE.csv`); needs `intel-gpu-tools` and passwordless sudo for the Intel GPU |
 | `xr-pose-probe/` | (Rust) a guided OpenXR session logging the head and both hands' grip and aim poses to a CSV, step by step |
 
 A session's analysis (camera agreement, the guards' decisions, jitter per stage, aim error) is done with these

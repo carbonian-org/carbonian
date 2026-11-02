@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""vr-monitor: CPU, memory and GPU of the VR processes and of the whole machine, live, and logged to a CSV.
+
+    vr-monitor [--interval S] [--log FILE] [--once] [PROCESS ...]
+
+Watches the VR runtime and what it talks to (default: monado-service carbonian-vr-ho(me: comm is cut at 15 characters) carbonian-shell foot) and
+the machine: CPU (all cores, 100% = every core busy), memory, the Intel GPU (render engine busy, frequency,
+package power: intel_gpu_top through sudo -n) and the NVIDIA one (nvidia-smi: load, memory, power, temperature).
+A process's CPU is in percent of one core (as top shows it); memory is PSS (shared pages split fairly).
+Every sample goes to the CSV (default /var/tmp/vr-monitor-DATE.csv) for later. Ctrl+C ends.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+HZ = os.sysconf('SC_CLK_TCK')
+DEFAULT = ['monado-service', 'carbonian-vr-ho', 'carbonian-shell', 'foot']
+
+
+def read_procs(names):
+    """name -> (cpu ticks, pss kB, threads, count) summed over the processes of that name."""
+    out = {n: [0, 0, 0, 0] for n in names}
+    for p in os.listdir('/proc'):
+        if not p.isdigit():
+            continue
+        try:
+            comm = open(f'/proc/{p}/comm').read().strip()
+            if comm not in out:
+                continue
+            st = open(f'/proc/{p}/stat').read()
+            f = st[st.rindex(')') + 2:].split()
+            ticks, threads = int(f[11]) + int(f[12]), int(f[17])
+            pss = 0
+            for line in open(f'/proc/{p}/smaps_rollup'):
+                if line.startswith('Pss:'):
+                    pss = int(line.split()[1])
+                    break
+            o = out[comm]
+            o[0] += ticks; o[1] += pss; o[2] += threads; o[3] += 1
+        except OSError:
+            pass
+    return out
+
+
+def cpu_total():
+    f = open('/proc/stat').readline().split()[1:]
+    v = list(map(int, f))
+    idle = v[3] + v[4]
+    return sum(v), idle
+
+
+def meminfo():
+    m = {}
+    for line in open('/proc/meminfo'):
+        k, v = line.split(':')
+        m[k] = int(v.split()[0])
+    return m
+
+
+def temps():
+    best = 0
+    for d in os.listdir('/sys/class/hwmon'):
+        try:
+            if open(f'/sys/class/hwmon/{d}/name').read().strip() == 'coretemp':
+                best = max(int(open(f'/sys/class/hwmon/{d}/{t}').read()) / 1000
+                           for t in os.listdir(f'/sys/class/hwmon/{d}') if t.startswith('temp') and t.endswith('_input'))
+        except (OSError, ValueError):
+            pass
+    return best
+
+
+class IntelGpu(threading.Thread):
+    """intel_gpu_top -J streams objects; the last complete one is the latest second."""
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.last = None
+        self.ok = True
+        self.start()
+
+    def run(self):
+        try:
+            p = subprocess.Popen(['sudo', '-n', 'intel_gpu_top', '-J', '-s', '1000'], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            self.ok = False
+            return
+        depth, buf = 0, ''
+        for ch in iter(lambda: p.stdout.read(1), ''):
+            if ch == '{':
+                depth += 1
+            if depth:
+                buf += ch
+            if ch == '}':
+                depth -= 1
+                if depth == 0:
+                    try:
+                        self.last = json.loads(buf)
+                    except ValueError:
+                        pass
+                    buf = ''
+        self.ok = False
+
+
+def nvidia():
+    try:
+        r = subprocess.run(['nvidia-smi', '--query-gpu=utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu,clocks.sm',
+                            '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=3).stdout.strip().split(', ')
+        return [float(x) if x.replace('.', '', 1).isdigit() else 0.0 for x in r]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--interval', type=float, default=2.0)
+    ap.add_argument('--log', default=time.strftime('/var/tmp/vr-monitor-%Y%m%d-%H%M%S.csv'))
+    ap.add_argument('--once', action='store_true')
+    ap.add_argument('names', nargs='*', default=DEFAULT)
+    a = ap.parse_args()
+    names = a.names
+    gpu = IntelGpu()
+    log = open(a.log, 'w')
+    cols = ['time', 'cpu_all_pct', 'mem_used_mb', 'mem_avail_mb', 'temp_c', 'igpu_render_pct', 'igpu_mhz', 'pkg_w', 'ngpu_pct', 'ngpu_mem_mb', 'ngpu_w']
+    for n in names:
+        cols += [n + '_cpu_pct', n + '_pss_mb']
+    log.write(','.join(cols) + '\n')
+    prev_p = read_procs(names)
+    prev_t = time.monotonic()
+    prev_c = cpu_total()
+    time.sleep(a.interval if not a.once else 1.0)
+    start = time.time()
+    try:
+        while True:
+            now_p = read_procs(names)
+            now_t = time.monotonic()
+            now_c = cpu_total()
+            dt = now_t - prev_t
+            dtot, didle = now_c[0] - prev_c[0], now_c[1] - prev_c[1]
+            cpu = 100.0 * (dtot - didle) / dtot if dtot else 0.0
+            mi = meminfo()
+            used = (mi['MemTotal'] - mi['MemAvailable']) / 1024
+            avail = mi['MemAvailable'] / 1024
+            ig = gpu.last or {}
+            render = ig.get('engines', {}).get('Render/3D', {}).get('busy', 0.0)
+            mhz = ig.get('frequency', {}).get('actual', 0.0)
+            pkg = ig.get('power', {}).get('Package', 0.0)
+            ng = nvidia() or [0, 0, 0, 0, 0, 0]
+            row = [time.strftime('%H:%M:%S'), cpu, used, avail, temps(), render, mhz, pkg, ng[0], ng[1], ng[3]]
+            lines = []
+            lines.append('\x1b[1mVR monitor\x1b[0m  %s   up %ds   log %s' % (time.strftime('%H:%M:%S'), time.time() - start, a.log))
+            lines.append('')
+            lines.append('machine  CPU %5.1f%%   mem used %5.0f MB, free %5.0f MB   CPU %2.0f C   package %4.1f W' % (cpu, used, avail, row[4], pkg))
+            lines.append('Intel GPU render %5.1f%%  %4.0f MHz%s' % (render, mhz, '' if gpu.ok else '   (intel_gpu_top not running: sudo -n?)'))
+            lines.append('NVIDIA GPU load %3.0f%%  mem %5.0f/%5.0f MB  %4.1f W  %2.0f C  %4.0f MHz' % (ng[0], ng[1], ng[2], ng[3], ng[4], ng[5]))
+            lines.append('')
+            lines.append('%-20s %8s %9s %7s %4s' % ('process', 'CPU %', 'PSS MB', 'threads', 'n'))
+            for n in names:
+                ticks = now_p[n][0] - prev_p[n][0]
+                pc = 100.0 * ticks / HZ / dt
+                lines.append('%-20s %8.1f %9.1f %7d %4d' % (n, pc, now_p[n][1] / 1024, now_p[n][2], now_p[n][3]))
+                row += [pc, now_p[n][1] / 1024]
+            log.write(','.join(str(round(x, 2)) if isinstance(x, float) else str(x) for x in row) + '\n')
+            log.flush()
+            if a.once:
+                print('\n'.join(lines))
+                break
+            sys.stdout.write('\x1b[H\x1b[2J' + '\n'.join(lines) + '\n')
+            sys.stdout.flush()
+            prev_p, prev_t, prev_c = now_p, now_t, now_c
+            time.sleep(a.interval)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()
