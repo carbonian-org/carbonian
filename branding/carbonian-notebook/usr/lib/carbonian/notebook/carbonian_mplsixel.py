@@ -70,6 +70,21 @@ HISTORY = 20
 _history = []   # the figures shown, newest last: tmux drops its pictures when the pane is resized, so they are kept to be drawn again
 
 
+def vr_figure(fig):
+    """The figure in the VR home too, when it runs (carbonian_vrfig; CARBONIAN_VR_FIGURES=no: never)."""
+    if os.environ.get('CARBONIAN_VR_FIGURES') == 'no':
+        return
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import carbonian_vrfig
+        if carbonian_vrfig.home_on():
+            carbonian_vrfig.show(fig)
+    except Exception as e:   # the terminal's picture is what counts; the home is extra
+        sys.stderr.write('carbonian_mplsixel: no figure to the VR home: %s\n' % e)
+
+
 def emit(fig, record=True):
     if record:
         _history.append(fig)
@@ -86,6 +101,8 @@ def emit(fig, record=True):
         os.close(fd)
     if os.environ.get('CARBONIAN_MPLSIXEL_TIMING'):
         sys.stderr.write('mplsixel %dx%d %s\n' % (size[0], size[1], ' '.join('%s=%s' % kv for kv in tm.items())))
+    if record:
+        vr_figure(fig)
 
 
 def redraw():

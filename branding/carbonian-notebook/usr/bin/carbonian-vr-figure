@@ -1,0 +1,3 @@
+#!/bin/sh
+# carbonian-vr-figure: a figure (a picture, or a live 3D plot) to the VR home. See carbonian_vrfig.py.
+exec python3 /usr/lib/carbonian/notebook/carbonian_vrfig.py "$@"

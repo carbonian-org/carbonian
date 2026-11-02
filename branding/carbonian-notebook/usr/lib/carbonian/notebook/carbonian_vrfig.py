@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""carbonian_vrfig: figures to Carbonian's VR home (carbonian-vr-home), as panels that show through where they are clear.
+
+While the home runs (`carbonian-ctl vr home on`) it listens on $XDG_RUNTIME_DIR/carbonian-vr-figures.sock; a
+figure sent there becomes a panel beside the others, the plot floating. A 3D plot stays live: dragging it with the
+mouse turns it, the wheel zooms, the right button closes it; a small process of its own (this file, --fig3d) keeps
+the figure and draws each new view.
+
+    carbonian-vr-figure FILE.png [--key auto|none|#rrggbb] [--title TEXT]   a picture (R, Julia, anything)
+    carbonian-vr-figure --fig3d FILE.fig3d                                  a 3D matplotlib figure, live
+    python3 -c 'import carbonian_vrfig as v; v.show(fig)'                   from matplotlib (carbonian_mplsixel does it)
+
+--key: the colour that becomes clear (auto: the picture's corners when they agree, as a plot's background does).
+CARBONIAN_VR_FIGURES=no keeps figures out of the home. The protocol is in carbonian/devtools/vr-home/src/figures.rs.
+Stdlib + numpy (+ matplotlib for figures, PIL for pictures).
+"""
+import os
+import pickle
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+MAGIC = b"CVRF"
+WIDTH = 1600            # a figure's width in the home, pixels (about 0.95 m at the main panel's density)
+TURN_WIDTH = 1200       # a live 3D plot's, smaller: each turn is drawn again
+
+
+def sock_path():
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "carbonian-vr-figures.sock")
+
+
+def home_on():
+    """True when the VR home takes figures now (and CARBONIAN_VR_FIGURES is not "no")."""
+    if os.environ.get("CARBONIAN_VR_FIGURES") == "no" or not os.path.exists(sock_path()):
+        return False
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.2)
+        s.connect(sock_path())
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def frame(rgba, title="", turnable=False):
+    """The bytes of one frame: rgba is an (h, w, 4) uint8 array, straight alpha, top row first."""
+    rgba = np.ascontiguousarray(rgba, dtype=np.uint8)
+    h, w = rgba.shape[:2]
+    t = title.encode()[:1024]
+    return MAGIC + struct.pack("<5I", 1, w, h, 1 if turnable else 0, len(t)) + t + rgba.tobytes()
+
+
+def send(rgba, title="", turnable=False, keep=False):
+    """One frame to the home; keep: the connection is returned open (a live figure), else closed."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(sock_path())
+    s.sendall(frame(rgba, title, turnable))
+    if keep:
+        return s
+    s.close()
+    return None
+
+
+def _clear_backgrounds(fig):
+    """The figure's background clear and the axes' faint, so the plot is what shows; returns how to put them back."""
+    saved = [(fig.patch, fig.patch.get_facecolor())]
+    fig.patch.set_alpha(0.0)
+    for ax in fig.axes:
+        saved.append((ax.patch, ax.patch.get_facecolor()))
+        c = ax.patch.get_facecolor()
+        ax.patch.set_facecolor((c[0], c[1], c[2], 0.25))
+        for pane in (getattr(ax, "xaxis", None), getattr(ax, "yaxis", None), getattr(ax, "zaxis", None)):
+            p = getattr(pane, "pane", None)
+            if p is not None:
+                saved.append((p, p.get_facecolor()))
+                pc = p.get_facecolor()
+                p.set_facecolor((pc[0], pc[1], pc[2], 0.15))
+    return saved
+
+
+def _restore(saved):
+    for patch, colour in saved:
+        patch.set_facecolor(colour)
+
+
+def render(fig, width=WIDTH):
+    """A matplotlib figure drawn with Agg at `width` pixels, its backgrounds clear: (h, w, 4) RGBA."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    canvas = FigureCanvasAgg(fig)
+    dpi0 = fig.dpi
+    saved = _clear_backgrounds(fig)
+    try:
+        fig.set_dpi(width / fig.get_size_inches()[0])
+        canvas.draw()
+        return np.array(canvas.buffer_rgba())     # Agg keeps straight alpha
+    finally:
+        fig.set_dpi(dpi0)
+        _restore(saved)
+
+
+def is_3d(fig):
+    return any(getattr(ax, "name", "") == "3d" for ax in fig.axes)
+
+
+def title_of(fig):
+    t = fig._suptitle.get_text() if getattr(fig, "_suptitle", None) is not None else ""
+    if not t:
+        t = next((ax.get_title() for ax in fig.axes if ax.get_title()), "")
+    return t
+
+
+def show(fig):
+    """A matplotlib figure to the home: a picture, or a 3D plot handed to a process that keeps it live."""
+    if is_3d(fig):
+        d = os.path.join(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir()), "carbonian-vr")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        fd, path = tempfile.mkstemp(suffix=".fig3d", dir=d)
+        with os.fdopen(fd, "wb") as fh:
+            pickle.dump(fig, fh)
+        # its own session, nothing of ours held open (a caller waiting for our output is not kept waiting); its
+        # errors in the runtime directory
+        with open(os.path.join(d, "live.log"), "ab") as log:
+            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--fig3d", path, "--remove"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
+                             close_fds=True)
+    else:
+        send(render(fig), title_of(fig))
+
+
+def keyed(rgb, key):
+    """A picture with the colour `key` made clear, softly (an antialiased edge keeps part of its alpha)."""
+    d = np.abs(rgb.astype(np.int16) - np.array(key, np.int16)).max(axis=2)
+    alpha = np.clip((d - 6) * 255 // 40, 0, 255).astype(np.uint8)    # within 6 of the key: clear; 46 away: solid
+    return np.dstack([rgb, alpha])
+
+
+def picture(path, key="auto", title=None):
+    """A picture file to the home, its background clear (key)."""
+    from PIL import Image
+    img = Image.open(path).convert("RGBA")
+    rgba = np.array(img)
+    if key != "none" and rgba[:, :, 3].min() == 255:      # an opaque picture: its background goes
+        rgb = rgba[:, :, :3]
+        if key == "auto":
+            corners = [tuple(rgb[0, 0]), tuple(rgb[0, -1]), tuple(rgb[-1, 0]), tuple(rgb[-1, -1])]
+            k = corners[0] if all(np.abs(np.array(c, int) - np.array(corners[0], int)).max() < 8 for c in corners) else None
+        else:
+            k = tuple(int(key.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        if k is not None:
+            rgba = keyed(rgb, k)
+    if rgba.shape[1] > 2 * WIDTH:            # very large pictures halved: the headset has fewer pixels per degree
+        rgba = rgba[::2, ::2]
+    send(rgba, title if title is not None else os.path.splitext(os.path.basename(path))[0])
+
+
+def live(path, remove=False):
+    """Keeps a pickled 3D figure live in the home: each turn, zoom or reset from the home is drawn and sent back."""
+    import matplotlib
+    matplotlib.use("Agg")
+    with open(path, "rb") as fh:
+        fig = pickle.load(fh)
+    if remove:
+        os.unlink(path)
+    axes = [a for a in fig.axes if getattr(a, "name", "") == "3d"]
+    elev0, azim0 = axes[0].elev, axes[0].azim
+    aspects = [tuple(a.get_box_aspect()) for a in axes]
+    elev, azim, zoom = elev0, azim0, 1.0
+    title = title_of(fig)
+
+    def draw():
+        for a, asp in zip(axes, aspects):
+            a.view_init(elev=elev, azim=azim)
+            a.set_box_aspect(asp, zoom=zoom)
+        return render(fig, TURN_WIDTH)
+
+    s = send(draw(), title, turnable=True, keep=True)
+    buf = b""
+    while True:
+        if len(buf) < 16:
+            chunk = s.recv(4096)
+            if not chunk:
+                return                              # the home went
+            buf += chunk
+        changed = False
+        while len(buf) >= 16:                       # every command waiting
+            kind, a, b, _ = struct.unpack("<4i", buf[:16])
+            buf = buf[16:]
+            if kind == 1:
+                azim = (azim + a / 100.0 + 180.0) % 360.0 - 180.0
+                elev = max(-90.0, min(90.0, elev + b / 100.0))
+                changed = True
+            elif kind == 2:
+                zoom = max(0.3, min(4.0, zoom * a / 1000.0))
+                changed = True
+            elif kind == 3:
+                elev, azim, zoom = elev0, azim0, 1.0
+                changed = True
+            elif kind == 4:
+                return                              # its panel closed
+        if not changed:
+            continue
+        s.setblocking(False)                        # what came meanwhile joins this drawing (one per batch)
+        try:
+            while True:
+                more = s.recv(4096)
+                if not more:
+                    return
+                buf += more
+        except BlockingIOError:
+            pass
+        s.setblocking(True)
+        if len(buf) >= 16:
+            continue                                # more turns: apply them first, then draw once
+        s.sendall(frame(draw(), title, turnable=True))
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if not home_on():
+        print("carbonian-vr-figure: the VR home is not on (carbonian-ctl vr home on)", file=sys.stderr)
+        return 1
+    if argv[0] == "--fig3d":
+        live(argv[1], remove="--remove" in argv)
+        return 0
+    key, title, files = "auto", None, []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--key":
+            key, i = argv[i + 1], i + 2
+        elif argv[i] == "--title":
+            title, i = argv[i + 1], i + 2
+        else:
+            files.append(argv[i])
+            i += 1
+    for f in files:
+        picture(f, key, title)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

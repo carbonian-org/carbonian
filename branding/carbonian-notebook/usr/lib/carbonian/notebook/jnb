@@ -41,7 +41,13 @@ const MK = Ref{Any}(nothing)      # the Makie module, once CairoMakie is loaded
 function show_value(x)
     if MK[] !== nothing && x isa Union{MK[].FigureLike, MK[].Scene}
         KFIG[] += 1
-        MK[].save(@sprintf("%s/c%02d_%02d.png", TMP, CELL[], KFIG[]), x; px_per_unit = 1.5)
+        png = @sprintf("%s/c%02d_%02d.png", TMP, CELL[], KFIG[])
+        MK[].save(png, x; px_per_unit = 1.5)
+        # the VR home, when it runs, gets it too (its background made clear)
+        vr = joinpath(get(ENV, "XDG_RUNTIME_DIR", "/tmp"), "carbonian-vr-figures.sock")
+        if get(ENV, "CARBONIAN_VR_FIGURES", "") != "no" && ispath(vr) && Sys.which("carbonian-vr-figure") !== nothing
+            try run(pipeline(`carbonian-vr-figure --key auto $png`, stdout = devnull, stderr = devnull)) catch end
+        end
     else
         display(x)
     end

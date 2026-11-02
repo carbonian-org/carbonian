@@ -50,6 +50,12 @@ def page(*a, **kw):
         f = plt.figure(fig)
         path = "%s/c%02d_%02d.png" % (TMP, cur[0], k[0])
         f.savefig(path, dpi=130)
+        try:                       # the VR home, when it runs, gets the figure too (a 3D plot live)
+            import carbonian_vrfig
+            if carbonian_vrfig.home_on():
+                carbonian_vrfig.show(f)
+        except Exception:
+            pass
         if any(getattr(ax, "name", "") == "3d" for ax in f.axes):      # carbonian-view can turn a 3D plot: it keeps the figure
             try:
                 import pickle

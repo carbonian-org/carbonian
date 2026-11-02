@@ -121,6 +121,11 @@ carbonian_sixel <- function(on = TRUE) {
       ggplot2:::print.ggplot(x, newpage = newpage, vp = vp)
       invisible(dev.off())
       system2(carbonian$sixel[1], c(carbonian$sixel[-1], f))
+      # the VR home, when it runs, gets it too (its background made clear)
+      vr <- file.path(Sys.getenv("XDG_RUNTIME_DIR", "/tmp"), "carbonian-vr-figures.sock")
+      if (Sys.getenv("CARBONIAN_VR_FIGURES") != "no" && file.exists(vr) && nzchar(Sys.which("carbonian-vr-figure")))
+        system2("carbonian-vr-figure", c("--key", "auto", if (!is.null(x$labels$title)) c("--title", shQuote(x$labels$title)), f),
+                stdout = FALSE, stderr = FALSE)
       invisible(x)
     }, envir = globalenv())
   else if (exists("print.ggplot", envir = globalenv(), inherits = FALSE)) rm("print.ggplot", envir = globalenv())
