@@ -18,3 +18,6 @@ CONFIG_SYSTEM_TRUSTED_KEYS=""
 CONFIG_SYSTEM_REVOCATION_KEYS=""
 CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"
 CONFIG_MODULE_SIG_ALL=y
+# No 16-bit PC Card (PCMCIA) drivers: no Carbonian machine has the slot, and they were 24 of the 48
+# legacy-bus drivers Debian's config builds (the kernel review of 02/11). CardBus (32-bit) stays.
+# CONFIG_PCMCIA is not set

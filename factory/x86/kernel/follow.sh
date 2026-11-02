@@ -44,6 +44,7 @@ cp ../boot/config-* .config
 scripts/kconfig/merge_config.sh -m .config $HERE/config.carbonian >/dev/null
 make olddefconfig >/dev/null
 for o in FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER DEBUG_INFO_BTF MODULE_SIG_ALL; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o did not take"; exit 1; }; done
+grep -q "^CONFIG_PCMCIA=" .config && { echo "config: PCMCIA is still on"; exit 1; }
 kv=$(make -s kernelversion); rel="$kv-carbonian"
 echo "building $rel ($want)"
 make -j"$(nproc)" bindeb-pkg LOCALVERSION=-carbonian KDEB_PKGVERSION="$want" INSTALL_MOD_STRIP=1 >/dev/null 2>$K/make.err || { tail -30 $K/make.err; exit 1; }
