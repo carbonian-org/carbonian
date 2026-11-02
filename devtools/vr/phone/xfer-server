@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""xfer-server: the Dell's side of the phone transfer test (devtools/vr/phone/xfer).
+
+    xfer-server [--port 7700]
+
+Waits for the app (adb reverse tcp:7700 tcp:7700) and answers its three tests: D (it sends for N seconds),
+U (it receives, then acknowledges), P (echoes 64-byte pings). Prints what it saw; the app shows its own numbers.
+"""
+import argparse
+import socket
+import struct
+import time
+
+
+def recvn(c, n):
+    b = bytearray()
+    while len(b) < n:
+        d = c.recv(n - len(b))
+        if not d:
+            raise EOFError
+        b += d
+    return bytes(b)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--port', type=int, default=7700)
+    ap.add_argument('--bind', default='127.0.0.1', help='address to listen on (0.0.0.0 or the tethering interface'"'"'s: no adb tunnel)')
+    a = ap.parse_args()
+    ls = socket.socket()
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind((a.bind, a.port))
+    ls.listen(1)
+    print('xfer-server: waiting on %s:%d (adb reverse tcp:%d tcp:%d, or the tethering address; then start the app)' % (a.bind, a.port, a.port, a.port), flush=True)
+    c, _ = ls.accept()
+    c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 22)
+    c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 22)
+    blk = struct.pack('>I', 1 << 20) + b'\x5a' * (1 << 20)
+    try:
+        while True:
+            t = recvn(c, 1)
+            arg = struct.unpack('>I', recvn(c, 4))[0]
+            if t == b'D':
+                n, t0 = 0, time.monotonic()
+                while time.monotonic() - t0 < arg:
+                    c.sendall(blk)
+                    n += 1 << 20
+                c.sendall(struct.pack('>I', 0))
+                dt = time.monotonic() - t0
+                print('download  sent     %7.1f MB/s  (%d MB in %.1f s)' % (n / dt / 1e6, n >> 20, dt), flush=True)
+            elif t == b'U':
+                n, t0 = 0, time.monotonic()
+                while True:
+                    ln = struct.unpack('>I', recvn(c, 4))[0]
+                    if ln == 0:
+                        break
+                    recvn(c, ln)
+                    n += ln
+                dt = time.monotonic() - t0
+                c.sendall(b'k')
+                print('upload    received %7.1f MB/s  (%d MB in %.1f s)' % (n / dt / 1e6, n >> 20, dt), flush=True)
+            elif t == b'P':
+                for _ in range(arg):
+                    c.sendall(recvn(c, 64))
+                print('latency   %d pings echoed' % arg, flush=True)
+    except EOFError:
+        print('xfer-server: the app closed the connection', flush=True)
+
+
+if __name__ == '__main__':
+    main()

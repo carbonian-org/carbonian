@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""phone-track: the Dell's side of the phone head tracking (devtools/vr/phone/hmd): reads its quaternions and shows rate, latency jitter and angles.
+
+    phone-track [--port 7701] [--quiet]
+
+Run it, then `adb reverse tcp:7701 tcp:7701` and start the app (Carbonian HMD). Prints at 5 Hz: packets per second, gaps (lost
+sequence numbers; TCP loses none, so a gap is the phone dropping events), the age spread of the sensor timestamps, and yaw/pitch/roll.
+"""
+import argparse
+import math
+import socket
+import struct
+import time
+
+MAGIC = 0x51484d44
+SIZE = 4 + 8 + 16 + 4
+
+
+def euler(x, y, z, w):
+    """Android's frame (x east, y north, z up) for a phone lying flat: yaw about z, pitch about x, roll about y, in degrees."""
+    yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    pitch = math.asin(max(-1, min(1, 2 * (w * x - y * z))))
+    roll = math.atan2(2 * (w * y + z * x), 1 - 2 * (x * x + y * y))
+    return [math.degrees(a) for a in (yaw, pitch, roll)]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--port', type=int, default=7701)
+    ap.add_argument('--bind', default='127.0.0.1', help='address to listen on (0.0.0.0 or the tethering interface'"'"'s: no adb tunnel)')
+    ap.add_argument('--quiet', action='store_true')
+    a = ap.parse_args()
+    ls = socket.socket()
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind((a.bind, a.port))
+    ls.listen(1)
+    print('phone-track: waiting on %s:%d (adb reverse tcp:%d tcp:%d, or the tethering address; then the app)' % (a.bind, a.port, a.port, a.port), flush=True)
+    while True:
+        c, _ = ls.accept()
+        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        print('phone-track: the phone connected', flush=True)
+        buf, n, gaps, last_seq, last_ts, t0, show = b'', 0, 0, None, None, time.monotonic(), 0
+        dts = []
+        try:
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                buf += d
+                while len(buf) >= SIZE:
+                    magic, ts, x, y, z, w, seq = struct.unpack('>IqffffI', buf[:SIZE])
+                    buf = buf[SIZE:]
+                    if magic != MAGIC:
+                        raise ValueError('bad packet')
+                    if last_seq is not None and seq != last_seq + 1:
+                        gaps += 1
+                    if last_ts is not None:
+                        dts.append((ts - last_ts) / 1e6)
+                    last_seq, last_ts = seq, ts
+                    n += 1
+                    now = time.monotonic()
+                    if now - show > 0.2 and not a.quiet:
+                        yaw, pitch, roll = euler(x, y, z, w)
+                        hz = n / (now - t0) if now > t0 else 0
+                        spread = ('%.1f..%.1f ms' % (min(dts), max(dts))) if dts else '-'
+                        print('\r%6.0f Hz  gaps %d  step %s  yaw %7.1f  pitch %6.1f  roll %7.1f ' % (hz, gaps, spread, yaw, pitch, roll), end='', flush=True)
+                        show = now
+                        if now - t0 > 2:
+                            t0, n, dts = now, 0, []
+        except (ValueError, ConnectionError) as e:
+            print('\nphone-track: %s' % e, flush=True)
+        print('\nphone-track: the phone left', flush=True)
+
+
+if __name__ == '__main__':
+    main()

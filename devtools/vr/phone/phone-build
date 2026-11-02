@@ -1,0 +1,22 @@
+#!/bin/sh
+# phone-build: build $app.apk with the Android SDK from Debian's installers (/usr/lib/android-sdk): javac, d8, aapt2, apksigner.
+#   phone-build [APP] [install]   APP is xfer (transfer test) or hmd; install: adb install -r afterwards
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+app=${1:-xfer}; [ "$app" = install ] && app=xfer
+src=$here/$app
+sdk=${ANDROID_HOME:-/usr/lib/android-sdk}
+bt=$(ls -d "$sdk"/build-tools/* | tail -1)
+jar=$(ls -d "$sdk"/platforms/android-*/android.jar | tail -1)
+out=${XFER_OUT:-/var/tmp/phone-build}
+rm -rf "$out"; mkdir -p "$out/classes"
+javac -source 8 -target 8 -Xlint:-options -classpath "$jar" -d "$out/classes" $(find "$src/src" -name '*.java')
+"$bt/d8" --lib "$jar" --min-api 26 --output "$out" $(find "$out/classes" -name '*.class')
+"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34
+(cd "$out" && zip -q -j unsigned.apk classes.dex)
+"$bt/zipalign" -f 4 "$out/unsigned.apk" "$out/aligned.apk"
+ks=${XFER_KEYSTORE:-$HOME/.android/carbonian-debug.keystore}
+if [ ! -f "$ks" ]; then mkdir -p "$(dirname "$ks")"; keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias debug -dname 'CN=Carbonian debug' -keyalg RSA -keysize 2048 -validity 10000 >/dev/null; fi
+"$bt/apksigner" sign --ks "$ks" --ks-pass pass:android --out "$out/$app.apk" "$out/aligned.apk"
+echo "built $out/$app.apk"
+[ "${2:-${1:-}}" = install ] && adb install -r "$out/$app.apk"
