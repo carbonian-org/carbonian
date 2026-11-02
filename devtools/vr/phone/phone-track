@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """phone-track: the Dell's side of the phone head tracking (devtools/vr/phone/hmd): reads its quaternions and shows rate, latency jitter and angles.
 
-    phone-track [--port 7701] [--quiet]
+    phone-track [--host ADDR] [--port 7701] [--quiet]
 
-Run it, then `adb reverse tcp:7701 tcp:7701` and start the app (Carbonian HMD). Prints at 5 Hz: packets per second, gaps (lost
+The app (Carbonian HMD) listens; this connects to it: ADDR, or the USB tethering interface's neighbour (the phone). Only one
+client at a time: stop Monado's phone driver first. Prints at 5 Hz: packets per second, gaps (lost
 sequence numbers; TCP loses none, so a gap is the phone dropping events), the age spread of the sensor timestamps, and yaw/pitch/roll.
 """
 import argparse
 import math
 import socket
 import struct
+import subprocess
 import time
 
 MAGIC = 0x51484d44
@@ -24,21 +26,35 @@ def euler(x, y, z, w):
     return [math.degrees(a) for a in (yaw, pitch, roll)]
 
 
+def find_phone():
+    """The phone's address: the neighbour of the USB network interface (rndis_host, cdc_ncm, cdc_ether)."""
+    sh = ('for d in /sys/class/net/*; do case $(basename $(readlink $d/device/driver 2>/dev/null)) in rndis_host|cdc_ncm|cdc_ether) '
+          "ip -4 neigh show dev $(basename $d) | awk '$NF!=\"FAILED\" && $NF!=\"INCOMPLETE\" {print $1; exit}';; esac; done | head -1")
+    return subprocess.run(['sh', '-c', sh], capture_output=True, text=True).stdout.strip()
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--host', default='')
     ap.add_argument('--port', type=int, default=7701)
-    ap.add_argument('--bind', default='127.0.0.1', help='address to listen on (0.0.0.0 or the tethering interface'"'"'s: no adb tunnel)')
     ap.add_argument('--quiet', action='store_true')
     a = ap.parse_args()
-    ls = socket.socket()
-    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    ls.bind((a.bind, a.port))
-    ls.listen(1)
-    print('phone-track: waiting on %s:%d (adb reverse tcp:%d tcp:%d, or the tethering address; then the app)' % (a.bind, a.port, a.port, a.port), flush=True)
     while True:
-        c, _ = ls.accept()
+        host = a.host or find_phone()
+        if not host:
+            time.sleep(0.5)
+            continue
+        c = socket.socket()
+        c.settimeout(1)
+        try:
+            c.connect((host, a.port))
+        except OSError:
+            c.close()
+            time.sleep(0.5)
+            continue
+        c.settimeout(None)
         c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        print('phone-track: the phone connected', flush=True)
+        print('phone-track: connected to %s:%d' % (host, a.port), flush=True)
         buf, n, gaps, last_seq, last_ts, t0, show = b'', 0, 0, None, None, time.monotonic(), 0
         dts = []
         try:

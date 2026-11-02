@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""phone-view: the picture of the VR window to the phone (devtools/vr/phone/hmd), H.264 over USB tethering.
+
+    phone-view [--host ADDR] [--port 7702] [--output eDP-1 | --region "X,Y WxH"] [--bitrate 25M] [--fps 60] [--codec h264_nvenc]
+
+Connects to the app (it listens; ADDR, or the USB tethering interface's neighbour), then captures with wf-recorder and encodes
+(default the GTX's NVENC, so the CPU and the iGPU stay with the VR home; h264_vaapi failed on the HD 630's scaler, libx264 works
+with -p preset=ultrafast) and sends messages of a 4-byte length and one encoded unit. The encoder starts after the connection, so the
+first unit carries the parameter sets. Ctrl+C ends.
+"""
+import argparse
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+
+def find_phone():
+    sh = ('for d in /sys/class/net/*; do case $(basename $(readlink $d/device/driver 2>/dev/null)) in rndis_host|cdc_ncm|cdc_ether) '
+          "ip -4 neigh show dev $(basename $d) | awk '$NF!=\"FAILED\" && $NF!=\"INCOMPLETE\" {print $1; exit}';; esac; done | head -1")
+    return subprocess.run(['sh', '-c', sh], capture_output=True, text=True).stdout.strip()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--host', default='')
+    ap.add_argument('--port', type=int, default=7702)
+    ap.add_argument('--output', default='eDP-1')
+    ap.add_argument('--region', default='')
+    ap.add_argument('--bitrate', default='25M')
+    ap.add_argument('--fps', type=int, default=60)
+    ap.add_argument('--codec', default='h264_nvenc')
+    a = ap.parse_args()
+    host = a.host
+    while not host:
+        host = find_phone() or ''
+        if not host:
+            time.sleep(0.5)
+    c = socket.socket()
+    c.settimeout(3)
+    c.connect((host, a.port))
+    c.settimeout(None)
+    c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    print('phone-view: connected to %s:%d' % (host, a.port), flush=True)
+    cmd = ['wf-recorder', '-c', a.codec, '-m', 'h264', '-f', '/dev/stdout']
+    cmd += ['-g', a.region] if a.region else ['-o', a.output]
+    if a.codec == 'h264_nvenc':
+        cmd += ['-p', 'preset=p1', '-p', 'tune=ull', '-p', 'zerolatency=1', '-p', 'rc=cbr']
+    elif a.codec == 'libx264':
+        cmd += ['-p', 'preset=ultrafast', '-p', 'tune=zerolatency']
+    cmd += ['-p', 'b=%s' % a.bitrate, '-p', 'g=%d' % (a.fps * 2), '-r', str(a.fps)]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    fd = p.stdout.fileno()
+    pend, units, nbytes, t0 = b'', 0, 0, time.monotonic()
+    try:
+        while True:
+            # one encoded unit arrives in a burst: what has come when the pipe goes quiet for 2 ms is a unit
+            r, _, _ = select.select([fd], [], [], 0.002 if pend else 1)
+            if r:
+                d = os.read(fd, 1 << 20)
+                if not d:
+                    break
+                pend += d
+                continue
+            if pend:
+                c.sendall(struct.pack('>I', len(pend)) + pend)
+                units += 1
+                nbytes += len(pend)
+                pend = b''
+                if time.monotonic() - t0 > 2:
+                    dt = time.monotonic() - t0
+                    print('\r%5.1f units/s  %6.1f Mbit/s ' % (units / dt, nbytes * 8 / dt / 1e6), end='', flush=True)
+                    units, nbytes, t0 = 0, 0, time.monotonic()
+    except (KeyboardInterrupt, BrokenPipeError, ConnectionError):
+        pass
+    finally:
+        p.terminate()
+        print('\nphone-view: stopped', flush=True)
+
+
+if __name__ == '__main__':
+    main()

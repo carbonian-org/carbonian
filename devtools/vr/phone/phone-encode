@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""phone-encode: the encoder behind Monado's phone target (XRT_COMPOSITOR_FORCE_PHONE=1; devtools/vr/phone/hmd on the phone).
+
+    phone-encode --size WxH [--fps 60] [--host ADDR] [--port 7702] [--bitrate 25M] [--codec h264_nvenc]
+
+Monado starts it with the pixels on its standard input: for each frame 'PHF1', frame id (u32), time ns (u64), the head's pose
+at the display time (qx qy qz qw px py pz, 7 x f32), width, height (u32), then width*height RGBA bytes. It encodes H.264 (the GTX's
+NVENC by default, no B-frames, constant bitrate, a key frame every 2 s) and sends each unit to the app on the phone (ADDR, or the
+USB tethering interface's neighbour) as: length (u32, the rest), frame id (u32), time ns (u64), pose (7 x f32), the encoded unit.
+While the phone is not there the frames are dropped.
+"""
+import argparse
+import collections
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+HEAD = struct.Struct('<4sIQ7fII')   # what the compositor writes (native little endian)
+
+
+def find_phone():
+    sh = ('for d in /sys/class/net/*; do case $(basename $(readlink $d/device/driver 2>/dev/null)) in rndis_host|cdc_ncm|cdc_ether) '
+          "ip -4 neigh show dev $(basename $d) | awk '$NF!=\"FAILED\" && $NF!=\"INCOMPLETE\" {print $1; exit}';; esac; done | head -1")
+    return subprocess.run(['sh', '-c', sh], capture_output=True, text=True).stdout.strip()
+
+
+def read_exact(f, n):
+    b = bytearray()
+    while len(b) < n:
+        d = f.read(n - len(b))
+        if not d:
+            return None
+        b += d
+    return bytes(b)
+
+
+class Sender:
+    """The connection to the phone, made again when it drops."""
+
+    def __init__(self, host, port):
+        self.host, self.port, self.sock = host, port, None
+        self.lock = threading.Lock()
+
+    def connect(self):
+        host = self.host or find_phone()
+        if not host:
+            return False
+        s = socket.socket()
+        s.settimeout(1)
+        try:
+            s.connect((host, self.port))
+        except OSError:
+            s.close()
+            return False
+        s.settimeout(None)
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        with self.lock:
+            self.sock = s
+        print('phone-encode: connected to %s:%d' % (host, self.port), file=sys.stderr, flush=True)
+        return True
+
+    def send(self, data):
+        with self.lock:
+            s = self.sock
+        if s is None:
+            return False
+        try:
+            s.sendall(data)
+            return True
+        except OSError:
+            with self.lock:
+                self.sock = None
+            print('phone-encode: the phone left', file=sys.stderr, flush=True)
+            return False
+
+    def connected(self):
+        return self.sock is not None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--size', required=True)
+    ap.add_argument('--fps', type=float, default=60)
+    ap.add_argument('--host', default='')
+    ap.add_argument('--port', type=int, default=7702)
+    ap.add_argument('--bitrate', default='25M')
+    ap.add_argument('--codec', default='h264_nvenc')
+    a = ap.parse_args()
+    w, h = map(int, a.size.split('x'))
+    frame_bytes = w * h * 4
+    snd = Sender(a.host, a.port)
+    stdin = sys.stdin.buffer
+
+    enc = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '%dx%d' % (w, h),
+           '-framerate', '%g' % a.fps, '-i', 'pipe:0', '-c:v', a.codec]
+    if a.codec == 'h264_nvenc':
+        enc += ['-preset', 'p1', '-tune', 'ull', '-zerolatency', '1', '-rc', 'cbr', '-bf', '0']
+    else:
+        enc += ['-preset', 'ultrafast', '-tune', 'zerolatency', '-bf', '0']
+    enc += ['-b:v', a.bitrate, '-g', str(int(a.fps * 2)), '-bsf:v', 'h264_metadata=aud=insert', '-f', 'h264', 'pipe:1']
+    ff = subprocess.Popen(enc, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    meta = collections.deque(maxlen=64)   # (frame, time, pose) of the frames inside the encoder, in order
+    stats = {'in': 0, 'out': 0, 'bytes': 0, 'lat': 0.0}
+
+    def pump_out():
+        """Encoded units: what has come when the pipe goes quiet for 2 ms, or up to the next AUD, is one unit."""
+        fd = ff.stdout.fileno()
+        pend = b''
+        while True:
+            r, _, _ = select.select([fd], [], [], 0.002 if pend else 1)
+            if r:
+                d = os.read(fd, 1 << 20)
+                if not d:
+                    return
+                pend += d
+                continue
+            if not pend:
+                continue
+            unit, pend = pend, b''
+            if not meta:
+                continue
+            frame, t_ns, pose = meta.popleft()
+            body = struct.pack('<IQ7f', frame, t_ns, *pose) + unit
+            if snd.send(struct.pack('>I', len(body)) + body):
+                stats['out'] += 1
+                stats['bytes'] += len(unit)
+                stats['lat'] += (time.monotonic_ns() - t_ns) / 1e6
+
+    threading.Thread(target=pump_out, daemon=True).start()
+
+    def keep_connected():
+        while True:
+            if not snd.connected():
+                snd.connect()
+            time.sleep(0.5)
+
+    threading.Thread(target=keep_connected, daemon=True).start()
+
+    t0 = time.monotonic()
+    pix = bytearray(frame_bytes)
+    view = memoryview(pix)
+    try:
+        while True:
+            hd = read_exact(stdin, HEAD.size)
+            if hd is None:
+                break
+            magic, frame, t_ns, qx, qy, qz, qw, px, py, pz, fw, fh = HEAD.unpack(hd)
+            if magic != b'PHF1' or fw * fh * 4 != frame_bytes:
+                print('phone-encode: bad frame header', file=sys.stderr)
+                break
+            got = 0
+            while got < frame_bytes:
+                n = stdin.readinto(view[got:])
+                if not n:
+                    return
+                got += n
+            if not snd.connected():
+                continue   # nobody to show it to: drop
+            meta.append((frame, t_ns, (qx, qy, qz, qw, px, py, pz)))
+            ff.stdin.write(view)
+            ff.stdin.flush()
+            stats['in'] += 1
+            now = time.monotonic()
+            if now - t0 > 2:
+                dt = now - t0
+                n_out = max(stats['out'], 1)
+                print('phone-encode: %.0f frames/s in, %.0f units/s out, %.1f Mbit/s, %.1f ms from the compositor to the socket' % (
+                    stats['in'] / dt, stats['out'] / dt, stats['bytes'] * 8 / dt / 1e6, stats['lat'] / n_out), file=sys.stderr, flush=True)
+                stats.update(inn=0)
+                stats['in'] = stats['out'] = stats['bytes'] = 0
+                stats['lat'] = 0.0
+                t0 = now
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    finally:
+        try:
+            ff.stdin.close()
+        except OSError:
+            pass
+        ff.terminate()
+
+
+if __name__ == '__main__':
+    main()

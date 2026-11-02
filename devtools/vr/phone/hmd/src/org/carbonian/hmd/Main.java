@@ -2,6 +2,13 @@ package org.carbonian.hmd;
 
 import android.app.Activity;
 import android.graphics.Typeface;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.widget.FrameLayout;
+import java.io.DataInputStream;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -24,8 +31,11 @@ import java.net.Socket;
  *   'Q' 'H' 'M' 'D' (4 bytes) | sensor timestamp ns (long) | x y z w (4 floats) | sequence (int)
  * The quaternion is the device frame's rotation to the world (x east, y north, z up), as Android gives it, untouched.
  */
-public class Main extends Activity implements SensorEventListener {
-    static final int PORT = 7701;
+public class Main extends Activity implements SensorEventListener, SurfaceHolder.Callback {
+    static final int PORT = 7701, VIDEO_PORT = 7702;
+    volatile Surface surface;
+    volatile boolean videoOn;
+    volatile int lastFrame;
     TextView out;
     SensorManager sm;
     HandlerThread ht;
@@ -43,7 +53,13 @@ public class Main extends Activity implements SensorEventListener {
         out.setTypeface(Typeface.MONOSPACE);
         out.setTextSize(16);
         out.setGravity(Gravity.CENTER);
-        setContentView(out);
+        SurfaceView sv = new SurfaceView(this);
+        sv.getHolder().addCallback(this);
+        FrameLayout fl = new FrameLayout(this);
+        fl.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        fl.addView(out, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(fl);
+        new Thread(this::video, "hmd-video").start();
         sm = (SensorManager) getSystemService(SENSOR_SERVICE);
         new Thread(this::connect, "hmd-connect").start();
     }
@@ -66,6 +82,77 @@ public class Main extends Activity implements SensorEventListener {
         runOnUiThread(() -> out.setText(s));
     }
 
+    /**
+     * The picture: the Dell connects to :7702 and sends H.264 (Annex B) in messages of a 4-byte length and the access
+     * unit. Decoded in hardware, low latency, shown at once on the full-screen surface.
+     */
+    void video() {
+        try (ServerSocket ss = new ServerSocket(VIDEO_PORT)) {
+            for (;;) {
+                try (Socket c = ss.accept()) {
+                    c.setTcpNoDelay(true);
+                    c.setReceiveBufferSize(1 << 21);
+                    decode(new DataInputStream(c.getInputStream()));
+                } catch (Exception e) {
+                    // the stream ended: wait for the next
+                } finally {
+                    videoOn = false;
+                    runOnUiThread(() -> out.setAlpha(1f));
+                }
+            }
+        } catch (Exception e) {
+            say("cannot listen on " + VIDEO_PORT + ": " + e);
+        }
+    }
+
+    void decode(DataInputStream in) throws Exception {
+        while (surface == null) Thread.sleep(20);
+        MediaFormat f = MediaFormat.createVideoFormat("video/avc", 1920, 1080);
+        f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+        f.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        MediaCodec mc = MediaCodec.createDecoderByType("video/avc");
+        mc.configure(f, surface, null, 0);
+        mc.start();
+        Thread drain = new Thread(() -> {
+            MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+            try {
+                for (;;) {
+                    int i = mc.dequeueOutputBuffer(bi, 10_000);
+                    if (i >= 0) {
+                        mc.releaseOutputBuffer(i, true);   // render at once
+                        if (!videoOn) { videoOn = true; runOnUiThread(() -> out.setAlpha(0f)); }
+                    }
+                }
+            } catch (Exception e) {
+                // stopped
+            }
+        }, "hmd-drain");
+        drain.start();
+        try {
+            byte[] buf = new byte[1 << 20];
+            long pts = 0;
+            for (;;) {
+                int len = in.readInt();
+                if (len <= 0 || len > buf.length) throw new java.io.IOException("bad length " + len);
+                in.readFully(buf, 0, len);
+                // 40 bytes first (little endian): frame id, the Dell's time ns, the head's pose qx qy qz qw px py pz at the
+                // display time (kept for the timewarp, next); then the H.264 unit
+                if (len <= 40) continue;
+                java.nio.ByteBuffer hb = java.nio.ByteBuffer.wrap(buf, 0, 40).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                lastFrame = hb.getInt();
+                int i = mc.dequeueInputBuffer(100_000);
+                if (i < 0) continue;   // the decoder is behind: drop this unit (the next key frame repairs it)
+                mc.getInputBuffer(i).clear();
+                mc.getInputBuffer(i).put(buf, 40, len - 40);
+                mc.queueInputBuffer(i, 0, len - 40, pts += 16_666, 0);
+            }
+        } finally {
+            drain.interrupt();
+            try { mc.stop(); } catch (Exception ignore) { }
+            mc.release();
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -74,7 +161,10 @@ public class Main extends Activity implements SensorEventListener {
         // the network may not be touched on the main thread: the sensor reports on a thread of its own, at a high priority
         ht = new HandlerThread("hmd-sensor", Process.THREAD_PRIORITY_URGENT_DISPLAY);
         ht.start();
-        sm.registerListener(this, s, SensorManager.SENSOR_DELAY_FASTEST, new Handler(ht.getLooper()));
+        Handler h = new Handler(ht.getLooper());
+        sm.registerListener(this, s, SensorManager.SENSOR_DELAY_FASTEST, h);
+        Sensor g = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        if (g != null) sm.registerListener(this, g, 2000, h);   // 500 Hz asked; the phone gives what it can
     }
 
     @Override
@@ -84,9 +174,47 @@ public class Main extends Activity implements SensorEventListener {
         if (ht != null) { ht.quitSafely(); ht = null; }
     }
 
+    // The fused orientation (w x y z): the gyroscope integrated at its own rate (400+ Hz), pulled towards the game
+    // rotation vector (100 Hz on the Samsung, already fused with the accelerometer) so the drift never builds up.
+    double fw = 1, fx, fy, fz;
+    boolean fused;
+    long lastGyroNs;
+    static final double PULL = 0.08;   // share of the difference taken from each rotation vector report
+
     @Override
     public void onSensorChanged(SensorEvent e) {
-        SensorManager.getQuaternionFromVector(q, e.values);   // w x y z
+        if (e.sensor.getType() == Sensor.TYPE_GAME_ROTATION_VECTOR) {
+            SensorManager.getQuaternionFromVector(q, e.values);   // w x y z
+            if (!fused) {
+                fw = q[0]; fx = q[1]; fy = q[2]; fz = q[3];
+                fused = true;
+            } else {
+                double sign = (fw * q[0] + fx * q[1] + fy * q[2] + fz * q[3]) < 0 ? -1 : 1;
+                fw += PULL * (sign * q[0] - fw); fx += PULL * (sign * q[1] - fx);
+                fy += PULL * (sign * q[2] - fy); fz += PULL * (sign * q[3] - fz);
+                double n = Math.sqrt(fw * fw + fx * fx + fy * fy + fz * fz);
+                fw /= n; fx /= n; fy /= n; fz /= n;
+            }
+            return;
+        }
+        if (!fused) return;
+        // gyroscope: rad/s about the device's axes; q = q * dq
+        double dt = (e.timestamp - lastGyroNs) / 1e9;
+        lastGyroNs = e.timestamp;
+        if (dt <= 0 || dt > 0.05) return;
+        double wx = e.values[0], wy = e.values[1], wz = e.values[2];
+        double mag = Math.sqrt(wx * wx + wy * wy + wz * wz);
+        if (mag > 1e-9) {
+            double half = mag * dt / 2, sn = Math.sin(half) / mag, dw = Math.cos(half);
+            double dx = wx * sn, dy = wy * sn, dz = wz * sn;
+            double nw = fw * dw - fx * dx - fy * dy - fz * dz;
+            double nx = fw * dx + fx * dw + fy * dz - fz * dy;
+            double ny = fw * dy - fx * dz + fy * dw + fz * dx;
+            double nz = fw * dz + fx * dy - fy * dx + fz * dw;
+            double n = Math.sqrt(nw * nw + nx * nx + ny * ny + nz * nz);
+            fw = nw / n; fx = nx / n; fy = ny / n; fz = nz / n;
+        }
+        q[0] = (float) fw; q[1] = (float) fx; q[2] = (float) fy; q[3] = (float) fz;
         DataOutputStream d = o;
         if (d != null) {
             try {
@@ -110,6 +238,10 @@ public class Main extends Activity implements SensorEventListener {
             runOnUiThread(() -> out.setText(t));
         }
     }
+
+    public void surfaceCreated(SurfaceHolder h) { surface = h.getSurface(); }
+    public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { surface = h.getSurface(); }
+    public void surfaceDestroyed(SurfaceHolder h) { surface = null; }
 
     @Override
     public void onAccuracyChanged(Sensor s, int a) { }

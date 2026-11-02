@@ -119,11 +119,12 @@ run() {
 	local env="XRT_NO_STDIN=1"
 	[ "$hmd" = real ] && [ $modeset = 0 ] && mode=direct
 	if [ "$hmd" != real ]; then env="SIMULATED_ENABLE=1 $env"; [ $rotate = 1 ] && env="$env SIMULATED_ROTATE=1"; fi
-	[ $phone = 1 ] && env="$env SIMULATED_PHONE=1 SIMULATED_ROTATE=0"
+	[ $phone = 1 ] && env="$env SIMULATED_PHONE=1 SIMULATED_ROTATE=0 PATH=$here/phone:$PATH"
+	[ $phone = 1 ] && [ $modeset = 0 ] && mode=phone
 	[ -n "$idx" ] && env="$env XRT_COMPOSITOR_FORCE_GPU_INDEX=$idx"
 	[ -n "$scale" ] && env="$env XRT_COMPOSITOR_SCALE_PERCENTAGE=$scale"
 	case $compute in off) env="$env XRT_COMPOSITOR_COMPUTE=0" ;; on) env="$env XRT_COMPOSITOR_COMPUTE=1" ;; esac
-	case $mode in null) env="$env XRT_COMPOSITOR_NULL=1 XRT_COMPOSITOR_NULL_FPS=$fps" ;; window) env="$env XRT_COMPOSITOR_FORCE_WAYLAND=1" ;; esac
+	case $mode in phone) env="$env XRT_COMPOSITOR_FORCE_PHONE=1" ;; null) env="$env XRT_COMPOSITOR_NULL=1 XRT_COMPOSITOR_NULL_FPS=$fps" ;; window) env="$env XRT_COMPOSITOR_FORCE_WAYLAND=1" ;; esac
 	printf 'settings: gpu=%s (index %s) scale=%s compute=%s mode=%s head=%s\nenv: %s\n' "$gpu" "${idx:--}" "${scale:-default}" "$compute" "$mode" \
 		"$([ "$hmd" = real ] && echo 'real headset' || { [ $rotate = 1 ] && echo rotating || echo still; })" "$env" > "$d/settings.txt"
 	command -v "${runtime%% *}" >/dev/null || { echo "vr-sim: no runtime: $runtime (vr.conf program)" >&2; exit 1; }
