@@ -28,12 +28,16 @@ Raspberry Pi 2 kept in mind from the start.
   (Debian armhf moved to a 64-bit `time_t`; the libc crate's default there is 32-bit).
 - clippy pedantic with no warning on x86-64 and on armv7 (a lint fix made on 64-bit can break 32-bit: it
   happened once, `tm_gmtoff`); every `unsafe` in one module, each with a SAFETY note.
-- Offline builds (the factory) get the crates with `cargo vendor`, never from the network during the
-  build. This replaces 0005's "Debian's `librust-*` first".
+- Each program's `Cargo.lock` pins its crates; nothing is vendored in the repository (02/11: a crate in
+  several programs was copied once per program, and every update was a heap of files in the diff). The
+  factory fetches what a lock pins, for the target being built only (`cargo fetch --locked --target`), into
+  its one cargo cache, shared by every package, and builds offline and `--locked` from it; a program from
+  upstream (`fetch`) is vendored into the factory's cache, never into git. This replaces 0005's "Debian's
+  `librust-*` first".
 
 ## Consequences
 The programs use what upstream supports now and their security fixes, and no Rust package waits for Debian.
-The factory needs a rustup toolchain per pin and the vendored crates beside each source; the Debian rule of
+The factory needs a rustup toolchain per pin and its cargo cache (fetched from the locks); the Debian rule of
 building with Debian's own rustc and crates is not followed for now. Revisit when Carbonian packages go to
 Debian or are built by a third party, or if keeping several pins becomes a burden.
 

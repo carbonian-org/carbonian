@@ -6,7 +6,7 @@ pressed (`deck.conf`).
 - **The device.** Driven through `/dev/hidraw` alone, the second-generation protocol: feature reports for reset and
   brightness, 1024-byte output reports carrying each key's JPEG (turned upside down and mirrored, as the deck scans
   it), input reports with a byte per key. No hidapi, no libusb, no X: the binary links libc and nothing else
-  (`fontdue` draws the labels, `jpeg-encoder` makes the images, both pure Rust, vendored). Models: the XL (0x006c,
+  (`fontdue` draws the labels, `jpeg-encoder` makes the images, both pure Rust). Models: the XL (0x006c,
   0x008f: 32 keys, 96 px; tried on the 0x008f), the Original v2 and the MK.2 (15 keys, 72 px; not tried).
 - **The look.** A key is the palette's `surface_2` with the label in `foreground` and the glyph in `accent` (or the
   key's `color`); held down, it turns `accent`. A label that starts with a Private Use Area glyph and a space shows the

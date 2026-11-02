@@ -2,9 +2,15 @@
 # Build a Rust program into an architecture-dependent .deb for one port of factory/ports.conf and
 # publish it into the port's suite (docs/adr/0006; factory/README.md, "Rust"). branding/build.sh (pi2)
 # and branding/publish-port.sh (the other ports) call it for every branding package with a file "rust":
-#   branding/<package>/DEBIAN/control   the control; Architecture, Depends and Installed-Size are set here
+#   branding/<package>/DEBIAN/control   the control; Architecture and Installed-Size are set here, and the
+#                          binary's libc (and libgcc) put before the Depends the control names (the packages
+#                          of what it opens at run time: libvulkan1, libwayland-client0...)
 #   branding/<package>/rust             one "key value" per line:
-#     source  <dir>        the cargo package, relative to the repository (e.g. notebook/sixel)
+#     source  <dir>        the cargo package, relative to the repository (e.g. notebook/sixel): its Cargo.lock
+#                          pins every crate; nothing is vendored in the repository. The crates come into the
+#                          factory's one cargo cache (~/.cargo/registry, shared by every package: a version is
+#                          there once) by `cargo fetch --locked --target <the port's>` (the only step that
+#                          reaches the network; crates of other targets, windows-sys and the like, never come)
 #     fetch   <url> <sha256>   in place of source: a program from upstream, its release tarball (checked
 #                          against the sha256), unpacked once into $BUILD_ROOT/src-rust/<package>/<file>/
 #                          with its crates vendored there (cargo vendor --locked: the only step that
@@ -82,6 +88,8 @@ NAME=$(conf bin)
 BIN=$W/$T/release/$NAME
 echo "== $(date -Is) $P $V for $PORT ($T $FLAGS)" > $LOG
 # cd: rustup takes the toolchain from the source's rust-toolchain.toml
+# the crates the lock pins, for this target only, into the factory's cargo cache (a fetched source: already vendored)
+(cd $SRC && cargo fetch --locked --target $T) >> $LOG 2>&1 || die "$P: cargo fetch for $T failed ($LOG)"
 (cd $SRC && cargo build --release --locked --offline --target $T --target-dir $W --bin $NAME) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
 
 if [ -n "$TEST" ]; then
@@ -117,6 +125,8 @@ sed -n 's/^install[[:space:]]\{1,\}//p' $D/$P/rust | while read -r from to mode;
 	esac
 done
 c=$root/DEBIAN/control
+named=$(sed -n 's/^Depends:[[:space:]]*//p' $c)
+[ -z "$named" ] || dep="$dep, $named"
 sed -i "/^Depends:/d; /^Installed-Size:/d; s/^Architecture: .*/Architecture: $A/" $c
 sed -i "/^Architecture:/a Depends: $dep\nInstalled-Size: $(du -sk --exclude=DEBIAN $root | cut -f1)" $c
 out=${RUST_DEB_OUT:-$W}; mkdir -p $out

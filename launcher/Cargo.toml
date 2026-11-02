@@ -7,10 +7,9 @@ description = "Carbonian's launcher picker: the apps and commands, fuzzy matched
 license = "GPL-3.0-or-later"
 publish = false
 
-# Vendored (vendor/, .cargo/config.toml) for the factory's offline build: `cargo vendor --locked vendor`
-# after any change here. nucleo-matcher without unicode-segmentation (graphemes; the names are matched by
-# character) keeps the vendored tree to two crates; the C calls are declared in src/sys.rs instead of
-# vendoring the libc crate.
+# Cargo.lock pins the crates; the factory fetches them into its one cargo cache (branding/rust-deb.sh).
+# nucleo-matcher without unicode-segmentation (graphemes; the names are matched by character) keeps the
+# crates to two; the C calls are declared in src/sys.rs instead of taking the libc crate.
 [dependencies]
 nucleo-matcher = { version = "0.3", default-features = false, features = ["unicode-normalization", "unicode-casefold"] }
 

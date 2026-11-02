@@ -98,8 +98,10 @@ what builds it (Debian trixie's rustc 1.85 is too old for them).
   binary itself (`libc6 (>= <newest GLIBC_ symbol>)`, `libgcc-s1`). The branding step of the sync
   calls it for every port (`branding/build.sh` for pi2, `publish-port.sh` for the others), so a
   new Version in the package's `DEBIAN/control` is built and published everywhere on the next
-  sync; a change to the program without a new Version is not. The crates come vendored beside the
-  source (`cargo vendor`), since the build is offline; carbonian-sixel has none.
+  sync; a change to the program without a new Version is not. The crates are pinned by the source's
+  `Cargo.lock` and not kept in git: rust-deb.sh fetches them for the port's target (`cargo fetch --locked
+  --target`, the only step that reaches the network) into the factory's one cargo cache (`~/.cargo/registry`,
+  shared by every package: a version is there once), then builds offline; carbonian-sixel has none.
 - **Programs from upstream** (`branding/skim/`, sk in place of fzf): the `rust` file says `fetch <url>
   <sha256>` (the release tarball) in place of `source`, and the package has its own
   `rust-toolchain.toml` (the pin, which replaces upstream's). rust-deb.sh downloads the tarball once,
