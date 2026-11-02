@@ -2,7 +2,7 @@
 # vr-sim: Carbonian's VR home on a simulated headset (no HMD), measured: to size the VR on any machine, older hardware included.
 #
 #   vr-sim run  [--gpu auto|intel|nvidia|amd|N] [--scale PCT] [--compute auto|on|off] [--window|--null]
-#               [--still] [--fps N] [--duration S] [--label NAME] [--hmd simulated|real] [--phone] [--monado PREFIX]
+#               [--still] [--fps N] [--duration S] [--label NAME] [--hmd simulated|real] [--phone [--mouse]] [--monado PREFIX]
 #   vr-sim stop
 #   vr-sim report [DIR|CSV]
 #
@@ -18,6 +18,7 @@
 # --still     the simulated head does not rotate.   --fps N: the null compositor's frame rate (60).
 # --hmd real  no simulated headset: the runtime uses the one plugged in (the Rift), through its direct mode (the output on the
 #             headset, as it is); --window or --null then override it. The same monitor and summary, to compare with a simulated run.
+# --mouse     with --phone: leave the mouse in the VR (the Home takes it when it opens; by default it stays the desktop's, Super+Esc toggles)
 # --phone     the simulated head follows a phone (carbonian-vr-phone, Carbonian's Monado driver: SIMULATED_PHONE): USB tethering, the
 #             app Carbonian HMD open on the phone; no rotation by itself.   --monado PREFIX: a Monado build of one's own (PREFIX/bin/monado-service).
 # The runtime is vr.conf's program (as carbonian-vr runs it: monado-service, or a build of one's own, e.g. PC Carbonian's
@@ -96,11 +97,11 @@ stop() {
 }
 
 run() {
-	local phone=0 monado='' gpu=auto scale='' compute=auto mode=window rotate=1 fps=60 dur=0 label='' hmd=simulated modeset=0
+	local phone=0 mouse=0 monado='' gpu=auto scale='' compute=auto mode=window rotate=1 fps=60 dur=0 label='' hmd=simulated modeset=0
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--gpu) gpu=$2; shift ;; --scale) scale=${2%\%}; shift ;; --compute) compute=$2; shift ;;
-		--window) mode=window; modeset=1 ;; --null) mode=null; modeset=1 ;; --hmd) hmd=$2; shift ;; --still) rotate=0 ;; --phone) phone=1 ;; --monado) monado=$2; shift ;; --fps) fps=$2; shift ;;
+		--window) mode=window; modeset=1 ;; --null) mode=null; modeset=1 ;; --hmd) hmd=$2; shift ;; --still) rotate=0 ;; --phone) phone=1 ;; --mouse) mouse=1 ;; --monado) monado=$2; shift ;; --fps) fps=$2; shift ;;
 		--duration) dur=$2; shift ;; --label) label=$2; shift ;;
 		*) echo "vr-sim: unknown option $1" >&2; exit 2 ;;
 		esac
@@ -139,11 +140,13 @@ run() {
 		sleep 5
 		tmux split-window -h -t carbonian:xr "$mon --log $d/samples.csv"
 		carbonian-ctl vr home on
+		[ $phone = 1 ] && [ $mouse = 0 ] && carbonian-ctl vr home mouse off   # no headset on the head: the mouse stays the desktop's (Super+Esc takes it)
 		tmux select-window -t carbonian:xr
 	else
 		env $env $runtime > "$d/monado.log" 2>&1 &
 		sleep 5
 		carbonian-ctl vr home on
+		[ $phone = 1 ] && [ $mouse = 0 ] && carbonian-ctl vr home mouse off
 		"$mon" --log "$d/samples.csv" > /dev/null 2>&1 &
 	fi
 	if [ "$dur" -gt 0 ]; then
