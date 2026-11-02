@@ -961,6 +961,7 @@ fn main() {
                                     (0x110, false) => model_drag = None,
                                     (0x111, true) if i < models3d.len() => {
                                         let m = models3d.remove(i);
+                                        eprintln!("carbonian-vr-home: model {} taken away", m.path.display());
                                         m.mesh.free(&gpu);
                                         model_pointed = None;
                                         model_under = None;
@@ -1795,8 +1796,26 @@ fn main() {
                             l.send(link::NEW_TERMINAL, id as u32, 0);
                         }
                     }
+                    // the right A: a loose 3D model nearer than the panel its ray meets is taken out of the scene; else
+                    // the panel is put away
                     if h == 1 && edge(&hide, 1, 1, &mut buttons_was) {
-                        if let Some(id) = hit.map(|x| x.4) {
+                        let model = models3d
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| !m.pinned)
+                            .filter_map(|(i, m)| model_hit(m, a.pose.position, dir).map(|d| (d, i)))
+                            .min_by(|x, y| x.0.total_cmp(&y.0))
+                            .filter(|(d, _)| hit.is_none_or(|x| *d < x.3));
+                        if let Some((_, i)) = model {
+                            let m = models3d.remove(i);
+                            eprintln!("carbonian-vr-home: model {} taken away", m.path.display());
+                            m.mesh.free(&gpu);
+                            model_pointed = None;
+                            model_under = None;
+                            model_drag = None;
+                            model_grab = [None, None];
+                            last_model = None;
+                        } else if let Some(id) = hit.map(|x| x.4) {
                             hidden[id] = true;
                             l.send(link::HIDDEN, id as u32, 1);
                         }
