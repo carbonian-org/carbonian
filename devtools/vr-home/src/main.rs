@@ -24,6 +24,7 @@ mod settings;
 mod marks;
 mod solid;
 mod video;
+mod videobar;
 
 use openxr as xr;
 use settings::cfg;
@@ -61,6 +62,27 @@ fn pose_inv(a: xr::Posef) -> xr::Posef {
     let qi = qinv(a.orientation);
     let t = qrot(qi, a.position);
     xr::Posef { orientation: qi, position: xr::Vector3f { x: -t.x, y: -t.y, z: -t.z } }
+}
+
+/// The video bar's width in the space (metres); its height follows its pixels.
+const BAR_W: f32 = 0.9;
+
+/// Where a ray meets the video bar (placed at `pose`): across and down it (0..1), the point, the distance.
+fn bar_hit(pose: xr::Posef, o: xr::Vector3f, d: xr::Vector3f) -> Option<(f32, f32, xr::Vector3f, f32)> {
+    let bh = BAR_W * videobar::H as f32 / videobar::W as f32;
+    let qi = qinv(pose.orientation);
+    let lo = qrot(qi, sub(o, pose.position));
+    let ld = qrot(qi, d);
+    if ld.z.abs() < 1e-6 {
+        return None;
+    }
+    let t = -lo.z / ld.z;
+    if t <= 0.0 {
+        return None;
+    }
+    let (x, y) = (lo.x + ld.x * t, lo.y + ld.y * t);
+    let (u, v) = (x / BAR_W + 0.5, 0.5 - y / bh);
+    ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then(|| (u, v, add_scaled(o, d, t), t))
 }
 
 /// A video's depth at most (radians between the eyes' pictures, either way): more and the eyes cannot fuse them.
@@ -850,7 +872,6 @@ fn main() {
     let mut hand_hit: [Option<usize>; 2] = [None; 2]; // the panel each ray met last frame
     let mut buttons_was = [false; 6]; // B, A, X, the sticks' clicks (left, right), Y
     let mut zoomed: Option<Zoomed> = None;
-    let mut video_flick = [false; 2]; // a stick held sideways (one seek per flick)
     let mut still: [(Option<xr::Posef>, Instant); 2] = [(None, Instant::now()); 2]; // each controller's last move
     let mut grab_own: Option<usize> = None;
     let mut moved_from: Option<xr::Posef> = None; // the main panel before a recenter
@@ -927,6 +948,14 @@ fn main() {
     let mut video_zoom = 1.0f32;
     // the headset just put on: a video around the head turned to where it looks, a moment later (the head settled)
     let mut video_refront: Option<Instant> = None;
+    // the bar over a video around the head: its swapchain, where it is, until when it shows, the button pointed at,
+    // what its picture last showed; a click asked of it (from the mouse: handled where the rays are)
+    let mut bar_sc = gpu::Gpu::swapchain(&session, format, videobar::W as u32, videobar::H as u32);
+    let mut bar_pose = xr::Posef::IDENTITY;
+    let mut bar_until: Option<Instant> = None;
+    let mut bar_hover: Option<usize> = None;
+    let mut bar_drawn: Option<(Option<usize>, bool, u32, u32)> = None;
+    let mut bar_click = false;
     let mut video_depth = 0.0f32;
     let mut video_routed = false; // the shell was told the mouse's buttons are the player's
     let mut osd_until = Instant::now();
@@ -1107,9 +1136,7 @@ fn main() {
                                 let around = video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive());
                                 if !pressed {
                                 } else if around {
-                                    if video_trans.is_none() {
-                                        video_trans = Some((Instant::now(), false));
-                                    }
+                                    bar_click = true; // the bar shows (or what it points at is done); it no longer ends the video
                                 } else if focus.is_some() {
                                     focus = None;
                                 } else if let Some(id) = mouse_pointed {
@@ -1154,6 +1181,11 @@ fn main() {
                                     }
                                     _ => {}
                                 }
+                            }
+                            link::Message::MouseButton(0x110 | 0x111, true)
+                                if video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive()) =>
+                            {
+                                bar_click = true; // the bar: shows, or does what the mouse points at
                             }
                             link::Message::MouseButton(code, true) => {
                                 if let Some(v) = video.as_ref() {
@@ -1924,6 +1956,7 @@ fn main() {
         let mut grips: Vec<xr::Posef> = Vec::new();
         let mut rays: Vec<(xr::Vector3f, xr::Vector3f, f32, bool)> = Vec::new(); // origin, dir, length, active
         let mut dots: Vec<xr::Vector3f> = Vec::new(); // where the active ray, and the mouse's, meet a panel
+        let mut bar_click_at: Option<(xr::Vector3f, xr::Vector3f)> = None; // a trigger pressed on a video: its ray
         if focused && panel.placed {
             let arranged = arrangement(&panel, &panel_scs, &away(&hidden, &own), cylinder);
             let owns = own_shown(&own, &panel_scs, &hidden, per_px);
@@ -1960,44 +1993,23 @@ fn main() {
                 let dir = normalized(qrot(a.pose.orientation, xr::Vector3f { x: 0.0, y: 0.0, z: -1.0 }));
                 let pressed = trigger.state(&session, hands[h]).is_ok_and(|s| s.is_active && s.current_state > 0.6);
                 let released = trigger.state(&session, hands[h]).is_ok_and(|s| !s.is_active || s.current_state < 0.4);
-                // a video around the head: the trigger pauses, the stick sideways seeks 10 s, B goes back to the home
+                // a video around the head: its bar does it all (the trigger on a button; elsewhere it shows or hides the bar)
                 if video_shown && video.as_ref().is_some_and(|v| v.mode.is_some_and(|m| m.immersive())) {
-                    if let Some(v) = video.as_ref() {
-                        if pressed && !trigger_was[h] {
-                            v.toggle_pause();
-                            osd_until = Instant::now() + Duration::from_secs_f32(cfg().video_bar_hide);
-                        }
-                        let (x, y) = stick.state(&session, hands[h]).map_or((0.0, 0.0), |s| (s.current_state.x, s.current_state.y));
-                        let dead = |v: f32| if v.abs() > 0.4 { v } else { 0.0 };
-                        if h == 1 {
-                            // the right stick: sideways seeks 10 s a flick, up and down its size
-                            let flick = x.abs() > 0.7;
-                            if flick && !video_flick[h] {
-                                v.seek(if x > 0.0 { 10 } else { -10 });
-                                osd_until = Instant::now() + Duration::from_secs_f32(cfg().video_bar_hide);
-                            }
-                            video_flick[h] = flick;
-                            video_zoom = (video_zoom * (dead(y) * dt * 0.4).exp()).clamp(0.5, 1.4);
-                        } else {
-                            // the left stick: sideways its depth (right: nearer), up and down its tilt
-                            video_depth = (video_depth + dead(x) * dt * 0.5f32.to_radians()).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX);
-                            if dead(y) != 0.0 {
-                                video_front.orientation = qmul(video_front.orientation, pitch_quat(dead(y) * dt * 20f32.to_radians()));
-                            }
-                        }
-                        let b = h == 1 && new_term.state(&session, hands[1]).is_ok_and(|s| s.is_active && s.current_state);
-                        if b && !buttons_was[0] && video_trans.is_none() {
-                            video_trans = Some((Instant::now(), false));
-                        }
-                        if h == 1 {
-                            buttons_was[0] = b;
-                        }
+                    let on_bar = bar_until.filter(|u| Instant::now() < *u).and_then(|_| bar_hit(bar_pose, a.pose.position, dir));
+                    if let Some((u, v, p, _)) = on_bar {
+                        bar_hover = videobar::hit(u, v).map(|x| x.1);
+                        dots.push(p);
+                        bar_until = Some(Instant::now() + Duration::from_secs(5));
+                    }
+                    if pressed && !trigger_was[h] {
+                        bar_click_at = Some((a.pose.position, dir));
                     }
                     if pressed {
                         trigger_was[h] = true;
                     } else if released {
                         trigger_was[h] = false;
                     }
+                    rays.push((a.pose.position, dir, on_bar.map_or(3.0, |x| x.3), true));
                     continue;
                 }
                 // the nearest panel the ray meets: (u, v, point, distance, which)
@@ -2531,6 +2543,71 @@ fn main() {
                                 }
                             }
                         }
+        }
+        // the video bar: the mouse's point on it, a click (a trigger's, the mouse's) on a button does it; elsewhere the
+        // bar shows (in front of the head, a little under the eyes) or hides
+        let around = video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive());
+        if around {
+            let shown = bar_until.is_some_and(|u| Instant::now() < u);
+            if let (Some((o, d)), true) = (mouse_ray, shown) {
+                if let Some((u, v, p, _)) = bar_hit(bar_pose, o, d) {
+                    bar_hover = videobar::hit(u, v).map(|x| x.1);
+                    dots.push(p);
+                    bar_until = Some(Instant::now() + Duration::from_secs(5));
+                }
+            }
+            let click = bar_click_at.or(if bar_click { mouse_ray.or_else(|| head.map(|h| (h, xr::Vector3f { x: 0.0, y: 0.0, z: -1.0 }))) } else { None });
+            bar_click = false;
+            if let Some((o, d)) = click {
+                let act = if shown { bar_hit(bar_pose, o, d).and_then(|(u, v, _, _)| videobar::hit(u, v)) } else { None };
+                match (act, video.as_ref()) {
+                    (Some((act, _)), Some(v)) => {
+                        bar_until = Some(Instant::now() + Duration::from_secs(5));
+                        match act {
+                            videobar::Act::Back => v.seek(-10),
+                            videobar::Act::Ahead => v.seek(10),
+                            videobar::Act::Play => v.toggle_pause(),
+                            videobar::Act::Seek(f) => v.seek_to(f),
+                            videobar::Act::Smaller => video_zoom = (video_zoom / 1.08).clamp(0.5, 1.4),
+                            videobar::Act::Bigger => video_zoom = (video_zoom * 1.08).clamp(0.5, 1.4),
+                            videobar::Act::Flatter => video_depth = (video_depth - 0.003).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX),
+                            videobar::Act::Deeper => video_depth = (video_depth + 0.003).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX),
+                            videobar::Act::Recentre => {
+                                if let Ok(l) = view.locate(&base, t) {
+                                    video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                                }
+                                video_depth = 0.0;
+                                video_zoom = 1.0;
+                            }
+                            videobar::Act::Close => {
+                                if video_trans.is_none() {
+                                    video_trans = Some((Instant::now(), false));
+                                }
+                                bar_until = None;
+                            }
+                        }
+                    }
+                    _ if shown => bar_until = None,
+                    _ => {
+                        if let Ok(l) = view.locate(&base, t) {
+                            let yaw = upright(l.pose.orientation);
+                            let ahead = qrot(yaw, xr::Vector3f { x: 0.0, y: 0.0, z: -0.85 });
+                            bar_pose = xr::Posef {
+                                orientation: qmul(yaw, pitch_quat(0.38)), // tilted to face the eyes above it
+                                position: xr::Vector3f { x: l.pose.position.x + ahead.x, y: l.pose.position.y - 0.33, z: l.pose.position.z + ahead.z },
+                            };
+                            bar_until = Some(Instant::now() + Duration::from_secs(5));
+                            bar_hover = None;
+                        }
+                    }
+                }
+            }
+            if video.as_ref().is_some_and(|v| v.paused()) && bar_until.is_some() {
+                bar_until = Some(Instant::now() + Duration::from_secs(5)); // paused: it stays
+            }
+        } else {
+            bar_until = None;
+            bar_click = false;
         }
         // the mouse's buttons and wheel: the home's while a video fills the headset (or is coming in), or the mouse is on
         // a video panel or a figure; the shell's otherwise
@@ -3152,9 +3229,40 @@ fn main() {
         }
         refs.extend(video_eq.iter().map(|l| &**l));
         refs.extend(video_cyl.iter().map(|l| &**l));
-        // the controllers over a video around the head (while in hand: still for a while, they go)
+        // the bar over a video around the head, its picture drawn again when what it shows changed
+        let mut bar_layer = None;
+        if let (true, Some(sc), Some(c), Some(v)) =
+            (immersive_now && bar_until.is_some_and(|u| Instant::now() < u), bar_sc.as_mut(), colours, video.as_ref())
+        {
+            let (at, len) = v.times();
+            let now_shows = (bar_hover, v.paused(), at as u32, len as u32);
+            if bar_drawn != Some(now_shows) || !sc.ready {
+                gpu.upload(sc, &videobar::pixels(&c, bar_hover, v.paused(), at, len, bgra));
+                bar_drawn = Some(now_shows);
+            }
+            bar_layer = Some(
+                xr::CompositionLayerQuad::new()
+                    .layer_flags(alpha)
+                    .space(&base)
+                    .eye_visibility(xr::EyeVisibility::BOTH)
+                    .sub_image(xr::SwapchainSubImage::new().swapchain(&sc.sc).image_rect(xr::Rect2Di {
+                        offset: xr::Offset2Di { x: 0, y: 0 },
+                        extent: xr::Extent2Di { width: videobar::W as i32, height: videobar::H as i32 },
+                    }))
+                    .pose(bar_pose)
+                    .size(xr::Extent2Df { width: BAR_W, height: BAR_W * videobar::H as f32 / videobar::W as f32 }),
+            );
+        }
+        if let Some(b) = bar_layer.as_ref() {
+            refs.push(b);
+        }
+        // the controllers over a video around the head (while in hand: still for a while, they go), their rays and
+        // dots on the bar
         if let (true, Some(p)) = (immersive_now, projection.as_ref()) {
             refs.push(p);
+        }
+        if immersive_now {
+            refs.extend(marks_layers.iter().map(|l| &**l));
         }
         // the progress bar, a moment after a control and while paused
         let mut osd_layer = None;

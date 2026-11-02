@@ -306,6 +306,19 @@ impl Video {
         self.property(c"pause").is_some_and(|p| p == "yes")
     }
 
+    /// To this point of it (0..1).
+    pub fn seek_to(&self, frac: f32) {
+        let s = CString::new(format!("{:.3}", (frac * 100.0).clamp(0.0, 100.0))).unwrap_or_default();
+        self.command(&[c"seek", &s, c"absolute-percent"]);
+    }
+
+    /// Where it is and how long it is (seconds; 0 when not known).
+    pub fn times(&self) -> (f32, f32) {
+        let at = self.property(c"time-pos").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+        let len = self.property(c"duration").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+        (at, len)
+    }
+
     /// How far it has played, 0..1.
     pub fn progress(&self) -> f32 {
         let at = self.property(c"time-pos").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
