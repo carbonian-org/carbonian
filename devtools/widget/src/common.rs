@@ -251,6 +251,11 @@ impl Cbreak {
         }
     }
 
+    /// Nothing changed (one frame, --once).
+    pub fn none() -> Cbreak {
+        Cbreak(None)
+    }
+
     /// For a program that takes the terminal (vit): the settings it had, then cbreak again.
     pub fn pause(&self) {
         if let Some(t) = &self.0 {
@@ -261,7 +266,11 @@ impl Cbreak {
 
     pub fn resume(&mut self) {
         if self.0.is_some() {
+            let old = self.0.take();
             *self = Cbreak::on();
+            if self.0.is_none() {
+                self.0 = old;
+            }
         }
     }
 }
@@ -287,10 +296,15 @@ pub fn read_keys() -> String {
 
 /// A program's output when it ends well within `secs` (else nothing: killed). SIGWINCH unblocked for it.
 pub fn run(program: &str, args: &[&str], secs: u64, input: Option<&str>) -> String {
+    run_opt(program, args, secs, input).unwrap_or_default()
+}
+
+/// The same, None when it failed, could not start or took too long (an empty answer is Some("")).
+pub fn run_opt(program: &str, args: &[&str], secs: u64, input: Option<&str>) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     unblock_for(&mut cmd);
-    let Ok(mut child) = cmd.spawn() else { return String::new() };
+    let Ok(mut child) = cmd.spawn() else { return None };
     if let (Some(text), Some(mut w)) = (input, child.stdin.take()) {
         let _ = w.write_all(text.as_bytes());
     }
@@ -300,12 +314,12 @@ pub fn run(program: &str, args: &[&str], secs: u64, input: Option<&str>) -> Stri
         let _ = tx.send(child.wait_with_output());
     });
     match rx.recv_timeout(Duration::from_secs(secs)) {
-        Ok(Ok(o)) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        Ok(_) => String::new(),
+        Ok(Ok(o)) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+        Ok(_) => None,
         Err(_) => {
             // SAFETY: the child we started, gone too long.
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-            String::new()
+            None
         }
     }
 }

@@ -1,16 +1,18 @@
 Package: carbonian-widget
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Recommends: calcurse, taskwarrior, curl, network-manager
 Section: utils
 Priority: optional
-Description: Carbonian's widgets, in Rust: about, calendar, glance, nowplaying, todo, weather
+Description: Carbonian's widgets and quick settings, in Rust
  carbonian-widget draws one of the widgets of Carbonian's widgets area in its terminal pane,
  in the palette's ANSI colours: "about this computer", the month with calcurse's next
  appointments, the machine at a glance (battery, temperature, memory, disk), what plays
  now (MPRIS), Taskwarrior's tasks with their keys, and the weather (wttr.in, for the place
  in ~/.config/carbonian/weather). Each writes only the lines that changed, and while the
  widgets panel is hidden it sleeps on the compositor's watch socket with no timer at all.
- One small binary for them all, in place of six Python processes (ADR 0005: what stays
+ carbonian-widget quick is the quick settings panel (carbonian-quick: Super+A): its tiles,
+ sliders and actions, drawn as a grid of cells with the mouse in SGR mode.
+ One small binary for them all, in place of seven Python processes (ADR 0005: what stays
  running is Rust).

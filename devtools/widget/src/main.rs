@@ -3,19 +3,21 @@
 //! with no timer while the widgets are hidden (the compositor's `watch`).
 //!
 //!     carbonian-widget about|calendar|glance|nowplaying|todo|weather [--once]
+//!     carbonian-widget quick [--once]           the quick settings panel (carbonian-quick)
 //!
 //! `--once` draws one frame and exits. They replace the Python widgets of carbonian-theme (/usr/lib/carbonian/widget-*
-//! now start these).
+//! now start these), and the quick settings (/usr/lib/carbonian/quick-settings).
 
 mod about;
 mod calendar;
 mod common;
 mod glance;
 mod nowplaying;
+mod quick;
 mod todo;
 mod weather;
 
-const USAGE: &str = "usage: carbonian-widget about|calendar|glance|nowplaying|todo|weather [--once]";
+const USAGE: &str = "usage: carbonian-widget about|calendar|glance|nowplaying|todo|weather|quick [--once]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +28,7 @@ fn main() {
         Some("glance") => glance::main(once),
         Some("nowplaying") => nowplaying::main(once),
         Some("todo") => todo::main(once),
+        Some("quick") => quick::main(once),
         Some("weather") => weather::main(once),
         _ if args.iter().any(|a| a == "--version") => println!("carbonian-widget {}", env!("CARGO_PKG_VERSION")),
         _ => {
