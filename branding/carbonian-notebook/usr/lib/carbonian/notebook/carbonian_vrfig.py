@@ -588,11 +588,15 @@ def embed_html(fig, height=480, title=None):
                      "fg": "rgb(%d,%d,%d)" % fg, "title": esc, "mesh": json.dumps(mesh)}
 
 
-def embed(fig, height=480, title=None):
+def embed(fig, height=480, title=None, close=True):
     """A 3D figure as a solid you turn, in the notebook's cell (VS Code, Jupyter): the same mesh and light as
-    view3d and the VR home, drawn by the browser (WebGL), so it stays in the saved notebook too."""
+    view3d and the VR home, drawn by the browser (WebGL), so it stays in the saved notebook too. close: the
+    figure closed after (else the notebook's inline backend draws it again, as a picture, at the cell's end)."""
     from IPython.display import HTML, display
     display(HTML(embed_html(fig, height, title)))
+    if close:
+        import matplotlib.pyplot as plt
+        plt.close(fig)
 
 
 if __name__ == "__main__":
