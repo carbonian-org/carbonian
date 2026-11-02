@@ -1,9 +1,9 @@
 //! The weather (wttr.in) for the place in ~/.config/carbonian/weather, every 30 minutes: a drawing of the condition
 //! with the temperature, then the next hours and the next days. Nothing is asked until a place is set (wttr.in would
 //! otherwise guess it from the IP), nor while the widgets are hidden. The colours are the terminal's ANSI 0-15, so the
-//! palette decides them; the drawings are ours, not wttr.in's.
+//! palette decides them; the drawings are ours, not wttr.in's. r asks again at once (a place just set, wttr.in back).
 
-use crate::common::{days_from_civil, now, run, today, weekday, Painter, Panel, B, D, R};
+use crate::common::{days_from_civil, now, read_keys, run, today, weekday, Cbreak, Painter, Panel, B, D, R};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -181,6 +181,7 @@ pub fn main(once: bool) {
     let mut p = Painter::default();
     // the last answer: for which place, when
     let mut got: Option<(String, Instant, Option<Value>)> = None;
+    let keys = if once { None } else { Some(Cbreak::on()) };
     loop {
         let mut wait = 30.0;
         if once || panel.shown() {
@@ -194,10 +195,15 @@ pub fn main(once: bool) {
                 }
                 let (_, at, d) = got.as_ref().expect("fetched");
                 wait = EVERY.saturating_sub(at.elapsed()).as_secs_f64().max(30.0);
-                match d {
+                let mut lines = match d {
                     Some(d) => render(d, &place),
-                    None => vec![String::new(), "  Weather: offline.".into()],
+                    None => vec![String::new(), "  Weather: offline (wttr.in did not answer).".into()],
+                };
+                if keys.is_some() {
+                    lines.push(String::new());
+                    lines.push(format!("  {D}r refresh{R}"));
                 }
+                lines
             };
             let full = panel.take_resized();
             p.paint(&lines, full);
@@ -205,6 +211,9 @@ pub fn main(once: bool) {
         if once {
             return;
         }
-        panel.wait(wait, false);
+        // r: forget the last answer, so the next look asks wttr.in again (the place file is read again too)
+        if panel.wait(wait, keys.is_some()) && read_keys().contains(['r', 'R']) {
+            got = None;
+        }
     }
 }
