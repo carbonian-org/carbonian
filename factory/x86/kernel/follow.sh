@@ -58,9 +58,16 @@ dpkg-deb --fsys-tarfile linux-image-*.deb | tar x --wildcards './boot/config-*'
 tar xf $K/src/linux-$V.tar.xz; cd linux-$V
 cp ../boot/config-* .config
 scripts/kconfig/merge_config.sh -m .config $HERE/config.carbonian >/dev/null
-make olddefconfig >/dev/null
+make olddefconfig >/dev/null 2>$K/olddefconfig.err
+# Debian's config is of an older series: a value the new Kconfig refuses ("symbol value 'm' invalid for HYPERV",
+# a tristate made bool) is dropped to n without an error, and with it every driver that depends on it. Each one
+# must be settled in config.carbonian; these are known harmless (selected again by what needs them, or a bool
+# that became an int)
+bad=$(grep "invalid for" $K/olddefconfig.err | grep -v -E "invalid for (NETFILTER_NETLINK|FB_BACKLIGHT|CRYPTO_LIB_[A-Z0-9_]+|BOOTPARAM_[A-Z_]+_PANIC)\$" || true)
+[ -z "$bad" ] || { echo "config: olddefconfig dropped values (settle them in config.carbonian):"; echo "$bad"; exit 1; }
 for o in FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER DEBUG_INFO_BTF MODULE_SIG_ALL; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o did not take"; exit 1; }; done
 grep -q "^CONFIG_PCMCIA=" .config && { echo "config: PCMCIA is still on"; exit 1; }
+for o in HYPERV ANDROID_BINDER_IPC IMA_ARCH_POLICY MODULE_SIG; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o is not y"; exit 1; }; done
 kv=$(make -s kernelversion); rel="$kv-carbonian"
 echo "building $rel ($want)"
 make -j"$(nproc)" bindeb-pkg LOCALVERSION=-carbonian KDEB_PKGVERSION="$want" INSTALL_MOD_STRIP=1 >/dev/null 2>$K/make.err || { tail -30 $K/make.err; exit 1; }

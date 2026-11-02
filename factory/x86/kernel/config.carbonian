@@ -11,9 +11,12 @@ CONFIG_DEBUG_INFO_DWARF5=y
 # CONFIG_DEBUG_INFO_NONE is not set
 CONFIG_DEBUG_INFO_BTF=y
 CONFIG_DEBUG_INFO_BTF_MODULES=y
-# Debian's signing certificates are not in linux-source: no built-in trusted keys. Every module is
-# signed at build time with a key made for that build and embedded in it, because on a Secure Boot
-# machine the kernel is locked down and refuses unsigned modules (DKMS modules sign with its own MOK).
+# No built-in trusted keys from Debian. Every module is signed at build time with a key made for that build
+# and embedded in it: on a Secure Boot machine the kernel refuses unsigned modules (Debian's IMA_ARCH_POLICY
+# enforces module signatures there; DKMS modules sign with its own MOK). Since kernel.org's kernels (7.3, 02/11)
+# there is no automatic lockdown under Secure Boot (LOCK_DOWN_IN_EFI_SECURE_BOOT is Debian's patch); module
+# signatures stay enforced there. MODULE_SIG_FORCE stays off: it would refuse DKMS modules (NVIDIA) on machines
+# without Secure Boot, whose MOK the kernel does not load.
 CONFIG_SYSTEM_TRUSTED_KEYS=""
 CONFIG_SYSTEM_REVOCATION_KEYS=""
 CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"
@@ -21,3 +24,10 @@ CONFIG_MODULE_SIG_ALL=y
 # No 16-bit PC Card (PCMCIA) drivers: no Carbonian machine has the slot, and they were 24 of the 48
 # legacy-bus drivers Debian's config builds (the kernel review of 02/11). CardBus (32-bit) stays.
 # CONFIG_PCMCIA is not set
+# 7.x made these bool: Debian's 6.12 config has them =m, which olddefconfig turns into n without an error
+# (follow.sh fails on any such line now). Hyper-V: the storage, network, video and input drivers of Hyper-V and
+# Azure need it; binder: Waydroid.
+CONFIG_HYPERV=y
+CONFIG_ANDROID_BINDER_IPC=y
+# Newer than Debian's 6.12 config, so olddefconfig leaves it off: Wine's and Proton's NT synchronisation.
+CONFIG_NTSYNC=m
