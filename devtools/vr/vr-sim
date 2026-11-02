@@ -1,0 +1,130 @@
+#!/bin/bash
+# vr-sim: Carbonian's VR home on a simulated headset (no HMD), measured: to size the VR on any machine, older hardware included.
+#
+#   vr-sim run  [--gpu auto|intel|nvidia|amd|N] [--scale PCT] [--compute auto|on|off] [--window|--null]
+#               [--still] [--fps N] [--duration S] [--label NAME]
+#   vr-sim stop
+#   vr-sim report [DIR|CSV]
+#
+# run     starts Monado (simulated headset, rotating) and the VR home, watches CPU, memory and GPU (vr-monitor) and
+#         writes DIR/{samples.csv,summary.txt,monado.log} under ~/vr-sim/DATE-LABEL. With --duration it stops by itself
+#         and prints the summary (the same text the file holds: send it to compare two machines); without, it runs until
+#         `vr-sim stop`. Inside the tmux session `carbonian` it uses a window of its own (xr): Monado, the monitor beside it.
+# --gpu       which Vulkan GPU the runtime uses (auto: the runtime's choice). On an NVIDIA GPU the compositor's compute
+#             queue cannot present to a Wayland window (Vulkan queue family 2), so `--compute auto` turns compute off there.
+# --scale     the compositor's render scale in percent (Monado's default oversamples; 100 halves the load on an iGPU).
+# --window    Monado's own window on the desktop (default); --null: no window, the null compositor (nothing is composed:
+#             it only proves the runtime and the app start; use --window to load the GPU).
+# --still     the simulated head does not rotate.   --fps N: the null compositor's frame rate (60).
+# Needs monado-service, carbonian-vr, the running carbonian-shell (carbonian-ctl vr home on), and for the GPU columns
+# intel-gpu-tools (Intel, with passwordless sudo) and nvidia-smi (NVIDIA).
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+mon=$here/vr-monitor
+[ -x "$mon" ] || mon=$(command -v vr-monitor || true)
+
+gpu_index() {   # name -> Vulkan physical device index
+	case $1 in
+	auto|'') echo ''; return ;;
+	[0-9]*) echo "$1"; return ;;
+	esac
+	local pat; case $1 in intel) pat=Intel ;; nvidia) pat=NVIDIA ;; amd) pat='AMD|Radeon' ;; *) echo ''; return ;; esac
+	vulkaninfo --summary 2>/dev/null | awk -v pat="$pat" 'BEGIN {n=0} /deviceName/ {sub(/.*= /,""); if ($0 ~ pat) {print n; exit} n++}' | head -1
+}
+
+summary() {   # DIR: the settings and the averages of the samples (after the first three)
+	local d=$1 csv=$1/samples.csv
+	{
+		echo "vr-sim summary  $(date '+%F %T')"
+		[ -f "$d/settings.txt" ] && cat "$d/settings.txt"
+		echo "machine: $(lscpu | awk -F: '/Model name/ {gsub(/^ +/,"",$2); print $2}'), $(nproc) threads, $(free -m | awk '/Mem:/ {print $2}') MB, kernel $(uname -r)"
+		vulkaninfo --summary 2>/dev/null | awk '/deviceName/ {sub(/.*= /,""); print "gpu: " $0}'
+		echo "monado: $(dpkg-query -W -f='${Version}' monado-service 2>/dev/null)   carbonian-vr: $(dpkg-query -W -f='${Version}' carbonian-vr 2>/dev/null)"
+		python3 - "$csv" <<'PY'
+import csv, sys, statistics as st
+rows = list(csv.DictReader(open(sys.argv[1])))[3:]
+if not rows:
+    print("no samples"); sys.exit()
+def a(k):
+    try: return st.mean(float(r[k]) for r in rows)
+    except (KeyError, ValueError): return float('nan')
+def mx(k):
+    try: return max(float(r[k]) for r in rows)
+    except (KeyError, ValueError): return float('nan')
+print("samples: %d (every ~2 s)" % len(rows))
+print("%-26s %8s %8s" % ("", "average", "peak"))
+for k, l in [('cpu_all_pct', 'CPU, all cores %'), ('mem_used_mb', 'memory used MB'), ('temp_c', 'CPU temperature C'), ('pkg_w', 'package W'),
+             ('igpu_render_pct', 'Intel GPU render %'), ('igpu_mhz', 'Intel GPU MHz'), ('ngpu_pct', 'NVIDIA GPU load %'), ('ngpu_mem_mb', 'NVIDIA memory MB'),
+             ('monado-service_cpu_pct', 'monado-service CPU %'), ('monado-service_pss_mb', 'monado-service PSS MB'),
+             ('carbonian-vr-ho_cpu_pct', 'vr-home CPU %'), ('carbonian-vr-ho_pss_mb', 'vr-home PSS MB'), ('carbonian-shell_cpu_pct', 'shell CPU %')]:
+    print("%-26s %8.1f %8.1f" % (l, a(k), mx(k)))
+PY
+	} | tee "$d/summary.txt"
+}
+
+stop() {
+	carbonian-ctl vr home off >/dev/null 2>&1
+	tmux kill-window -t carbonian:xr 2>/dev/null
+	pkill -u "$(id -u)" -x monado-service 2>/dev/null
+	pkill -u "$(id -u)" -x vr-monitor 2>/dev/null
+	sleep 1
+}
+
+run() {
+	local gpu=auto scale='' compute=auto mode=window rotate=1 fps=60 dur=0 label=''
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--gpu) gpu=$2; shift ;; --scale) scale=${2%\%}; shift ;; --compute) compute=$2; shift ;;
+		--window) mode=window ;; --null) mode=null ;; --still) rotate=0 ;; --fps) fps=$2; shift ;;
+		--duration) dur=$2; shift ;; --label) label=$2; shift ;;
+		*) echo "vr-sim: unknown option $1" >&2; exit 2 ;;
+		esac
+		shift
+	done
+	local idx; idx=$(gpu_index "$gpu")
+	if [ "$gpu" != auto ] && [ -z "$idx" ]; then echo "vr-sim: no Vulkan GPU matches '$gpu' (vulkaninfo --summary)" >&2; exit 1; fi
+	if [ "$compute" = auto ]; then case $gpu in nvidia) compute=off ;; esac; fi
+	[ -n "$label" ] || label="gpu-$gpu${scale:+-scale$scale}"
+	local d=$HOME/vr-sim/$(date +%Y%m%d-%H%M%S)-$label
+	mkdir -p "$d"
+	local env="SIMULATED_ENABLE=1 XRT_NO_STDIN=1"
+	[ $rotate = 1 ] && env="$env SIMULATED_ROTATE=1"
+	[ -n "$idx" ] && env="$env XRT_COMPOSITOR_FORCE_GPU_INDEX=$idx"
+	[ -n "$scale" ] && env="$env XRT_COMPOSITOR_SCALE_PERCENTAGE=$scale"
+	case $compute in off) env="$env XRT_COMPOSITOR_COMPUTE=0" ;; on) env="$env XRT_COMPOSITOR_COMPUTE=1" ;; esac
+	if [ $mode = null ]; then env="$env XRT_COMPOSITOR_NULL=1 XRT_COMPOSITOR_NULL_FPS=$fps"; else env="$env XRT_COMPOSITOR_FORCE_WAYLAND=1"; fi
+	printf 'settings: gpu=%s (index %s) scale=%s compute=%s mode=%s head=%s\nenv: %s\n' "$gpu" "${idx:--}" "${scale:-default}" "$compute" "$mode" \
+		"$([ $rotate = 1 ] && echo rotating || echo still)" "$env" > "$d/settings.txt"
+	stop
+	echo "vr-sim: $d"
+	if tmux has-session -t carbonian 2>/dev/null; then
+		tmux new-window -d -t carbonian: -n xr "env $env monado-service 2>&1 | tee $d/monado.log; sleep 3600"
+		sleep 5
+		tmux split-window -h -t carbonian:xr "$mon --log $d/samples.csv"
+		carbonian-ctl vr home on
+		tmux select-window -t carbonian:xr
+	else
+		env $env monado-service > "$d/monado.log" 2>&1 &
+		sleep 5
+		carbonian-ctl vr home on
+		"$mon" --log "$d/samples.csv" > /dev/null 2>&1 &
+	fi
+	if [ "$dur" -gt 0 ]; then
+		sleep "$dur"
+		stop
+		summary "$d"
+	else
+		echo "vr-sim: running; vr-sim stop ends it, vr-sim report $d reads it"
+	fi
+}
+
+case ${1:-} in
+run) shift; run "$@" ;;
+stop) stop; echo "vr-sim: stopped" ;;
+report)
+	t=${2:-$(ls -dt "$HOME"/vr-sim/*/ 2>/dev/null | head -1)}
+	[ -f "$t" ] && t=$(dirname "$t")
+	[ -f "$t/samples.csv" ] || { echo "vr-sim: no samples.csv in '$t'" >&2; exit 1; }
+	summary "$t" ;;
+*) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
