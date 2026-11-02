@@ -9,6 +9,7 @@ the figure and draws each new view.
     carbonian-vr-figure FILE.png [--key auto|none|#rrggbb] [--title TEXT]   a picture (R, Julia, anything)
     carbonian-vr-figure --fig3d FILE.fig3d                                  a 3D matplotlib figure, live
     python3 -c 'import carbonian_vrfig as v; v.show(fig)'                   from matplotlib (carbonian_mplsixel does it)
+    python3 -c 'import carbonian_vrfig as v; v.model(fig)'                  a 3D figure as an object in the space
 
 --key: the colour that becomes clear (auto: the picture's corners when they agree, as a plot's background does).
 CARBONIAN_VR_FIGURES=no keeps figures out of the home. The protocol is in carbonian/devtools/vr-home/src/figures.rs.
@@ -282,6 +283,120 @@ def main(argv):
     for f in files:
         picture(f, key, title)
     return 0
+
+
+def _mesh_of(fig):
+    """A 3D figure's scene as triangles with colours, in a box about its middle (its axes' box shape kept), the
+    plot's z up: (vertices (N,3), colours (N,3) 0..255, triangles (M,3)). Surfaces and polygons as they are, lines
+    (wireframes, plots) as thin square tubes, 3D scatter points as small diamonds, the axes' box as faint edges."""
+    import matplotlib.colors as mc
+    from mpl_toolkits.mplot3d import art3d
+    fig.canvas.draw()                                  # the 3D collections keep their points from a draw
+    verts, cols, tris = [], [], []
+
+    def add(poly, rgb):
+        base = len(verts)
+        verts.extend(poly)
+        cols.extend([rgb] * len(poly))
+        for k in range(1, len(poly) - 1):
+            tris.append((base, base + k, base + k + 1))
+
+    for ax in fig.axes:
+        if not hasattr(ax, "get_zlim"):
+            continue
+        lims = np.array([ax.get_xlim(), ax.get_ylim(), ax.get_zlim()], float)
+        aspect = np.array(ax.get_box_aspect() if ax.get_box_aspect() is not None else (4, 4, 3), float)
+        aspect = aspect / aspect.max()
+
+        def place(p):                                   # data -> the box (-aspect..aspect), z up as y, y away as -z
+            p = np.asarray(p, float)
+            u = (p - lims[:, 0]) / np.where(lims[:, 1] > lims[:, 0], lims[:, 1] - lims[:, 0], 1) * 2 - 1
+            u = u * aspect
+            return np.stack([u[..., 0], u[..., 2], -u[..., 1]], axis=-1)
+
+        def tube(a, b, rgb, w=0.006):
+            a, b = place(a), place(b)
+            d = b - a
+            n = np.linalg.norm(d)
+            if n < 1e-9:
+                return
+            d = d / n
+            side = np.cross(d, [0, 1, 0] if abs(d[1]) < 0.9 else [1, 0, 0])
+            side /= np.linalg.norm(side)
+            up = np.cross(side, d)
+            c = [side * w + up * w, -side * w + up * w, -side * w - up * w, side * w - up * w]
+            for i in range(4):
+                add([a + c[i], b + c[i], b + c[(i + 1) % 4], a + c[(i + 1) % 4]], rgb)
+
+        for col in ax.collections:
+            if isinstance(col, art3d.Poly3DCollection) and getattr(col, "_vec", None) is not None:
+                v = np.asarray(col._vec)[:3].T
+                fc = np.asarray(getattr(col, "_facecolor3d", col.get_facecolor()))
+                for i, sl in enumerate(col._segslices):
+                    poly = v[sl]
+                    if len(poly) < 3:
+                        continue
+                    c = fc[i % len(fc)] if len(fc) else (0.8, 0.8, 0.8, 1)
+                    if c[3] < 0.05:
+                        continue
+                    add(list(place(poly)), tuple(int(x * 255) for x in c[:3]))
+            elif isinstance(col, art3d.Line3DCollection):
+                lc = np.asarray(col.get_color())
+                for i, seg in enumerate(getattr(col, "_segments3d", [])):
+                    seg = np.asarray(seg)
+                    c = tuple(int(x * 255) for x in (lc[i % len(lc)] if len(lc) else (0.8, 0.8, 0.8, 1))[:3])
+                    for k in range(len(seg) - 1):
+                        tube(seg[k], seg[k + 1], c)
+            elif isinstance(col, art3d.Path3DCollection):
+                xs, ys, zs = (np.asarray(t, float) for t in col._offsets3d)
+                fc = np.asarray(col.get_facecolor())
+                r = 0.018
+                for i, p in enumerate(place(np.stack([xs, ys, zs], axis=-1))):
+                    c = tuple(int(x * 255) for x in (fc[i % len(fc)] if len(fc) else (0.8, 0.8, 0.8, 1))[:3])
+                    o = [p + d for d in (np.array([r, 0, 0]), np.array([0, 0, -r]), np.array([-r, 0, 0]), np.array([0, 0, r]))]
+                    top, bot = p + [0, r, 0], p - [0, r, 0]   # up is y in the home
+                    for k in range(4):
+                        add([o[k], o[(k + 1) % 4], top], c)
+                        add([o[(k + 1) % 4], o[k], bot], c)
+        for line in ax.lines:                           # ax.plot(x, y, z): its points as tubes
+            xs, ys, zs = (np.asarray(t, float) for t in getattr(line, "_verts3d", ([], [], [])))
+            c = tuple(int(x * 255) for x in mc.to_rgb(line.get_color()))
+            for k in range(len(xs) - 1):
+                tube((xs[k], ys[k], zs[k]), (xs[k + 1], ys[k + 1], zs[k + 1]), c)
+        # the axes' box: its twelve edges, faint, in the palette's text colour
+        edge = tuple(int(x * 255) for x in mc.to_rgb(ax.xaxis.label.get_color()))
+        edge = tuple(int(e * 0.45) for e in edge)
+        corners = [(x, y, z) for x in lims[0] for y in lims[1] for z in lims[2]]
+        for i in range(8):
+            for j in range(i + 1, 8):
+                if sum(corners[i][k] != corners[j][k] for k in range(3)) == 1:
+                    tube(corners[i], corners[j], edge, 0.003)
+    return np.array(verts, float).reshape(-1, 3), np.array(cols, np.uint8).reshape(-1, 3), np.array(tris, int).reshape(-1, 3)
+
+
+def model(fig, path=None, view=True):
+    """A 3D figure as a model in the home (not a picture: an object in the space, lit, to walk round, hold, turn):
+    written as PLY (vertex colours) and, while the home runs, shown there (carbonian-ctl vr home view). Its path."""
+    v, c, t = _mesh_of(fig)
+    if len(t) == 0:
+        raise ValueError("no 3D surfaces, lines or points in the figure")
+    if path is None:
+        d = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "carbonian-vr")
+        os.makedirs(d, exist_ok=True)
+        path = tempfile.mkstemp(prefix="figure-", suffix=".ply", dir=d)[1]
+    with open(path, "wb") as f:
+        f.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\nproperty float x\nproperty float y\n"
+                 "property float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
+                 "element face %d\nproperty list uchar int vertex_indices\nend_header\n" % (len(v), len(t))).encode())
+        vt = np.zeros(len(v), dtype=[("p", "<f4", 3), ("c", "u1", 3)])
+        vt["p"], vt["c"] = v, c
+        f.write(vt.tobytes())
+        ft = np.zeros(len(t), dtype=[("n", "u1"), ("i", "<i4", 3)])
+        ft["n"], ft["i"] = 3, t
+        f.write(ft.tobytes())
+    if view and home_on():
+        subprocess.run(["carbonian-ctl", "vr", "home", "view", path], stdout=subprocess.DEVNULL, check=False)
+    return path
 
 
 if __name__ == "__main__":
