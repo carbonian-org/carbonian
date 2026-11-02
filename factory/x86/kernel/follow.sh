@@ -1,11 +1,13 @@
 #!/bin/bash
 # shellcheck disable=SC2086  # $B, $R, $K...: paths from host.sh, without spaces (/srv/build)
-# follow.sh: Carbonian's x86 kernel follows Debian's.
+# follow.sh: Carbonian's x86 kernel follows kernel.org's newest stable (the user, 02/11; before, Debian's 6.12).
 #
-# Debian's 6.12 (trixie, with trixie-security) built again with Debian's own config for that
-# version plus Carbonian's fragment (config.carbonian: the console takes the screen only when there
-# is text to show, so the boot never clears the firmware's picture; every module signed; BTF). Published to
-# carbonian-x86 as linux-image-<release>-carbonian and linux-headers-<release>-carbonian, with the
+# kernel.org's latest_stable (releases.json; 7.3.x on 02/11, and the next series by itself when it is out; KERNEL_VERSION=
+# pins one), its tarball checked against kernel.org's sha256sums, configured from Debian's own config of trixie's
+# newest kernel (every driver Debian builds) brought to the new version by olddefconfig, plus Carbonian's fragment
+# (config.carbonian: the console takes the screen only when there is text to show, so the boot never clears the
+# firmware's picture; every module signed; BTF; no PCMCIA). Published to carbonian-x86 as
+# linux-image-<version>-carbonian and linux-headers-<version>-carbonian (<version>-1carbonian<N>), with the
 # metapackage linux-image-carbonian pointing at the newest, so apt upgrade brings each new kernel.
 #
 # Run daily (Windows task "Carbonian kernel follow" on WSL, carbonian-kernel-follow.timer on a
@@ -23,11 +25,14 @@ echo "=== $(date -Is) follow"
 exec 9> $K/.lock; flock -n 9 || { echo "another run holds the lock"; exit 0; }
 
 sudo apt-get update -q >/dev/null
-src_ver=$(apt-cache policy linux-source-6.12 | awk '/Candidate:/ {print $2}')        # 6.12.113-1
-deb_img=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-6/ {print $2; exit}')   # linux-image-6.12.113+deb13-amd64
+# the version: kernel.org's newest stable
+V=${KERNEL_VERSION:-$(curl -fsS https://www.kernel.org/releases.json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["latest_stable"]["version"])')}
+case $V in [0-9]*.[0-9]*) ;; *) echo "FAILED: no kernel.org version ($V)"; exit 1 ;; esac
+src_ver="$V-1"                                                                              # 7.3.1-1
+deb_img=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-[0-9]/ {print $2; exit}')   # Debian's config comes from it
 ours=$(reprepro -b $R --list-format '${version}' list carbonian-x86 linux-image-carbonian | head -1)
 want="${src_ver}carbonian1"
-echo "debian: $src_ver ($deb_img); carbonian: ${ours:-none}"
+echo "kernel.org: $V; config from $deb_img; carbonian: ${ours:-none}"
 # any carbonian revision of Debian's version is up to date (a --force made ...carbonian2: the daily run rebuilt
 # ...carbonian1 after it, which the archive refused, from 01/11 to 02/11)
 # a new config.carbonian is a rebuild too (release = push): its hash is kept with the last kernel built
@@ -38,13 +43,19 @@ case "$ours" in "${src_ver}carbonian"*) [ "${1:-}" = --force ] || { echo "up to 
 # package under a version it already has (a config change rebuilds 6.12.113-1carbonian1 as ...carbonian2)
 case "$ours" in "${src_ver}carbonian"*) [ "${1:-}" = --force ] && want="${src_ver}carbonian$(( ${ours##*carbonian} + 1 ))" ;; esac
 
-# the source and Debian's config for that very version
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-source-6.12=$src_ver" build-essential bc bison flex \
-	libssl-dev libelf-dev dwarves rsync kmod cpio dpkg-dev debhelper >/dev/null
+# the source (kernel.org's tarball, kept in $K/src, checked against kernel.org's sha256sums over https) and Debian's config
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential bc bison flex libssl-dev libelf-dev libdw-dev \
+	dwarves rsync kmod cpio dpkg-dev debhelper python3 curl xz-utils >/dev/null
+M=${V%%.*}; mkdir -p $K/src
+if [ ! -f $K/src/linux-$V.tar.xz ]; then
+	curl -fsSL -o $K/src/linux-$V.tar.xz.part https://cdn.kernel.org/pub/linux/kernel/v$M.x/linux-$V.tar.xz && mv $K/src/linux-$V.tar.xz.part $K/src/linux-$V.tar.xz
+fi
+curl -fsS https://cdn.kernel.org/pub/linux/kernel/v$M.x/sha256sums.asc | grep " linux-$V.tar.xz\$" | (cd $K/src && sha256sum -c --quiet -) ||
+	{ echo "FAILED: linux-$V.tar.xz does not match kernel.org's sha256sums"; rm -f $K/src/linux-$V.tar.xz; exit 1; }
 w=$(mktemp -d -p $K); cd $w
 apt-get download -q "$deb_img" >/dev/null 2>&1 || apt-get download -q "${deb_img}-unsigned" >/dev/null
 dpkg-deb --fsys-tarfile linux-image-*.deb | tar x --wildcards './boot/config-*'
-tar xf /usr/src/linux-source-6.12.tar.xz; cd linux-source-6.12
+tar xf $K/src/linux-$V.tar.xz; cd linux-$V
 cp ../boot/config-* .config
 scripts/kconfig/merge_config.sh -m .config $HERE/config.carbonian >/dev/null
 make olddefconfig >/dev/null
@@ -68,9 +79,10 @@ Provides: linux-headers-carbonian
 Section: kernel
 Priority: optional
 Description: Carbonian's kernel for x86-64 (the newest)
- Debian's 6.12 with Debian's own configuration, built again so the console takes the screen only
- when there is text to show: the boot never clears the firmware's picture, and the splash takes it
- over without a flash. This package always depends on the newest one.
+ kernel.org's newest stable, configured from Debian's own configuration (every driver Debian builds)
+ with Carbonian's changes: the console takes the screen only when there is text to show, so the boot
+ never clears the firmware's picture and the splash takes it over without a flash. This package
+ always depends on the newest one.
 EOF
 dpkg-deb --root-owner-group --build $m linux-image-carbonian_${want}_amd64.deb >/dev/null
 
