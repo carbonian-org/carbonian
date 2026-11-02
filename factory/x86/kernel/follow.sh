@@ -28,7 +28,12 @@ deb_img=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-6/ {p
 ours=$(reprepro -b $R --list-format '${version}' list carbonian-x86 linux-image-carbonian | head -1)
 want="${src_ver}carbonian1"
 echo "debian: $src_ver ($deb_img); carbonian: ${ours:-none}"
-if [ "$ours" = "$want" ] && [ "${1:-}" != "--force" ]; then echo "up to date"; exit 0; fi
+# any carbonian revision of Debian's version is up to date (a --force made ...carbonian2: the daily run rebuilt
+# ...carbonian1 after it, which the archive refused, from 01/11 to 02/11)
+# a new config.carbonian is a rebuild too (release = push): its hash is kept with the last kernel built
+cfg=$(sha256sum < $HERE/config.carbonian | cut -c1-16)
+[ "$cfg" = "$(cat $K/config.sha 2>/dev/null)" ] || { [ -f $K/config.sha ] && echo "config.carbonian changed: rebuilding"; set -- --force; }
+case "$ours" in "${src_ver}carbonian"*) [ "${1:-}" = --force ] || { echo "up to date ($ours)"; exit 0; } ;; esac
 # --force on the same Debian version: the next carbonian revision, since the archive refuses a different
 # package under a version it already has (a config change rebuilds 6.12.113-1carbonian1 as ...carbonian2)
 case "$ours" in "${src_ver}carbonian"*) [ "${1:-}" = --force ] && want="${src_ver}carbonian$(( ${ours##*carbonian} + 1 ))" ;; esac
@@ -70,6 +75,10 @@ EOF
 dpkg-deb --root-owner-group --build $m linux-image-carbonian_${want}_amd64.deb >/dev/null
 
 for d in "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb; do reprepro -b $R includedeb carbonian-x86 "$d"; done
+# reprepro only warns when it skips a version it already has above this one: that is a failure here
+got=$(reprepro -b $R --list-format '${version}' list carbonian-x86 linux-image-carbonian | head -1)
+[ "$got" = "$want" ] || { echo "FAILED: the archive kept linux-image-carbonian $got, not $want"; exit 1; }
+echo "$cfg" > $K/config.sha
 rsync -a --delete $R/dists $R/pool "$NAS_HOST:$NAS_DIR/"
 mv "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb $K/ && cd $K && rm -rf "$w"
 reprepro -b $R list carbonian-x86 linux-image-carbonian
