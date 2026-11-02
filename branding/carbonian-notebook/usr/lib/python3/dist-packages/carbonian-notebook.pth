@@ -1,0 +1,2 @@
+# carbonian-notebook: its Python modules (carbonian_vrfig, carbonian_mplstyle, carbonian_mplsixel...) importable without sys.path
+/usr/lib/carbonian/notebook
