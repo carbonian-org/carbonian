@@ -128,12 +128,15 @@ impl MeshGpu {
 
 /// A model to draw: its mesh, its matrix, its turn (for the normals), its light: `[0, 0, 0, 0]` the room's (from
 /// above and over the shoulder), `[.., .., .., 1]` none (it glows: its colours as they are), `[x, y, z, 2]` from that
-/// way only (a sun's: the side away dark).
+/// way only (a sun's: the side away dark), `[v, 3]` a star seen along v (from the eyes to its middle: its limb
+/// darker and redder, its middle white-hot), `[v * k, 4]` its halo (a shell k times as big, added over).
 pub struct Item<'a> {
     pub mesh: &'a MeshGpu,
     pub matrix: Mat4,
     pub turn: xr::Quaternionf,
     pub light: [f32; 4],
+    /// A halo's: how far the star is, in star radii (its edge seen in perspective).
+    pub extra: f32,
 }
 
 fn model(p: xr::Posef) -> Mat4 {
@@ -279,6 +282,9 @@ fn mesh(c: &Colours) -> (Vec<Vertex>, Vec<u32>) {
 /// scene's pinned models, the decorations: a moon underfoot, a planet; under the panels), each its own swapchain,
 /// one depth buffer between them (drawn one after the other).
 pub struct Solid {
+    /// A picture of the back layer (the scene) as the left eye sees it, wanted: written there as PNG (over black).
+    pub shot: Option<std::path::PathBuf>,
+    bgra: bool,
     pub swap: Swap,
     pub back_swap: Swap,
     back_views: Vec<vk::ImageView>,
@@ -288,6 +294,8 @@ pub struct Solid {
     pass: vk::RenderPass,
     layout: vk::PipelineLayout,
     pipe: vk::Pipeline,
+    /// The same, added over what is drawn (no depth written): a star's halo.
+    pipe_glow: vk::Pipeline,
     set_layout: vk::DescriptorSetLayout,
     set_pool: vk::DescriptorPool,
     sampler: vk::Sampler,
@@ -509,6 +517,23 @@ impl Solid {
                 .layout(layout)
                 .render_pass(pass);
             let pipe = d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None).ok()?[0];
+            // the halo's: its colour added (premultiplied, as the layer is), its alpha over; the depth only read
+            let ds_glow = vk::PipelineDepthStencilStateCreateInfo::default()
+                .depth_test_enable(true)
+                .depth_write_enable(false)
+                .depth_compare_op(vk::CompareOp::LESS);
+            let blend_glow = [vk::PipelineColorBlendAttachmentState::default()
+                .blend_enable(true)
+                .src_color_blend_factor(vk::BlendFactor::ONE)
+                .dst_color_blend_factor(vk::BlendFactor::ONE)
+                .color_blend_op(vk::BlendOp::ADD)
+                .src_alpha_blend_factor(vk::BlendFactor::ONE)
+                .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+                .alpha_blend_op(vk::BlendOp::ADD)
+                .color_write_mask(vk::ColorComponentFlags::RGBA)];
+            let cb_glow = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_glow);
+            let info_glow = info.depth_stencil_state(&ds_glow).color_blend_state(&cb_glow);
+            let pipe_glow = d.create_graphics_pipelines(vk::PipelineCache::null(), &[info_glow], None).ok()?[0];
             d.destroy_shader_module(vs, None);
             d.destroy_shader_module(fs, None);
 
@@ -527,6 +552,8 @@ impl Solid {
                 .ok()?[0];
             let fence = d.create_fence(&vk::FenceCreateInfo::default(), None).ok()?;
             let mut s = Solid {
+                shot: None,
+                bgra: format == 50, // VK_FORMAT_B8G8R8A8_SRGB
                 swap,
                 back_swap,
                 back_views,
@@ -536,6 +563,7 @@ impl Solid {
                 pass,
                 layout,
                 pipe,
+                pipe_glow,
                 set_layout,
                 set_pool,
                 sampler,
@@ -738,7 +766,7 @@ impl Solid {
         }
         let ctl = self.controller.as_ref().filter(|_| !grips.is_empty());
         let ctl_items: Vec<Item<'_>> = ctl
-            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4] }).collect())
+            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4], extra: 0.0 }).collect())
             .unwrap_or_default();
         let sc = if back { &mut self.back_swap.sc } else { &mut self.swap.sc };
         let Ok(index) = sc.acquire_image() else { return false };
@@ -761,7 +789,6 @@ impl Solid {
                 &vk::RenderPassBeginInfo::default().render_pass(self.pass).framebuffer(if back { self.back_fbs[index as usize] } else { self.fbs[index as usize] }).render_area(area).clear_values(&clear),
                 vk::SubpassContents::INLINE,
             );
-            d.cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe);
             for (eye, v) in views.iter().take(2).enumerate() {
                 let x = (eye as u32 * self.eye_w) as f32;
                 d.cmd_set_viewport(self.cmd, 0, &[vk::Viewport {
@@ -777,7 +804,16 @@ impl Solid {
                     extent: vk::Extent2D { width: self.eye_w, height: self.eye_h },
                 }]);
                 let vp = mul(&projection(v.fov, 0.05, 1000.0), &view(v.pose));
-                for it in ctl_items.iter().chain(models.iter()) {
+                // the solids, then the halos over them (light.w 4)
+                let all: Vec<&Item<'_>> = ctl_items.iter().chain(models.iter()).collect();
+                let halo = |it: &&&Item<'_>| it.light[3] > 3.5;
+                let solids = all.iter().filter(|it| !halo(it));
+                let halos: Vec<_> = all.iter().filter(halo).collect();
+                d.cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe);
+                for (k, it) in solids.chain(halos.iter().copied()).enumerate() {
+                    if k == all.len() - halos.len() {
+                        d.cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_glow);
+                    }
                     let mvp = mul(&vp, &it.matrix);
                     let r = rot(it.turn);
                     let mut push = [0f32; 32];
@@ -786,6 +822,7 @@ impl Solid {
                         push[16 + c * 4..16 + c * 4 + 3].copy_from_slice(&r[c]);
                     }
                     push[28..32].copy_from_slice(&it.light);
+                    push[19] = it.extra; // rot0.w, free
                     let bytes = std::slice::from_raw_parts(push.as_ptr().cast::<u8>(), 128);
                     d.cmd_push_constants(self.cmd, self.layout, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT, 0, bytes);
                     d.cmd_bind_vertex_buffers(self.cmd, 0, &[it.mesh.vbuf.0], &[0]);
@@ -798,11 +835,64 @@ impl Solid {
                 }
             }
             d.cmd_end_render_pass(self.cmd);
+            // the picture asked for: the left eye's half copied out (and the image back as the runtime wants it)
+            let images = if back { &self.back_swap.images } else { &self.swap.images };
+            let image = images[index as usize];
+            let shot_buf = if back && self.shot.is_some() {
+                host_buffer(gpu, &vec![0u8; (self.eye_w * self.eye_h * 4) as usize], vk::BufferUsageFlags::TRANSFER_DST)
+            } else {
+                None
+            };
+            if let Some((buf, _, _)) = shot_buf {
+                let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+                let bar = |from, to, src, dst| {
+                    vk::ImageMemoryBarrier::default()
+                        .image(image)
+                        .subresource_range(range)
+                        .old_layout(from)
+                        .new_layout(to)
+                        .src_access_mask(src)
+                        .dst_access_mask(dst)
+                        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                };
+                d.cmd_pipeline_barrier(self.cmd, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(), &[], &[], &[bar(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::AccessFlags::TRANSFER_READ)]);
+                d.cmd_copy_image_to_buffer(self.cmd, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, buf, &[vk::BufferImageCopy::default()
+                    .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
+                    .image_extent(vk::Extent3D { width: self.eye_w, height: self.eye_h, depth: 1 })]);
+                d.cmd_pipeline_barrier(self.cmd, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                    vk::DependencyFlags::empty(), &[], &[], &[bar(vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::COLOR_ATTACHMENT_WRITE)]);
+            }
             d.end_command_buffer(self.cmd).ok();
             d.reset_fences(&[self.fence]).ok();
             let cmds = [self.cmd];
             d.queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], self.fence).ok();
             d.wait_for_fences(&[self.fence], true, u64::MAX).ok();
+            if let (Some((buf, mem, size)), Some(path)) = (shot_buf, self.shot.take()) {
+                if let Ok(ptr) = d.map_memory(mem, 0, size, vk::MemoryMapFlags::empty()) {
+                    let px = std::slice::from_raw_parts(ptr.cast::<u8>(), size as usize);
+                    // premultiplied over black: the colours as they are, opaque; RGB order
+                    let rgb: Vec<u8> = px
+                        .chunks_exact(4)
+                        .flat_map(|c| if self.bgra { [c[2], c[1], c[0]] } else { [c[0], c[1], c[2]] })
+                        .collect();
+                    d.unmap_memory(mem);
+                    let (w, h) = (self.eye_w, self.eye_h);
+                    std::thread::spawn(move || {
+                        let ok = std::fs::File::create(&path).ok().and_then(|f| {
+                            let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+                            e.set_color(png::ColorType::Rgb);
+                            e.write_header().ok()?.write_image_data(&rgb).ok()
+                        });
+                        eprintln!("carbonian-vr-home: picture {}{}", path.display(), if ok.is_some() { "" } else { ": not written" });
+                    });
+                }
+                d.destroy_buffer(buf, None);
+                d.free_memory(mem, None);
+            }
         }
         if back { self.back_swap.sc.release_image().ok() } else { self.swap.sc.release_image().ok() };
         true
@@ -832,6 +922,7 @@ impl Solid {
             d.destroy_image(self.depth.0, None);
             d.free_memory(self.depth.1, None);
             d.destroy_pipeline(self.pipe, None);
+            d.destroy_pipeline(self.pipe_glow, None);
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_render_pass(self.pass, None);
             d.destroy_fence(self.fence, None);

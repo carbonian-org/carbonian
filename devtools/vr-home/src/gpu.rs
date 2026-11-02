@@ -639,6 +639,7 @@ impl Gpu {
             .create_swapchain(&xr::SwapchainCreateInfo {
                 create_flags: xr::SwapchainCreateFlags::EMPTY,
                 usage_flags: xr::SwapchainUsageFlags::TRANSFER_DST
+                    | xr::SwapchainUsageFlags::TRANSFER_SRC
                     | xr::SwapchainUsageFlags::SAMPLED
                     | xr::SwapchainUsageFlags::COLOR_ATTACHMENT,
                 format,

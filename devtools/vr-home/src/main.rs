@@ -439,6 +439,9 @@ fn animate(models: &mut [Model3d], clock: f64, start: f64) {
     }
 }
 
+/// A star's halo: a shell this many times as big as the star.
+const HALO_SIZE: f32 = 4.0;
+
 /// Models farther than this from the eyes are drawn this far, as much smaller (the solids' depth reaches 1 km).
 const FAR_DRAWN: f32 = 200.0;
 
@@ -447,6 +450,7 @@ fn light_of(models: &[Model3d], m: &Model3d) -> [f32; 4] {
     match &m.light {
         scene::Light::Room => [0.0; 4],
         scene::Light::Glow => [0.0, 0.0, 0.0, 1.0],
+        scene::Light::Star => [0.0, 0.0, -1.0, 3.0], // its view's way set where it is drawn
         scene::Light::Sun(name, from) => match models.iter().find(|s| s.name.as_deref() == Some(name)) {
             Some(s) => {
                 let to = s.shown.0.position;
@@ -866,6 +870,7 @@ fn main() {
     let mut scene_kept = String::new();
     let mut missing: Vec<scene::Placed> = Vec::new(); // in the scene, their files not read
     let mut scene_checked = Instant::now();
+    let mut shot_checked = Instant::now();
     let mut scene_mtime = scene::mtime();
     // the animations' clock: seconds since 1970, run at animation_speed; the home's start on it
     let unix_now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
@@ -2135,6 +2140,16 @@ fn main() {
             }
         }
         loading = still;
+        // a picture of the scene asked for (carbonian-vr-shot in the runtime directory: the PNG next to it)
+        if shot_checked.elapsed() > Duration::from_millis(500) {
+            shot_checked = Instant::now();
+            if let (Some(dir), Some(sd)) = (std::env::var_os("XDG_RUNTIME_DIR"), solid.as_mut()) {
+                let ask = std::path::Path::new(&dir).join("carbonian-vr-shot");
+                if std::fs::remove_file(&ask).is_ok() {
+                    sd.shot = Some(ask.with_extension("png"));
+                }
+            }
+        }
         // the animations' clock (sped up, slowed or stopped by animation_speed), every model where it is now
         if let Some(prev) = anim_frame.replace(Instant::now()) {
             anim_clock += prev.elapsed().as_secs_f64() * f64::from(cfg().animation_speed);
@@ -2694,13 +2709,36 @@ fn main() {
                         scale *= k;
                     }
                 }
-                (m.pinned || m.scenery, solid::Item {
+                let mut light = light_of(&models3d, m);
+                let mut halo = None;
+                if let (scene::Light::Star, Some(e)) = (&m.light, eye_at) {
+                    // seen along the way from the eyes to its middle; its halo a shell this many times as big
+                    let v = normalized(sub(pose.position, e));
+                    light = [v.x, v.y, v.z, 3.0];
+                    let k = HALO_SIZE;
+                    halo = Some(solid::Item {
+                        mesh: &m.mesh,
+                        matrix: solid::model_matrix(pose, scale * k, m.centre),
+                        turn: pose.orientation,
+                        light: [v.x * k, v.y * k, v.z * k, 4.0],
+                        extra: {
+                            let r = scale * (m.max[0] - m.min[0]).max(1e-9) * 0.5;
+                            let d = sub(pose.position, e);
+                            (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() / r
+                        },
+                    });
+                }
+                let back = m.pinned || m.scenery;
+                std::iter::once((back, solid::Item {
                     mesh: &m.mesh,
                     matrix: solid::model_matrix(pose, scale, m.centre),
                     turn: pose.orientation,
-                    light: light_of(&models3d, m),
-                })
+                    light,
+                    extra: 0.0,
+                }))
+                .chain(halo.map(|h| (back, h)))
             })
+            .flatten()
             .partition(|(pinned, _)| !*pinned);
         // the pinned ones (decorations) under the panels, the others with the controllers over them
         let items: Vec<solid::Item<'_>> = items.into_iter().map(|i| i.1).collect();

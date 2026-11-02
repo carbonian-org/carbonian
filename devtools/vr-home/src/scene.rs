@@ -25,7 +25,8 @@
 //! `scenery`: only scenery (a ground, a planet far off): the mouse, the hands, A, the middle button and Super leave it
 //! alone, and it is drawn behind the panels (as a pinned one is).
 //!
-//! And how a model looks: `name NAME` (for `around` and `sunlit`), `glow` (not lit: its colours as they are, a sun),
+//! And how a model looks: `name NAME` (for `around` and `sunlit`), `glow` (not lit: its colours as they are), `star` (a sun: white-hot
+//! in the middle, orange and darker to the limb, an orange halo),
 //! `sunlit NAME [from X Y Z]` (lit by the model called NAME only, the far side dark; `from`: as if NAME were as far as
 //! the stars, in the direction it is seen from that point: the Moon's phases seen from the Earth).
 
@@ -405,6 +406,8 @@ pub enum Light {
     #[default]
     Room,
     Glow,
+    /// A star: it glows, white-hot in the middle, orange and darker to the limb, a halo around it.
+    Star,
     Sun(String, Option<[f32; 3]>),
 }
 
@@ -485,6 +488,7 @@ pub fn load() -> Vec<Placed> {
             match w[i].as_str() {
                 "pin" => p.pinned = true,
                 "glow" => p.light = Light::Glow,
+                "star" => p.light = Light::Star,
                 "scenery" => p.scenery = true,
                 "name" if i + 1 < w.len() => {
                     p.name = Some(w[i + 1].clone());
@@ -555,6 +559,7 @@ pub fn text(models: &[Placed]) -> String {
             match &m.light {
                 Light::Room => String::new(),
                 Light::Glow => " glow".into(),
+                Light::Star => " star".into(),
                 Light::Sun(n, None) => format!(" sunlit {n}"),
                 Light::Sun(n, Some(f)) => format!(" sunlit {n} from {} {} {}", f[0], f[1], f[2]),
             },
