@@ -3,9 +3,12 @@ name = "carbonian-widget"
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Carbonian's widgets (about, calendar, glance, nowplaying, todo, weather): one small binary, asleep while their panel is hidden"
+description = "Carbonian's widgets (about, calendar, glance, nowplaying, todo, weather) and quick settings: a small binary each, asleep while their panel is hidden"
 license = "GPL-3.0-or-later"
 publish = false
+
+[lib]
+name = "carbonian_widget"
 
 [dependencies]
 libc = "0.2"
@@ -22,3 +25,6 @@ cast_sign_loss = "allow"
 cast_precision_loss = "allow"
 many_single_char_names = "allow"
 similar_names = "allow"
+# a library only for its own binaries
+must_use_candidate = "allow"
+missing_panics_doc = "allow"

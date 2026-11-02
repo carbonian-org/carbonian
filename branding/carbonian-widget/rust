@@ -1,3 +1,11 @@
-# carbonian-widget is built from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust")
+# carbonian-widget is built from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust"): a binary a
+# program (not one multi-call binary), all of them from devtools/widget
 source devtools/widget
+bin carbonian-widget-about
+bin carbonian-widget-calendar
+bin carbonian-widget-glance
+bin carbonian-widget-nowplaying
+bin carbonian-widget-todo
+bin carbonian-widget-weather
+bin carbonian-quick-settings
 test {} --version

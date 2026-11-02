@@ -19,7 +19,9 @@
 #                          reaches the network; the build itself stays offline). The toolchain is the
 #                          one branding/<package>/rust-toolchain.toml pins (it replaces upstream's).
 #                          The vendored tree is a cache: a fresh factory makes it again from the pins.
-#     bin     <name>       optional: the binary, when it is not the cargo package's name (skim: sk)
+#     bin     <name>       optional: the binary, when it is not the cargo package's name (skim: sk); several lines,
+#                          several binaries of one package (carbonian-widget: a program each, not one multi-call
+#                          binary), each built, tested ({} each in turn), checked and put in /usr/bin
 #     profile <name>       optional: the cargo profile (default release; the workspace's Cargo.toml has them,
 #                          e.g. release-unwind for a program that catches its panics)
 #     install <path> <dest> [<mode>]   optional, any number: a file of the source into the .deb (dest
@@ -91,39 +93,46 @@ TV=$(echo $T | tr 'a-z-' 'A-Z_')
 FLAGS=$(rust_flags $A); [ -z "$FLAGS" ] || eval "export CARGO_TARGET_${TV}_RUSTFLAGS=\"\$FLAGS\""
 W=$BUILD_ROOT/work-rust/$P; mkdir -p $W $BUILD_ROOT/logs
 LOG=$BUILD_ROOT/logs/rust-$P-$PORT.log
-NAME=$(conf bin)
-[ -n "$NAME" ] || NAME=$(awk -F'"' '/^\[package\]/{f=1} f && /^name[[:space:]]*=/{print $2; exit}' $SRC/Cargo.toml)
-BIN=$W/$T/$PROF/$NAME
+NAMES=$(sed -n 's/^bin[[:space:]]\{1,\}//p' $D/$P/rust)
+[ -n "$NAMES" ] || NAMES=$(awk -F'"' '/^\[package\]/{f=1} f && /^name[[:space:]]*=/{print $2; exit}' $SRC/Cargo.toml)
+BINFLAGS=$(for n in $NAMES; do printf ' --bin %s' $n; done)
 echo "== $(date -Is) $P $V for $PORT ($T $FLAGS)" > $LOG
 # cd: rustup takes the toolchain from the source's rust-toolchain.toml
 # the crates the lock pins, for this target only, into the factory's cargo cache (a fetched source: already vendored)
 (cd $SRC && cargo fetch --locked --target $T) >> $LOG 2>&1 || die "$P: cargo fetch for $T failed ($LOG)"
-(cd $SRC && cargo build --profile $PROF --locked --offline --target $T --target-dir $W --bin $NAME) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
+(cd $SRC && cargo build --profile $PROF --locked --offline --target $T --target-dir $W $BINFLAGS) >> $LOG 2>&1 || die "$P: cargo build for $T failed ($LOG)"
 
-if [ -n "$TEST" ]; then
+for NAME in $NAMES; do
+	BIN=$W/$T/$PROF/$NAME
+	[ -n "$TEST" ] || break
 	run=$BIN
 	if [ "$A" != "$(dpkg --print-architecture)" ]; then
 		case $A in armhf) q=arm ;; arm64) q=aarch64 ;; *) q=$A ;; esac
-		run=$W/run-$T
+		run=$W/run-$T-$NAME
 		printf '#!/bin/sh\nexec qemu-%s -L /usr/%s %s "$@"\n' $q $CROSS $BIN > $run; chmod +x $run
 	fi
 	cmd=$(printf '%s\n' "$TEST" | sed "s|{}|$run|g")
 	echo "== test: $cmd" >> $LOG
 	(cd $SRC && eval "$cmd") >> $LOG 2>&1 || die "$P: the test failed for $PORT ($LOG)"
-fi
-
-# the runtime dependencies, from the binary itself
-for l in $(readelf -d $BIN | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
-	case $l in libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*|libgcc_s.so.*) ;;
-	*) die "$P: $BIN needs $l: add its package to rust-deb.sh's dependencies" ;; esac
 done
-glibc=$(readelf -V $BIN | grep -o 'GLIBC_[0-9.]*[0-9]' | sed 's/GLIBC_//' | sort -uV | tail -1)
+
+# the runtime dependencies, from the binaries themselves (the newest glibc any of them asks for)
+glibc=; gcc=
+for NAME in $NAMES; do
+	BIN=$W/$T/$PROF/$NAME
+	for l in $(readelf -d $BIN | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+		case $l in libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*|libgcc_s.so.*) ;;
+		*) die "$P: $BIN needs $l: add its package to rust-deb.sh's dependencies" ;; esac
+	done
+	glibc=$( (echo $glibc; readelf -V $BIN | grep -o 'GLIBC_[0-9.]*[0-9]' | sed 's/GLIBC_//') | sort -uV | tail -1)
+	readelf -d $BIN | grep -q 'NEEDED.*\[libgcc_s' && gcc=yes
+done
 dep="libc6 (>= ${glibc:-2.34})"
-readelf -d $BIN | grep -q 'NEEDED.*\[libgcc_s' && dep="$dep, libgcc-s1"
+[ -z "$gcc" ] || dep="$dep, libgcc-s1"
 
 root=$(mktemp -d); chmod 755 $root
 cp -a $D/$P/. $root/; rm -f $root/rust $root/rust-toolchain.toml
-install -D -m755 $BIN $root/usr/bin/$NAME
+for NAME in $NAMES; do install -D -m755 $W/$T/$PROF/$NAME $root/usr/bin/$NAME; done
 [ -f $SRC/README.md ] && install -D -m644 $SRC/README.md $root/usr/share/doc/$P/README.md
 sed -n 's/^install[[:space:]]\{1,\}//p' $D/$P/rust | while read -r from to mode; do
 	[ -f "$SRC/$from" ] || die "$P: install: no $from in the source"

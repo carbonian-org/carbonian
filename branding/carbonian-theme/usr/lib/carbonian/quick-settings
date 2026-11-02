@@ -1,3 +1,3 @@
 #!/bin/sh
-# Carbonian quick settings: now in Rust (carbonian-widget quick); carbonian-quick runs this path in its tmux session.
-exec carbonian-widget quick "$@"
+# Carbonian quick settings: now in Rust (carbonian-quick-settings); this path stays for what names it.
+exec carbonian-quick-settings "$@"
