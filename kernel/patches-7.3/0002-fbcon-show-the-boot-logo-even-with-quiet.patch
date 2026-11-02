@@ -1,0 +1,15 @@
+diff --git a/drivers/video/fbdev/core/fbcon.c b/drivers/video/fbdev/core/fbcon.c
+index a7476d250..9b10d5333 100644
+--- a/drivers/video/fbdev/core/fbcon.c
++++ b/drivers/video/fbdev/core/fbcon.c
+@@ -1122,9 +1122,7 @@ static void fbcon_init(struct vc_data *vc, bool init)
+ 
+ 	info = fbcon_info_from_console(vc->vc_num);
+ 
+-	if (logo_shown < 0 && console_loglevel <= CONSOLE_LOGLEVEL_QUIET &&
+-	    !fullscreen_logo_enabled)
+-		logo_shown = FBCON_LOGO_DONTSHOW;
++	/* Carbonian: keep the boot logo with "quiet"; it is the only thing on screen then. */
+ 
+ 	if (vc != svc || logo_shown == FBCON_LOGO_DONTSHOW ||
+ 	    (info->fix.type == FB_TYPE_TEXT))
