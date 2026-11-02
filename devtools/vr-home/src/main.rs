@@ -2829,8 +2829,10 @@ fn main() {
             .flatten()
             .partition(|(pinned, _)| !*pinned);
         // the pinned ones (decorations) under the panels, the others with the controllers over them
-        let items: Vec<solid::Item<'_>> = items.into_iter().map(|i| i.1).collect();
-        let back_items: Vec<solid::Item<'_>> = back_items.into_iter().map(|i| i.1).collect();
+        // a video around the head: the controllers only (no models, no scene)
+        let around = video_shown && video.as_ref().and_then(|v| v.mode).is_some_and(|m| m.immersive());
+        let items: Vec<solid::Item<'_>> = items.into_iter().filter(|_| !around).map(|i| i.1).collect();
+        let back_items: Vec<solid::Item<'_>> = back_items.into_iter().filter(|_| !around).map(|i| i.1).collect();
         let mut back_views: Vec<xr::CompositionLayerProjectionView<xr::Vulkan>> = Vec::new();
         if let (true, Some(sd)) =
             (state.should_render && focused && !locked && (!grips.is_empty() || !items.is_empty() || !back_items.is_empty()), solid.as_mut())
@@ -3117,6 +3119,10 @@ fn main() {
         }
         refs.extend(video_eq.iter().map(|l| &**l));
         refs.extend(video_cyl.iter().map(|l| &**l));
+        // the controllers over a video around the head (while in hand: still for a while, they go)
+        if let (true, Some(p)) = (immersive_now, projection.as_ref()) {
+            refs.push(p);
+        }
         // the progress bar, a moment after a control and while paused
         let mut osd_layer = None;
         if let (Some(v), Some(sc), Some(c), true) = (video.as_ref(), osd_sc.as_mut(), colours, video_shown && state.should_render && focused) {
