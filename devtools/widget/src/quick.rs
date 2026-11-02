@@ -8,6 +8,7 @@
 
 use crate::common::{have, read_keys, run, run_opt, size, unblock_for, Cbreak, Painter, Panel};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
@@ -82,7 +83,7 @@ impl Screen {
                             s += ";7";
                         }
                         if let Some(f) = a.fg {
-                            s += &if f < 8 { format!(";{}", 30 + f) } else { format!(";{}", 90 + f - 8) };
+                            let _ = write!(s, ";{}", if f < 8 { 30 + f } else { 90 + f - 8 });
                         }
                         s += "m";
                         cur = a;
@@ -150,6 +151,7 @@ struct St {
     current: String,
 }
 
+#[allow(clippy::unnecessary_wraps)] // the readers answer Option: none is "unavailable"
 fn st(on: bool, detail: impl Into<String>) -> Option<St> {
     Some(St { on, detail: detail.into(), ..St::default() })
 }
@@ -171,11 +173,10 @@ struct Slow {
 
 impl Slow {
     fn get(&mut self, key: &str, secs: u64, f: impl FnOnce() -> Option<String>) -> Option<String> {
-        if let Some((t, v)) = self.cache.get(key) {
-            if t.elapsed() <= Duration::from_secs(secs) {
+        if let Some((t, v)) = self.cache.get(key)
+            && t.elapsed() <= Duration::from_secs(secs) {
                 return v.clone();
             }
-        }
         let v = f();
         self.cache.insert(key.into(), (Instant::now(), v.clone()));
         v
@@ -195,7 +196,7 @@ fn wifi(slow: &mut Slow) -> Option<St> {
     // the radio and the link from /sys (no process); the connection's name is nmcli's, asked again only when the link
     // changes or every 30 s: the device's state, not the networks in range (empty for a moment whenever a scan runs)
     let soft = rfkill_soft(Some("wlan"));
-    let enabled = !(!soft.is_empty() && soft.iter().all(|&b| b));
+    let enabled = soft.is_empty() || !soft.iter().all(|&b| b);
     let links: Vec<Option<String>> = glob("/sys/class/net", "wl").iter().map(|d| sysfs(&format!("{d}/operstate"))).collect();
     let ask = || run_opt("nmcli", &["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 3, None);
     let has = |s: &str| links.iter().any(|l| l.as_deref() == Some(s));
@@ -214,11 +215,10 @@ fn wifi(slow: &mut Slow) -> Option<St> {
     };
     let Some(dev) = dev else {
         // NetworkManager busy or slow: what was known a moment ago
-        if let Some((t, v)) = &slow.wifi_last {
-            if t.elapsed() < Duration::from_secs(10) {
+        if let Some((t, v)) = &slow.wifi_last
+            && t.elapsed() < Duration::from_secs(10) {
                 return Some(v.clone());
             }
-        }
         return st(enabled, "");
     };
     let mut detail = if enabled { "not connected".to_string() } else { String::new() };
@@ -237,13 +237,11 @@ fn wifi(slow: &mut Slow) -> Option<St> {
     let res = St { on: enabled, detail: detail.clone(), ..St::default() };
     if enabled && !matches!(detail.as_str(), "not connected" | "connecting\u{2026}" | "") {
         slow.wifi_last = Some((Instant::now(), res.clone()));
-    } else if enabled && detail == "not connected" {
-        if let Some((t, v)) = &slow.wifi_last {
-            if t.elapsed() < Duration::from_secs(4) {
+    } else if enabled && detail == "not connected"
+        && let Some((t, v)) = &slow.wifi_last
+            && t.elapsed() < Duration::from_secs(4) {
                 return Some(v.clone()); // a drop shorter than a few seconds is not shown as one
             }
-        }
-    }
     Some(res)
 }
 
@@ -256,7 +254,7 @@ fn bluetooth() -> Option<St> {
         return st(false, "no adapter");
     }
     let dev = run("bluetoothctl", &["devices", "Connected"], 2, None);
-    let name = dev.lines().filter_map(|l| l.splitn(3, ' ').nth(2)).next().unwrap_or("");
+    let name = dev.lines().find_map(|l| l.splitn(3, ' ').nth(2)).unwrap_or("");
     st(out.contains("Powered: yes"), name)
 }
 
@@ -297,11 +295,10 @@ fn dgpu() -> Option<St> {
             }
         }
     }
-    if let Some(w) = std::fs::read_to_string(config("dgpu")).ok().and_then(|s| s.split_whitespace().next().map(String::from)) {
-        if DGPU_MODES.contains(&w.as_str()) {
+    if let Some(w) = std::fs::read_to_string(config("dgpu")).ok().and_then(|s| s.split_whitespace().next().map(String::from))
+        && DGPU_MODES.contains(&w.as_str()) {
             mode = w;
         }
-    }
     let detail = match mode.as_str() { "auto" => "with performance", "always" => "always", _ => "never" };
     Some(St { on: mode != "never", detail: detail.into(), current: mode, ..St::default() })
 }
@@ -347,15 +344,14 @@ fn palette() -> Option<St> {
     let label = |n: &str| {
         let mut l = format!("{}{}", n[..1].to_uppercase(), &n[1..]);
         for line in sysfs(&found[n]).unwrap_or_default().lines() {
-            if line.starts_with("label") {
-                if let Some((_, v)) = line.split_once('=') {
+            if line.starts_with("label")
+                && let Some((_, v)) = line.split_once('=') {
                     let v = v.trim().trim_matches(['"', '\'']);
                     if !v.is_empty() {
                         l = v.to_string();
                     }
                     break;
                 }
-            }
         }
         l
     };
@@ -387,7 +383,7 @@ fn hints() -> Option<St> {
     st(on, if on { "on Super" } else { "off" })
 }
 
-/// udev marks touchpads ID_INPUT_TOUCHPAD; unreadable data does not hide the tile.
+/// udev marks touchpads `ID_INPUT_TOUCHPAD`; unreadable data does not hide the tile.
 fn has_touchpad() -> bool {
     let files = glob("/run/udev/data", "c13:");
     if files.is_empty() && std::fs::read_dir("/run/udev/data").is_err() {
@@ -578,6 +574,7 @@ impl Quick {
         self.tiles.len() + SLIDERS.len() + ACTIONS.len()
     }
 
+    #[allow(clippy::too_many_lines)] // the panel's one frame, top to bottom, as the Python one read
     fn draw(&mut self, full: bool) {
         let (w, h) = size((64, 32));
         let mut s = Screen::new(w, h);
