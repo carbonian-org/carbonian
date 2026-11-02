@@ -1,0 +1,5 @@
+# carbonian-vr carries the VR home (carbonian-vr-home, and carbonian-view3d: the same binary, another entry), built
+# from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust")
+source devtools/vr-home
+bin carbonian-vr-home
+test {} --version

@@ -656,6 +656,10 @@ fn mark_quad<'a>(
 fn main() {
     // another entry: a 3D file in a window on the desktop (window.rs), the home's own solids drawing it
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == "--version") {
+        println!("carbonian-vr-home {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let called_view = args.first().and_then(|a| std::path::Path::new(a).file_name()).is_some_and(|n| n == "carbonian-view3d");
     let view_at = args.iter().position(|a| a == "--view");
     if called_view || view_at.is_some() {

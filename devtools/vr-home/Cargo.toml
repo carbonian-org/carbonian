@@ -15,9 +15,9 @@ libc = "0.2"
 # the textures of 3D models (pure Rust)
 png = "0.18"
 zune-jpeg = "0.5"
-# carbonian-view3d: the same solids in a Wayland window (libwayland-client at run time)
+# carbonian-view3d: the same solids in a Wayland window (libwayland-client opened at run time, not linked)
 wayland-client = "0.31"
-wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [lints.clippy]

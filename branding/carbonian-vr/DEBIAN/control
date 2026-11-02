@@ -1,9 +1,9 @@
 Package: carbonian-vr
-Version: 13.0+carbonian9
+Version: 13.0+carbonian10
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
-Depends: xr-hardware
-Recommends: carbonian-shell (>= 0.24.73)
+Depends: xr-hardware, libvulkan1, libopenxr-loader1, libwayland-client0
+Recommends: carbonian-shell (>= 0.24.79), monado-service (>= 25.1.0~), libmpv2
 Section: utils
 Priority: optional
 Description: Carbonian's VR: the headset, the XR runtime and their settings
@@ -13,3 +13,9 @@ Description: Carbonian's VR: the headset, the XR runtime and their settings
  carbonian-shell leases its connector to the runtime (wp-drm-lease-v1), which drives it
  directly while the desktop goes on on the other screens. xr-hardware gives the seat's
  user the headsets' USB devices. Tried on an Oculus Rift CV1, with Monado.
+ .
+ It carries the VR home, carbonian-vr-home: carbonian-shell's terminal, areas and windows as
+ panels in the headset, videos (180, 360, cinema), figures from the notebook, 3D models and a
+ scene of them (textures, animations, a sun's light), drawn with Vulkan into OpenXR layers
+ (the Vulkan and OpenXR loaders, libwayland-client and libmpv are opened at run time). The
+ same binary as carbonian-view3d draws a 3D file in a window on the desktop.
