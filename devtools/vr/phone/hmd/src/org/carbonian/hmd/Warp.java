@@ -35,6 +35,8 @@ public class Warp implements GLSurfaceView.Renderer {
     static final double FL = 50.8, FR = 39.2, FV = 42.7;
     // live settings (phone-ctl): the lens and the picture
     volatile float k1, k2, fs, lens = 0.225f, voff = 0f, aspect = 1f, bright = 1f, gamma = 1f;
+    // a cheap holder never centres the lenses on the screen: both eyes together, each alone, the roll; the border and the wrap
+    volatile float shiftx, shifty, lensl, lensr, voffl, voffr, rot, crop, maskr, soft = 0.1f, wrap;
     volatile boolean warp = true;
 
     Warp(Main m) {
@@ -48,12 +50,20 @@ public class Warp implements GLSurfaceView.Renderer {
         "#extension GL_OES_EGL_image_external : require\n" +
         "precision highp float;\n" +
         "uniform samplerExternalOES tex; uniform mat3 rd; uniform mat4 tm; uniform vec2 res;\n" +
-        "uniform float k1, k2, fs, warp, lens, voff, aspect, bright, gamma; uniform vec4 fovL, fovR;\n" +
+        "uniform float k1, k2, fs, warp, lens, voff, aspect, bright, gamma, shiftx, shifty, lensl, lensr, voffl, voffr, rot, crop, maskr, soft, wrap;\n" +
+        "uniform vec4 fovL, fovR;\n" +
         "void main() {\n" +
         "  vec2 fc = gl_FragCoord.xy;\n" +
         "  float eye = step(res.x * 0.5, fc.x);\n" +
-        "  vec2 c = vec2(res.x * (0.5 + (eye < 0.5 ? -lens : lens)), res.y * (0.5 + voff));\n" +
+        "  vec2 c = vec2(res.x * (0.5 + (eye < 0.5 ? -lens + lensl : lens + lensr) + shiftx), res.y * (0.5 + voff + shifty + (eye < 0.5 ? voffl : voffr)));\n" +
+        "  vec2 vc = vec2(res.x * (eye < 0.5 ? 0.25 : 0.75), res.y * 0.5);\n" +
+        "  vec2 q = (fc - vc) / (res.y * 0.5);\n" +
+        "  vec2 e = vec2((fc.x - vc.x) / (res.x * 0.25), (fc.y - vc.y) / (res.y * 0.5));\n" +
+        "  if (abs(e.x) > 1.0 - crop || abs(e.y) > 1.0 - crop) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
+        "  float edge = maskr > 0.0 ? 1.0 - smoothstep(maskr - soft, maskr, length(q)) : 1.0;\n" +
         "  vec2 p = (fc - c) / (res.y * 0.5);\n" +
+        "  float cr = cos(rot), sr = sin(rot);\n" +
+        "  p = vec2(cr * p.x - sr * p.y, sr * p.x + cr * p.y);\n" +
         "  float r2 = dot(p, p);\n" +
         "  float s = 1.0 + k1 * r2 + k2 * r2 * r2;\n" +
         "  vec3 d = vec3(p.x * s * fs, p.y * s * fs * aspect, -1.0);\n" +
@@ -63,13 +73,18 @@ public class Warp implements GLSurfaceView.Renderer {
         "  vec2 t = df.xy / -df.z;\n" +
         "  float u = (t.x - fov.x) / (fov.y - fov.x);\n" +
         "  float v = (t.y - fov.z) / (fov.w - fov.z);\n" +
-        "  if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
+        "  if (wrap < 0.5) {\n" +
+        "    if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
+        "  } else if (wrap < 1.5) { u = clamp(u, 0.0, 1.0); v = clamp(v, 0.0, 1.0); }\n" +
+        "  else if (wrap < 2.5) { u = 1.0 - abs(1.0 - mod(u, 2.0)); v = 1.0 - abs(1.0 - mod(v, 2.0)); }\n" +
+        "  else { u = fract(u); v = fract(v); }\n" +
         "  vec2 uv = (tm * vec4(eye * 0.5 + u * 0.5, v, 0.0, 1.0)).xy;\n" +
         "  vec3 col = texture2D(tex, uv).rgb * bright;\n" +
-        "  gl_FragColor = vec4(pow(col, vec3(1.0 / gamma)), 1.0);\n" +
+        "  gl_FragColor = vec4(pow(col, vec3(1.0 / gamma)) * edge, 1.0);\n" +
         "}\n";
 
-    static final String[] KEYS = {"k1", "k2", "fs", "lens", "voff", "aspect", "bright", "gamma", "warp"};
+    static final String[] KEYS = {"k1", "k2", "fs", "lens", "voff", "aspect", "bright", "gamma", "warp",
+        "shiftx", "shifty", "lensl", "lensr", "voffl", "voffr", "rot", "crop", "maskr", "soft", "wrap"};
 
     String get(String key) {
         switch (key) {
@@ -82,6 +97,17 @@ public class Warp implements GLSurfaceView.Renderer {
             case "bright": return "" + bright;
             case "gamma": return "" + gamma;
             case "warp": return warp ? "1" : "0";
+            case "shiftx": return "" + shiftx;
+            case "shifty": return "" + shifty;
+            case "lensl": return "" + lensl;
+            case "lensr": return "" + lensr;
+            case "voffl": return "" + voffl;
+            case "voffr": return "" + voffr;
+            case "rot": return "" + rot;     // degrees
+            case "crop": return "" + crop;
+            case "maskr": return "" + maskr;
+            case "soft": return "" + soft;
+            case "wrap": return "" + (int) wrap;
             default: return null;
         }
     }
@@ -98,6 +124,17 @@ public class Warp implements GLSurfaceView.Renderer {
             case "bright": bright = Math.max(0f, v); break;
             case "gamma": gamma = Math.max(0.2f, v); break;
             case "warp": warp = v > 0.5f; break;
+            case "shiftx": shiftx = v; break;
+            case "shifty": shifty = v; break;
+            case "lensl": lensl = v; break;
+            case "lensr": lensr = v; break;
+            case "voffl": voffl = v; break;
+            case "voffr": voffr = v; break;
+            case "rot": rot = v; break;
+            case "crop": crop = Math.max(0f, Math.min(0.9f, v)); break;
+            case "maskr": maskr = Math.max(0f, v); break;
+            case "soft": soft = Math.max(0.001f, v); break;
+            case "wrap": wrap = Math.max(0f, Math.min(3f, Math.round(v))); break;
             default: return false;
         }
         return true;
@@ -202,6 +239,17 @@ public class Warp implements GLSurfaceView.Renderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "aspect"), aspect);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "bright"), bright);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "gamma"), gamma);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "shiftx"), shiftx);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "shifty"), shifty);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "lensl"), lensl);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "lensr"), lensr);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "voffl"), voffl);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "voffr"), voffr);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "rot"), (float) Math.toRadians(rot));
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "crop"), crop);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "maskr"), maskr);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "soft"), soft);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "wrap"), wrap);
         double tl = Math.tan(Math.toRadians(FL)), tr = Math.tan(Math.toRadians(FR)), tv = Math.tan(Math.toRadians(FV));
         GLES20.glUniform4f(GLES20.glGetUniformLocation(prog, "fovL"), (float) -tl, (float) tr, (float) -tv, (float) tv);
         GLES20.glUniform4f(GLES20.glGetUniformLocation(prog, "fovR"), (float) -tr, (float) tl, (float) -tv, (float) tv);

@@ -16,6 +16,13 @@ Settings (the lens and the picture, as the app draws them):
     aspect    stretch the picture vertically
     bright    brightness, a multiplier     gamma     the tone curve
     warp      1: timewarp on, 0: off (the picture as it was drawn)
+    shiftx shifty   both pictures together, in screens' widths/heights (a holder that is not centred on the screen)
+    lensl lensr     each eye's lens centre alone, in screens' widths (added to lens)
+    voffl voffr     each eye's lens height alone, in screens' heights (added to voff)
+    rot       roll of the pictures, degrees
+    crop      cut this share off each eye's edges (an eye must not see the other's picture)
+    maskr soft      a round mask round each eye: radius in half-heights (0: off), and how soft its edge is
+    wrap      beyond the picture: 0 black, 1 stretch the edge, 2 mirror, 3 repeat
 phone.conf is `KEY VALUE` per line, # for comments.
 """
 import argparse
@@ -27,8 +34,12 @@ import sys
 import termios
 import tty
 
-DEFAULT = {'k1': 0.20, 'k2': 0.10, 'fs': 0.75, 'lens': 0.225, 'voff': 0.0, 'aspect': 1.0, 'bright': 1.0, 'gamma': 1.0, 'warp': 1.0}
-STEP = {'k1': 0.01, 'k2': 0.01, 'fs': 0.01, 'lens': 0.005, 'voff': 0.005, 'aspect': 0.01, 'bright': 0.02, 'gamma': 0.02, 'warp': 1.0}
+DEFAULT = {'k1': 0.20, 'k2': 0.10, 'fs': 0.75, 'lens': 0.225, 'voff': 0.0, 'aspect': 1.0, 'bright': 1.0, 'gamma': 1.0, 'warp': 1.0,
+           'shiftx': 0.0, 'shifty': 0.0, 'lensl': 0.0, 'lensr': 0.0, 'voffl': 0.0, 'voffr': 0.0, 'rot': 0.0,
+           'crop': 0.0, 'maskr': 0.0, 'soft': 0.1, 'wrap': 0.0}
+STEP = {'k1': 0.01, 'k2': 0.01, 'fs': 0.01, 'lens': 0.005, 'voff': 0.005, 'aspect': 0.01, 'bright': 0.02, 'gamma': 0.02, 'warp': 1.0,
+        'shiftx': 0.002, 'shifty': 0.002, 'lensl': 0.002, 'lensr': 0.002, 'voffl': 0.002, 'voffr': 0.002, 'rot': 0.1,
+        'crop': 0.005, 'maskr': 0.02, 'soft': 0.02, 'wrap': 1.0}
 
 
 def find_phone():
