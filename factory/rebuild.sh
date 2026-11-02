@@ -128,10 +128,13 @@ disk() {
 	if grep -qF "$line" /etc/fstab; then ok "fstab: $line"
 	elif [ "$HOST_KIND" = native ] && [ -z "$DISK" ] && grep -q " $B " /etc/fstab; then ok "fstab: $(grep " $B " /etc/fstab | head -1) (this host's own disk)"
 	elif grep -q " $B " /etc/fstab; then bad "fstab names another disk for $B than host/fstab.srv-build (a new disk: --disk DEV)"
+	elif [ "$HOST_KIND" = native ] && [ -z "$DISK" ] && [ -d "$B" ] && [ "$(stat -c %d "$B")" = "$(stat -c %d /)" ]; then
+		ROOTFS=1; ok "$B is a directory on the root filesystem (no disk of its own: $(df -h --output=avail / | tail -1 | tr -d ' ') free)"
 	elif [ "$HOST_KIND" = native ] && [ -z "$DISK" ]; then manual "no fstab line for $B: format a disk (sudo mkfs.ext4 -L carbonian-build DEV), then rebuild.sh --disk DEV"
 	else miss "fstab line for $B"
 		fix "fstab line" sh -c "sudo mkdir -p $B && echo '$line' | sudo tee -a /etc/fstab >/dev/null"; fi
-	if mountpoint -q $B; then ok "$B mounted ($(df -h --output=size,avail $B | tail -1 | tr -s ' '))"
+	if [ "${ROOTFS:-0}" = 1 ]; then :
+	elif mountpoint -q $B; then ok "$B mounted ($(df -h --output=size,avail $B | tail -1 | tr -s ' '))"
 	else
 		if [ "$HOST_KIND" = native ]; then
 			manual "$B is not mounted: sudo mount $B (its fstab line; a new disk: mkfs.ext4, then --disk DEV)"
@@ -306,6 +309,7 @@ chroots() {
 rust_toolchains() {
 	section "Rust (rustup: the pinned toolchains, a target per port)"
 	local ru=${CARGO_HOME:-$HOME/.cargo}/bin/rustup pin have t miss targets
+	[ -x "$ru" ] || ru=$(command -v rustup || echo "$ru")   # Debian's rustup package: /usr/bin/rustup
 	if [ -x "$ru" ]; then ok "rustup $("$ru" --version 2>/dev/null | awk '{print $2}')"
 	else miss "rustup ($ru)"
 		fix "rustup" sh -c 'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none --no-modify-path' || return 0
@@ -435,7 +439,7 @@ windows() {
 echo "rebuild.sh $([ $CHECK = 1 ] && echo --check || echo make) at $(date -Is); contents from $R, links into $SRC"
 os; packages; system; disk; clones; layout; services; chroots; rust_toolchains; archive; access
 if [ "$HOST_KIND" = native ]; then timers; else windows; fi
-if [ $CHECK = 0 ] && mountpoint -q $B && [ -x "$R/factory/doctor.sh" ]; then
+if [ $CHECK = 0 ] && build_root_ready && [ -x "$R/factory/doctor.sh" ]; then
 	section "doctor"; "$R/factory/doctor.sh" || true
 fi
 printf '\n%s\n' "$([ $nd = 0 ] && echo "rebuild.sh: everything as expected" || echo "rebuild.sh: $nd item(s) DIFF, MISSING or MANUAL")"

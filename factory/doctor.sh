@@ -111,7 +111,7 @@ check_clones() {
 check_disk() {
 	skipped disk && return
 	local free
-	if ! mountpoint -q $B; then
+	if ! build_root_ready; then
 		if [ "$HOST_KIND" = native ]; then bad disk "$B is not mounted (sudo mount $B)"
 		else bad disk "$B is not mounted (Start-ScheduledTask 'WSL build disk')"; fi
 		return
@@ -167,6 +167,7 @@ check_synclog() {
 check_rust() {
 	skipped rust && return
 	local ru=${CARGO_HOME:-$HOME/.cargo}/bin/rustup pin have t miss='' targets
+	[ -x "$ru" ] || ru=$(command -v rustup || echo "$ru")   # Debian's rustup package: /usr/bin/rustup
 	[ -x "$ru" ] || { bad rust "no rustup ($ru): factory/rebuild.sh installs it"; return; }
 	targets=$(for a in $(port_table | awk '{print $3}' | sort -u); do rust_target "$a"; done)
 	for pin in $(rust_pins "$CARBONIAN_SRC/carbonian"); do

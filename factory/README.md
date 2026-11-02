@@ -175,7 +175,9 @@ What changes with `HOST_KIND=native`:
 
 - **The disk** is an fstab line: `rebuild.sh --disk /dev/sdX` after `sudo mkfs.ext4 -L
   carbonian-build /dev/sdX` (any existing fstab line for `/srv/build` is accepted as this host's own
-  disk). No VHDX, no `mount-build.ps1`.
+  disk). No VHDX, no `mount-build.ps1`. Or no disk of its own: a `BUILD_ROOT` directory on the root
+  filesystem that holds the archive (`carbonian/repo`) is accepted as is (`build_root_ready` in host.sh;
+  PC Carbonian since 02/11).
 - **The schedule** is systemd instead of Windows tasks: `host/carbonian-factory-sync.timer` (every
   10 min, runs `/srv/build/sync.sh` as `FACTORY_USER` in a login shell) and
   `host/carbonian-kernel-follow.timer` (daily 04:30, `follow.sh`; `Persistent`, so a missed run

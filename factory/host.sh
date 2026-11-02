@@ -31,6 +31,12 @@ FACTORY_USER=${FACTORY_USER:-$(id -un)}             # who runs the builds (User=
 # the clone URL of a carbonian-org repository; every %s becomes the repository's name (e.g.
 # git@github.com:carbonian-org/%s.git, or one ssh alias per deploy key: git@gh-%s:carbonian-org/%s.git)
 CARBONIAN_GIT=${CARBONIAN_GIT:-https://github.com/carbonian-org/%s.git}
+# build_root_ready: the build disk is there. On WSL it must be mounted (the VHDX); on native it may
+# also be a plain directory on the root filesystem (a host with no disk of its own for the factory).
+build_root_ready() {
+	mountpoint -q "$BUILD_ROOT" && return 0
+	[ "$HOST_KIND" = native ] && [ -d "$BUILD_ROOT/carbonian/repo" ] && [ "$(stat -c %d "$BUILD_ROOT")" = "$(stat -c %d /)" ]
+}
 carbonian_git_url() { printf '%s\n' "${CARBONIAN_GIT//%s/$1}"; }
 export CARBONIAN_BUILD_ROOT=$BUILD_ROOT   # for sbuildrc (perl), read by every sbuild a script runs
 case $HOST_KIND in wsl|native) ;; *) echo "factory/host.sh: HOST_KIND=$HOST_KIND (want wsl or native); using wsl" >&2; HOST_KIND=wsl ;; esac
