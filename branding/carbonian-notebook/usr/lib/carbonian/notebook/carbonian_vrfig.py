@@ -11,6 +11,7 @@ the figure and draws each new view.
     python3 -c 'import carbonian_vrfig as v; v.show(fig)'                   from matplotlib (carbonian_mplsixel does it)
     python3 -c 'import carbonian_vrfig as v; v.model(fig)'                  a 3D figure as an object in the space
     python3 -c 'import carbonian_vrfig as v; v.view3d(fig)'                 the same in a window on the desktop (no headset)
+    carbonian_vrfig.embed(fig)                                              the same in a notebook's cell (WebGL)
 
 --key: the colour that becomes clear (auto: the picture's corners when they agree, as a plot's background does).
 CARBONIAN_VR_FIGURES=no keeps figures out of the home. The protocol is in carbonian/devtools/vr-home/src/figures.rs.
@@ -483,6 +484,115 @@ def view3d(fig, path=None):
     path = model(fig, path, view=False)
     subprocess.Popen(["carbonian-view3d", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return path
+
+
+_EMBED = r"""<div id="%(id)s" style="position:relative;width:100%%;height:%(h)dpx;background:%(bg)s;border-radius:6px;overflow:hidden">
+<canvas style="display:block;width:100%%;height:100%%;cursor:grab"></canvas>
+<div style="position:absolute;left:12px;top:8px;color:%(fg)s;font:14px monospace;opacity:.9">%(title)s</div>
+<div style="position:absolute;left:12px;bottom:6px;color:%(fg)s;font:12px monospace;opacity:.5">drag: turn &middot; wheel: zoom &middot; right drag / shift: move &middot; double click: spin &middot; r: reset</div>
+</div>
+<script>
+(function () {
+const root = document.getElementById(%(jid)s), cv = root.querySelector('canvas');
+const M = %(mesh)s;
+const gl = cv.getContext('webgl', {antialias: true});
+if (!gl) { root.lastElementChild.textContent = 'no WebGL here'; return; }
+gl.getExtension('OES_element_index_uint');
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+const P = new Float32Array(b64(M.pos)), C = new Uint8Array(b64(M.col)), I = new Uint32Array(b64(M.idx));
+const N = new Float32Array(P.length);   // flat normals: each triangle's (the polygons keep their own vertices)
+for (let t = 0; t < I.length; t += 3) {
+  const a = I[t]*3, b = I[t+1]*3, c = I[t+2]*3;
+  const ux = P[b]-P[a], uy = P[b+1]-P[a+1], uz = P[b+2]-P[a+2], vx = P[c]-P[a], vy = P[c+1]-P[a+1], vz = P[c+2]-P[a+2];
+  const nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
+  for (const k of [a, b, c]) { N[k] += nx; N[k+1] += ny; N[k+2] += nz; }
+}
+const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+const pr = gl.createProgram();
+gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec3 p; attribute vec3 n; attribute vec3 c; uniform mat4 mvp; uniform mat3 rot;' +
+  'varying vec3 vn; varying vec3 vc; void main(){ gl_Position = mvp * vec4(p, 1.0); vn = rot * n; vc = c; }'));
+// the home's solid.frag, its room light (from above, a key light over the shoulder), in linear light
+gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec3 vn; varying vec3 vc;' +
+  'void main(){ vec3 n = normalize(vn); if (!gl_FrontFacing) n = -n; vec3 lin = pow(vc, vec3(2.2));' +
+  'float hemi = 0.5 + 0.5 * n.y; float key = max(dot(n, normalize(vec3(0.3, 0.8, 0.5))), 0.0);' +
+  'gl_FragColor = vec4(pow(lin * (0.25 + 0.45 * hemi + 0.55 * key), vec3(1.0/2.2)), 1.0); }'));
+gl.linkProgram(pr); gl.useProgram(pr);
+const attr = (data, name, size, type, norm) => {
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const l = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, type, norm, 0, 0);
+};
+attr(P, 'p', 3, gl.FLOAT, false); attr(N, 'n', 3, gl.FLOAT, false); attr(C, 'c', 3, gl.UNSIGNED_BYTE, true);
+const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW);
+const U = n => gl.getUniformLocation(pr, n), bg = M.bg.map(v => v / 255);
+const Y0 = -0.6, P0 = -0.45, D0 = 3.2;
+let yaw = Y0, pitch = P0, dist = D0, px = 0, py = 0, spin = false, drag = null, last = 0;
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k]; o[c*4+r] = s; } return o; };
+function draw() {
+  const w = Math.round(cv.clientWidth * devicePixelRatio), h = Math.round(cv.clientHeight * devicePixelRatio);
+  if (cv.width != w || cv.height != h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+  // the camera: on a sphere round the middle, looking at it (the view the window starts with)
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(-pitch), sp = Math.sin(-pitch);
+  const R = new Float32Array([cy, sp*sy, -cp*sy, 0,  0, cp, sp, 0,  sy, -sp*cy, cp*cy, 0,  0, 0, 0, 1]);
+  const T = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, px, py, -dist, 1]);
+  const f = 1 / Math.tan(0.5), a = w / h, nr = 0.05, fr = 100;
+  const Pm = new Float32Array([f/a,0,0,0, 0,f,0,0, 0,0,(fr+nr)/(nr-fr),-1, 0,0,2*fr*nr/(nr-fr),0]);
+  gl.uniformMatrix4fv(U('mvp'), false, mul(Pm, mul(T, R)));
+  gl.uniformMatrix3fv(U('rot'), false, new Float32Array([R[0],R[1],R[2], R[4],R[5],R[6], R[8],R[9],R[10]]));
+  gl.drawElements(gl.TRIANGLES, I.length, gl.UNSIGNED_INT, 0);
+}
+function frame(t) { if (spin) yaw += (t - last) / 1000 * 0.4; last = t; draw(); if (document.body.contains(cv)) requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+cv.tabIndex = 0;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => { drag = {x: e.clientX, y: e.clientY, move: e.button == 2 || e.shiftKey}; cv.style.cursor = 'grabbing'; cv.focus(); });
+window.addEventListener('mouseup', () => { drag = null; cv.style.cursor = 'grab'; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.move) { px += dx * dist / cv.clientHeight; py -= dy * dist / cv.clientHeight; }
+  else { yaw += dx * 0.008; pitch = Math.max(-1.55, Math.min(1.55, pitch - dy * 0.008)); }
+});
+cv.addEventListener('wheel', e => { e.preventDefault(); dist = Math.max(0.6, Math.min(30, dist * Math.exp(e.deltaY * 0.001))); }, {passive: false});
+cv.addEventListener('dblclick', () => { spin = !spin; });
+cv.addEventListener('keydown', e => { if (e.key == 'r') { yaw = Y0; pitch = P0; dist = D0; px = py = 0; spin = false; } else if (e.key == 'a') spin = !spin; });
+})();
+</script>"""
+
+
+def embed_html(fig, height=480, title=None):
+    """The HTML of a 3D figure as a solid you turn in place (WebGL, the home's own light), for a notebook's cell."""
+    import base64
+    import json
+    import uuid
+    v, c, t = _mesh_of(fig)
+    if len(t) == 0:
+        raise ValueError("no 3D surfaces, lines or points in the figure")
+    lo, hi = v.min(0), v.max(0)
+    v = (v - (lo + hi) / 2) * (2.0 / max(float((hi - lo).max()), 1e-9))
+    try:
+        import matplotlib.colors as mc
+        import matplotlib
+        bg = tuple(int(x * 255) for x in mc.to_rgb(matplotlib.rcParams["figure.facecolor"]))
+        fg = tuple(int(x * 255) for x in mc.to_rgb(matplotlib.rcParams["text.color"]))
+    except Exception:
+        bg, fg = (24, 24, 32), (220, 222, 232)
+    if title is None:
+        title = next((a.get_title() for a in fig.axes if a.get_title()), "")
+    mesh = {"pos": base64.b64encode(v.astype("<f4").tobytes()).decode(),
+            "col": base64.b64encode(np.asarray(c, np.uint8).tobytes()).decode(),
+            "idx": base64.b64encode(np.asarray(t, "<u4").tobytes()).decode(), "bg": list(bg)}
+    div = "cvr3d-" + uuid.uuid4().hex[:10]
+    esc = title.replace("&", "&amp;").replace("<", "&lt;")
+    return _EMBED % {"id": div, "jid": json.dumps(div), "h": int(height), "bg": "rgb(%d,%d,%d)" % bg,
+                     "fg": "rgb(%d,%d,%d)" % fg, "title": esc, "mesh": json.dumps(mesh)}
+
+
+def embed(fig, height=480, title=None):
+    """A 3D figure as a solid you turn, in the notebook's cell (VS Code, Jupyter): the same mesh and light as
+    view3d and the VR home, drawn by the browser (WebGL), so it stays in the saved notebook too."""
+    from IPython.display import HTML, display
+    display(HTML(embed_html(fig, height, title)))
 
 
 if __name__ == "__main__":
