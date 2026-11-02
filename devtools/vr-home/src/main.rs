@@ -2376,7 +2376,10 @@ fn main() {
                     if let Ok(l) = view.locate(&base, t) {
                         if mode.immersive() {
                             // around the head, its front where the head looks now
-                            video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                            // the space's front (the main panel's way from the head), not where the head happens to look (a terminal
+                            // to the side, the headset just put on); recentring (the bar, the left menu) takes the gaze
+                            let front = if panel.placed { facing(l.pose.position, panel.pose.position) } else { upright(l.pose.orientation) };
+                            video_front = xr::Posef { orientation: front, position: l.pose.position };
                     video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
                     video_zoom = 1.0;
                             video_trans = Some((Instant::now(), true));
@@ -3217,7 +3220,10 @@ fn main() {
             video_refront = None;
             if immersive_now {
                 if let Ok(l) = view.locate(&base, t) {
-                    video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    // the space's front (the main panel's way from the head), not where the head happens to look (a terminal
+                    // to the side, the headset just put on); recentring (the bar, the left menu) takes the gaze
+                    let front = if panel.placed { facing(l.pose.position, panel.pose.position) } else { upright(l.pose.orientation) };
+                    video_front = xr::Posef { orientation: front, position: l.pose.position };
                     video_depth = 0.0; // a recentre: as filmed again (depth, size, tilt)
                     video_zoom = 1.0;
                     eprintln!("carbonian-vr-home: the video turned to where the head looks");
