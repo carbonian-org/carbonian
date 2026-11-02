@@ -14,6 +14,8 @@
 #                <port> for the others; both skip what is published
 #   packaging    patches/<source>/: <Debian version>+carbonian<REVISION>, patched by apply-patches.sh,
 #                for the ports whose architecture patches/<source>/ARCHES names (default: armhf amd64)
+#   monado       carbonian-org/monado at the commit packaging/build-monado.sh pins (its --source), for the
+#                ports whose architecture packaging/monado/ARCHES names (amd64)
 # Each phase builds port by port, in ports.conf order, so a slow emulated port comes after x86.
 # A frozen port (ports.conf: frozen yes) is left alone: nothing compiled, no branding (its Rust
 # programs would compile under qemu).
@@ -204,6 +206,32 @@ for P in "$CARBONIAN_SRC"/packaging/patches/*/; do
 	todo+=("$s $v$need")
 done
 build_todo
+
+# 4. Monado: carbonian-org/monado (private; read with the factory's key) at the commit packaging's build-monado.sh pins,
+# with Carbonian's packaging (no X11, SDL2 or OpenCV; the Rift CV1 driver), for the ports whose architecture
+# packaging/monado/ARCHES names. A new pin or REVISION there is a new version, built and published here.
+M=$CARBONIAN_SRC/packaging/build-monado.sh
+if [ -f $M ]; then
+	todo=()
+	mv=$(sh $M --version 2>>$B/logs/monado-source.log) || { say "FAIL monado (build-monado.sh --version: $B/logs/monado-source.log)"; mv=; }
+	if [ -n "$mv" ] && ! failed monado $mv; then
+		marches=$(cat $CARBONIAN_SRC/packaging/monado/ARCHES 2>/dev/null || echo amd64)
+		need=""
+		for p in "${PORTS[@]}"; do
+			compiles $p || continue
+			case " $(echo $marches) " in *" ${ARCH[$p]} "*) ;; *) continue ;; esac
+			published $p monado $mv || need="$need $p"
+		done
+		if [ -n "$need" ]; then
+			if [ $DRY = 1 ]; then todo+=("monado $mv$need")
+			elif ls $B/src/monado/monado_$mv.dsc >/dev/null 2>&1 || { w=$(mktemp -d) && sh $M --source $w >/dev/null 2>>$B/logs/monado-source.log && stage_src monado $w; }; then
+				todo+=("monado $mv$need")
+			else fail monado $mv "source: $B/logs/monado-source.log"; fi
+			rm -rf "${w:-}"; w=
+		fi
+	fi
+	build_todo
+fi
 
 for p in "${PORTS[@]}"; do [ "${FROZEN[$p]}" = yes ] && say "port $p is frozen (factory/ports.conf): nothing built for it"; done
 if [ $DRY = 1 ]; then echo "=== dry run done"; exit 0; fi
