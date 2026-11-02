@@ -12,7 +12,11 @@ from pathlib import Path
 HOME = Path.home()
 V = HOME / ".cache/carbonian-voice"
 PIPER = [str(V / "venv/bin/piper"), "-m", str(V / "models/pt_BR-faber-medium.onnx")]
-WHISPER = [str(V / "src/whisper.cpp/build/bin/whisper-cli"), "-m", str(V / "models/ggml-large-v3-turbo-q5_0.bin"), "-l", "pt", "-nt", "-np"]
+# the words of this system, so whisper writes them as they are (not "não petube", "Steam Deck")
+VOCAB = ("Comandos para o computador: não perturbe, luz noturna, configurações rápidas, gaveta, lançador, paleta, "
+         "volume, brilho, Stream Deck, óculos de VR, Wi-Fi, bloquear a tela.")
+WHISPER = [str(V / "src/whisper.cpp/build/bin/whisper-cli"), "-m", str(V / "models/ggml-large-v3-turbo-q5_0.bin"), "-l", "pt", "-nt", "-np",
+           "--prompt", VOCAB]
 LLM = os.environ.get("VOICE_LLM", "http://127.0.0.1:8091")
 MCP = os.environ.get("VOICE_MCP", "carbonian-mcp")
 SINK, MIC = "carbonian-voice-lab-in", "carbonian-voice-lab-mic"
@@ -20,11 +24,76 @@ SINK, MIC = "carbonian-voice-lab-in", "carbonian-voice-lab-mic"
 SYSTEM = """Você é a voz do Carbonian, o sistema deste computador. A pessoa fala em português; o texto vem de um \
 reconhecimento de voz e pode ter pequenos erros. Para agir ou consultar, chame uma ferramenta: nunca invente o \
 estado do sistema. Use os argumentos exatamente como as ferramentas descrevem. Depois responda em uma frase curta, \
-em português, para ser falada. Ferramentas com [tier: confirm] precisam do sim da pessoa: o sistema pergunta antes."""
+em português, para ser falada. Ferramentas com [tier: confirm] precisam do sim da pessoa: o sistema pergunta antes.
+Se o pedido não estiver claro, ou nenhuma ferramenta servir bem, pergunte o que a pessoa quer em vez de agir.
+Os nomes que a pessoa usa: não perturbe (ou "não incomode") = ctl_dnd; luz noturna = ctl_night; configurações rápidas = ctl_quick; gaveta de apps = ctl_drawer; widgets = ctl_widgets; visão geral = ctl_overview; filtro de cor = ctl_filter; estilo da tela (CRT, scanlines) = ctl_style; bloquear ou travar a tela = ctl_lock; desligar as telas = ctl_power; casa, ar-condicionado, TV = house_*; óculos, VR = vr_* e ctl_vr_home."""
+
+
+# the system's own words, for mended hearing: a run of heard words close enough in spelling to one of these
+# becomes it ("não petube" → "não perturbe", "Steam Deck" → "Stream Deck"); only the words, never the intent
+TERMS = ["não perturbe", "luz noturna", "configurações rápidas", "Stream Deck", "paleta", "lançador", "gaveta",
+         "visão geral", "ar condicionado"]
+
+
+def plain(w):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", w.lower()) if unicodedata.category(c) != "Mn")
+
+
+def mend(text):
+    import difflib
+    words = text.split()
+    terms = [t for t in TERMS if plain(t) not in plain(text)]   # already heard right: left alone
+    out, i = [], 0
+    while i < len(words):
+        best = None
+        for term in terms:
+            k = len(term.split())
+            for n in dict.fromkeys([k, max(1, k - 1)]):   # as many words, or run together ("Numpetube")
+                if i + n > len(words):
+                    continue
+                heard = " ".join(words[i:i + n])
+                core = heard.rstrip(".,;:!?")
+                # compared without spaces; short words need to be closer
+                a, b = plain(core).replace(" ", ""), plain(term).replace(" ", "")
+                ratio = difflib.SequenceMatcher(None, a, b).ratio()
+                if ratio >= (0.8 if len(b) < 8 else 0.7):
+                    if best is None or ratio > best[0]:
+                        best = (ratio, term + heard[len(core):], n)
+                    break   # the first window that fits, not a longer one that eats a word before
+        if best and plain(" ".join(words[i:i + best[2]]).rstrip(".,;:!?")) != plain(best[1].rstrip(".,;:!?")):
+            out.append(best[1])
+            i += best[2]
+        else:
+            out.append(words[i])
+            i += 1
+    return " ".join(out)
 
 
 def ctl(*a):
     return subprocess.run(["carbonian-ctl", *a], capture_output=True, text=True).stdout.strip()
+
+
+# what a wrong tool could change, read before each case and put back after it whatever was called
+SETTINGS = ["dnd", "night", "style", "filter", "animations", "hints", "toasts", "idle", "touchpad"]
+
+
+def snapshot():
+    snap = {v: ctl(v) for v in SETTINGS}
+    snap["volume"] = volume()
+    return snap
+
+
+def put_back(snap):
+    for v in SETTINGS:
+        if ctl(v) != snap[v]:
+            words = snap[v].split()
+            ctl(v, words[1]) if v != "toasts" else (ctl(v, words[1]), ctl(v, words[2]))
+    if volume() != snap["volume"]:
+        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", snap["volume"]])
+    for panel in ("drawer", "widgets", "quick", "launcher", "overview", "hotspot", "monitor"):
+        if f"{panel}=1" in ctl("state"):
+            ctl(panel, "close")
 
 
 def volume():
@@ -35,17 +104,13 @@ def volume():
 # and how to put things back. state() is read before, so a check can compare.
 CASES = [
     dict(say="Liga o modo não perturbe.", tool="ctl_dnd",
-         state=lambda: ctl("dnd"), check=lambda before: ctl("dnd") == "ok on",
-         restore=lambda before: ctl("dnd", before.split()[1])),
+         state=lambda: ctl("dnd"), check=lambda before: ctl("dnd") == "ok on"),
     dict(say="Ativa a luz noturna.", tool="ctl_night",
-         state=lambda: ctl("night"), check=lambda before: ctl("night").startswith("ok on"),
-         restore=lambda before: ctl("night", before.split()[1])),
+         state=lambda: ctl("night"), check=lambda before: ctl("night").startswith("ok on")),
     dict(say="Abre as configurações rápidas.", tool="ctl_quick",
-         state=lambda: ctl("state"), check=lambda before: "quick=1" in ctl("state"),
-         restore=lambda before: ctl("quick", "close")),
+         state=lambda: ctl("state"), check=lambda before: "quick=1" in ctl("state")),
     dict(say="Coloca o volume em vinte por cento.", tool="audio",
-         state=volume, check=lambda before: volume() == "0.20",
-         restore=lambda before: subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", before])),
+         state=volume, check=lambda before: volume() == "0.20"),
     dict(say="Qual é a paleta de cores atual?", tool="palette_list", answer=r"(?i)amber|âmbar"),
     dict(say="Quanta memória livre a máquina tem?", tool="system_status", answer=r"\d"),
     dict(say="O óculos de realidade virtual está conectado?", tool="vr_status"),
@@ -125,8 +190,10 @@ def run_case(i, c, mcp, tools, tmp, say_out):
     synth(c["say"], wav)
     through_pipewire(wav, rec)
     t1 = time.time()
-    heard = hear(rec)
+    raw = hear(rec)
+    heard = mend(raw)
     t2 = time.time()
+    snap = snapshot()
     before = c["state"]() if "state" in c else None
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": heard}]
     called, ran, result, reply = None, False, "", ""
@@ -157,11 +224,10 @@ def run_case(i, c, mcp, tools, tmp, say_out):
         ok_state = c["check"](before)
     if "answer" in c:
         ok_state = ok_state and re.search(c["answer"], result + " " + reply) is not None
-    if "restore" in c and before is not None:
-        c["restore"](before)
+    put_back(snap)   # the expected change and any other a wrong call made
     verdict = "OK " if ok_tool and ok_state else "FAIL"
     print(f"[{verdict}] {i}. disse: {c['say']}")
-    print(f"       ouviu: {heard}")
+    print(f"       ouviu: {raw}" + (f"  → {heard}" if heard != raw else ""))
     print(f"       chamou: {called[0] + ' ' + json.dumps(called[1], ensure_ascii=False) if called else '(nada)'}"
           f"{'  (confirm: não executado)' if c.get('confirm') and not ran else ''}")
     print(f"       resultado: {result[:140].replace(chr(10), ' | ')}")
