@@ -8,7 +8,8 @@
 # (config.carbonian: the console takes the screen only when there is text to show, so the boot never clears the
 # firmware's picture; every module signed; BTF; no PCMCIA). Published to carbonian-x86 as
 # linux-image-<version>-carbonian and linux-headers-<version>-carbonian (<version>-1carbonian<N>), with the
-# metapackage linux-image-carbonian pointing at the newest, so apt upgrade brings each new kernel.
+# metapackage linux-image-carbonian pointing at the newest, so apt upgrade brings each new kernel; beside them its source
+# (source-deb.sh: linux-source-<version>-carbonian, the tarball and the exact .config, to build a kernel of one's own).
 #
 # Run daily (Windows task "Carbonian kernel follow" on WSL, carbonian-kernel-follow.timer on a
 # native host); does nothing when Carbonian is already at Debian's version. --force rebuilds the
@@ -94,12 +95,14 @@ Description: Carbonian's kernel for x86-64 (the newest)
 EOF
 dpkg-deb --root-owner-group --build $m linux-image-carbonian_${want}_amd64.deb >/dev/null
 
-for d in "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb; do reprepro -b $R includedeb carbonian-x86 "$d"; done
+# the source it was built from (kernel.org's tarball and the exact .config): linux-source-<release>, linux-source-carbonian
+srcdebs=$("$HERE/source-deb.sh" "$w/$img" "$w")
+for d in "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb $srcdebs; do reprepro -b $R includedeb carbonian-x86 "$d"; done
 # reprepro only warns when it skips a version it already has above this one: that is a failure here
 got=$(reprepro -b $R --list-format '${version}' list carbonian-x86 linux-image-carbonian | head -1)
 [ "$got" = "$want" ] || { echo "FAILED: the archive kept linux-image-carbonian $got, not $want"; exit 1; }
 echo "$cfg" > $K/config.sha
 rsync -a --delete $R/dists $R/pool "$NAS_HOST:$NAS_DIR/"
-mv "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb $K/ && cd $K && rm -rf "$w"
+mv "$img" "$hdr" linux-image-carbonian_${want}_amd64.deb $srcdebs $K/ && cd $K && rm -rf "$w"
 reprepro -b $R list carbonian-x86 linux-image-carbonian
 echo "=== $(date -Is) published $rel"
