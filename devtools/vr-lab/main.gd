@@ -60,6 +60,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_room()
 	_build_rig()
+	_build_veil()
 	_build_panel()
 	_apply_palette()
 
@@ -79,7 +80,50 @@ func _ready() -> void:
 	add_child(t)
 
 
+# The lab comes in from black and goes out to black (the home fades in after it): a black veil in front of the
+# eyes, its alpha tweened.
+const FADE_IN_S := 0.4
+const FADE_OUT_S := 0.3
+var veil_mat: StandardMaterial3D
+var veil: MeshInstance3D
+var quitting := false
+
+
+func _build_veil() -> void:
+	veil_mat = StandardMaterial3D.new()
+	veil_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	veil_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	veil_mat.no_depth_test = true
+	veil_mat.render_priority = 127
+	veil_mat.albedo_color = Color(0, 0, 0, 1)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(4, 4)
+	veil = MeshInstance3D.new()
+	veil.mesh = quad
+	veil.material_override = veil_mat
+	veil.position = Vector3(0, 0, -0.2)
+	veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	camera.add_child(veil)
+	var tw := create_tween()
+	tw.tween_interval(0.15)   # the first frames, while the session settles
+	tw.tween_property(veil_mat, "albedo_color:a", 0.0, FADE_IN_S)
+	tw.tween_callback(func(): veil.visible = false)
+
+
 func quit_lab(reason: String) -> void:
+	if quitting:
+		return
+	quitting = true
+	if veil_mat == null:
+		_quit_now(reason)
+		return
+	veil.visible = true
+	var tw := create_tween()
+	tw.tween_property(veil_mat, "albedo_color:a", 1.0, FADE_OUT_S)
+	tw.tween_callback(_quit_now.bind(reason))
+
+
+func _quit_now(reason: String) -> void:
 	# The record is flushed and the OpenXR session ended cleanly (the runtime keeps no half-dead client); the
 	# line on stdout tells vr-record.sh it was a clean quit.
 	print("[vr-lab] quit: %s" % reason)
@@ -252,8 +296,10 @@ void fragment() {
 	vec2 axis = abs(world_pos.xz) / fwidth(world_pos.xz);
 	float ax = 1.0 - min(min(axis.x, axis.y) / 1.5, 1.0);
 	float fade = clamp(1.0 - length(world_pos.xz) / 18.0, 0.0, 1.0);
-	vec3 c = mix(base_color.rgb, line_color.rgb, grid * fade);
-	ALBEDO = mix(c, accent_color.rgb, ax * fade);
+	// the floor darker than the palette's background; the grid only a hint of where things are, the axes a little more
+	vec3 base = base_color.rgb * 0.45;
+	vec3 c = mix(base, line_color.rgb, grid * fade * 0.2);
+	ALBEDO = mix(c, accent_color.rgb, ax * fade * 0.3);
 }
 """
 	grid_material = ShaderMaterial.new()
@@ -325,12 +371,64 @@ void fragment() {
 		grabbables.append(body)
 
 
+# The gaze (XR_EXT_eye_gaze_interaction; Carbonian's runtime turns it with the mouse, vr.conf gaze): a thin ray
+# and a dot where it meets something, to try it.
+var gaze: XRController3D
+var gaze_dot: MeshInstance3D
+var gaze_cast: RayCast3D
+
+
+func _build_gaze() -> void:
+	gaze = XRController3D.new()
+	gaze.tracker = "/user/eyes_ext"
+	gaze.pose = "default"
+	origin.add_child(gaze)
+	var ray := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.001
+	cyl.bottom_radius = 0.001
+	cyl.height = RAY_LENGTH
+	ray.mesh = cyl
+	ray.rotation_degrees = Vector3(-90, 0, 0)
+	ray.position = Vector3(0, -0.05, -RAY_LENGTH / 2.0 - 0.3)   # a little under the eyes, from 30 cm ahead
+	ray.material_override = _material("highlight", true)
+	gaze.add_child(ray)
+	gaze_cast = RayCast3D.new()
+	gaze_cast.target_position = Vector3(0, 0, -RAY_LENGTH)
+	gaze.add_child(gaze_cast)
+	gaze_dot = MeshInstance3D.new()
+	var mk := SphereMesh.new()
+	mk.radius = 0.02
+	mk.height = 0.04
+	gaze_dot.mesh = mk
+	gaze_dot.material_override = _material("highlight", true)
+	gaze_dot.visible = false
+	add_child(gaze_dot)
+
+
+var gaze_logged_at := 0.0
+
+
+func _update_gaze() -> void:
+	# once a second on stdout: whether the runtime gives a gaze, and where it points (yaw and pitch, degrees)
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - gaze_logged_at >= 1.0:
+		gaze_logged_at = now
+		var f := -gaze.global_transform.basis.z
+		print("[vr-lab] gaze: tracked %s, yaw %.1f, pitch %.1f" % [gaze.get_has_tracking_data(),
+			rad_to_deg(atan2(-f.x, -f.z)), rad_to_deg(asin(clampf(f.y, -1.0, 1.0)))])
+	gaze_dot.visible = gaze.get_has_tracking_data() and gaze_cast.is_colliding()
+	if gaze_dot.visible:
+		gaze_dot.global_position = gaze_cast.get_collision_point()
+
+
 func _build_rig() -> void:
 	origin = XROrigin3D.new()
 	add_child(origin)
 	camera = XRCamera3D.new()
 	camera.position = Vector3(0, 1.2, 0)
 	origin.add_child(camera)
+	_build_gaze()
 	for side in ["left", "right"]:
 		var c := XRController3D.new()
 		c.tracker = side + "_hand"
@@ -399,9 +497,29 @@ func _build_panel() -> void:
 
 # --- grabbing ------------------------------------------------------------------------------------------------------
 
+# vr.conf's eye_height (the head's height over the floor, seated: 135cm by default; the user's file wins)
+func eye_height() -> float:
+	var h := 1.35
+	for path in ["/etc/carbonian/vr.conf", OS.get_environment("HOME") + "/.config/carbonian/vr.conf"]:
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			continue
+		while not f.eof_reached():
+			var w := f.get_line().strip_edges().split(" ", false)
+			if w.size() >= 2 and w[0] == "eye_height":
+				var v := w[1]
+				if v.ends_with("cm"):
+					h = v.trim_suffix("cm").to_float() / 100.0
+				elif v.ends_with("m"):
+					h = v.trim_suffix("m").to_float()
+	return clampf(h, 0.8, 2.2)
+
+
 func recenter() -> void:
 	# The desk (and its objects and the panel) in front of the head, where it looks, ~45 cm below the eyes (a desk
 	# for someone seated), whatever the tracking origin is (the stage origin can be a sensor, not the seat).
+	# the room raised or lowered so the head is eye_height above the floor (vr.conf; seated: 135 cm)
+	origin.position.y += eye_height() - camera.global_transform.origin.y
 	var head := camera.global_transform
 	var forward := -head.basis.z
 	forward.y = 0.0
@@ -513,6 +631,7 @@ func _release(side: String) -> void:
 # --- every frame ---------------------------------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_update_gaze()
 	if not placed and Engine.get_process_frames() > 90 and camera.global_position.length() > 0.05:
 		recenter()
 	frame_times.append(delta)

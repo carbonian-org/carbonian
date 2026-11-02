@@ -108,8 +108,17 @@ impl Canvas {
     }
 }
 
+/// `a` towards `b` by `t` (0..1).
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    [0, 1, 2].map(|i| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t) as u8)
+}
+
+
 /// The floor's pixels, BGRA or RGBA as the swapchain wants, opaque.
 pub fn pixels(c: &Colours, bgra: bool) -> Vec<u8> {
+    let bg = mix(c.background, [0, 0, 0], crate::settings::cfg().floor_darken);
+    let (line, major_line) = (mix(bg, c.line, crate::settings::cfg().floor_grid), mix(bg, c.accent, crate::settings::cfg().floor_grid_major));
+    let (tick, cross) = (mix(bg, c.text, crate::settings::cfg().floor_ruler), mix(bg, c.accent, crate::settings::cfg().floor_ruler));
     let mut cv = Canvas { px: vec![0; PX * PX * 4], bgra };
     let per_m = PX as f32 / METRES;
     for y in 0..PX {
@@ -117,10 +126,10 @@ pub fn pixels(c: &Colours, bgra: bool) -> Vec<u8> {
             let (mx, my) = (x as f32 / per_m, y as f32 / per_m);
             let fx = (mx - mx.round()).abs() * per_m;
             let fy = (my - my.round()).abs() * per_m;
-            let mut col = c.background;
+            let mut col = bg;
             if fx < 1.2 || fy < 1.2 {
                 let major = (fx < 1.2 && (mx.round() as i32) % 4 == 0) || (fy < 1.2 && (my.round() as i32) % 4 == 0);
-                col = if major { c.accent } else { c.line };
+                col = if major { major_line } else { line };
             }
             cv.put(x as i32, y as i32, col);
         }
@@ -131,18 +140,18 @@ pub fn pixels(c: &Colours, bgra: bool) -> Vec<u8> {
         let len = if i % 10 == 0 { 14 } else if i % 5 == 0 { 9 } else { 5 };
         for sign in [-1, 1] {
             for k in -len..=len {
-                cv.put(mid + sign * off, mid + k, c.text);
-                cv.put(mid + k, mid + sign * off, c.text);
+                cv.put(mid + sign * off, mid + k, tick);
+                cv.put(mid + k, mid + sign * off, tick);
             }
             if i % 10 == 0 {
-                cv.number(mid + sign * off, mid + 26, (i / 10) as u32, c.text);
-                cv.number(mid + 30, mid + sign * off, (i / 10) as u32, c.text);
+                cv.number(mid + sign * off, mid + 26, (i / 10) as u32, tick);
+                cv.number(mid + 30, mid + sign * off, (i / 10) as u32, tick);
             }
         }
     }
     for k in -18..=18 {
-        cv.put(mid + k, mid, c.accent);
-        cv.put(mid, mid + k, c.accent);
+        cv.put(mid + k, mid, cross);
+        cv.put(mid, mid + k, cross);
     }
     // fade to black towards the edges (a circle)
     for y in 0..PX {

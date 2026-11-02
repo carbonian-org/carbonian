@@ -12,6 +12,17 @@ const QUIT: u32 = 5;
 const CURSOR: u32 = 6;
 const PANEL: u32 = 7;
 const PANEL_GONE: u32 = 8;
+const MOUSE: u32 = 9;
+const MOUSE_BUTTON: u32 = 10;
+const MOUSE_AXIS: u32 = 11;
+const PLAY: u32 = 12; // a: the path's length, b: the mode; the path follows in 16-byte records
+const STOP: u32 = 13;
+const VIEW: u32 = 14; // a: the path's length, b: 1 at its real size; the path follows as for PLAY
+const SHM_FRAME: u32 = 16; // [panel, w, h] with the client's pool fd, then [stride, offset, format, id], [x, y, w, h]
+const DMABUF_FRAME: u32 = 17; // [panel, w, h] with the planes' fds, [format, modifier low, high, id], a record a plane
+const RELOAD: u32 = 18; // read the settings again
+const FLOOR: u32 = 19; // the floor where the lower controller lies
+const PIN: u32 = 15; // a: 1 pin the last model touched, 0 unpin it
 
 // the home to the shell
 pub const POINTER: u32 = 101; // a, b: where on the panel, 0..65535 across and down
@@ -21,6 +32,12 @@ pub const LEAVE: u32 = 104; // the pointer left the panel
 pub const NEW_TERMINAL: u32 = 105; // a: the panel it gets
 pub const HIDDEN: u32 = 106; // a: the panel, b: 1 put away, 0 back
 pub const KEYBOARD_SHOWN: u32 = 107; // a: 1 the keyboard shown, 0 put away
+pub const DMABUF_OK: u32 = 113; // the home imports dmabufs (the shell then sends them)
+pub const SHM_DONE: u32 = 112; // a: the panel, b: the frame's id (its buffer goes back to the client)
+pub const PRESENCE: u32 = 111; // a: 1 the headset is worn, 0 not (its sensor)
+pub const KEY_FOCUS: u32 = 110; // a: the panel focused (the keyboard goes there)
+pub const VIDEO: u32 = 109; // a: 1 a video fills the headset (the mouse's buttons and wheel are the player's)
+pub const MOUSE_CAPTURE: u32 = 108; // a: 1 the mouse is the home's pointer (it has the focus), 0 the desktop's
 
 #[derive(Debug)]
 pub enum Message {
@@ -36,11 +53,65 @@ pub enum Message {
     Panel(usize, usize),
     /// It went.
     PanelGone(usize),
+    /// The mouse moved (pixels), while it is the home's.
+    Mouse(f32, f32),
+    /// A mouse button (evdev code, pressed) and the wheel (steps, positive down), while a video fills the headset.
+    MouseButton(u32, bool),
+    MouseAxis(i32),
+    /// The same with Super held (the panels': moved, sized, pushed away): a button (code, pressed), the wheel
+    /// (steps, the modifiers: 1 Super, 2 Shift, 4 Ctrl).
+    PanelButton(u32, bool),
+    PanelAxis(i32, u32),
+    /// A video to play (the path, the mode: 0 auto), and the end of it.
+    Play(String, u32),
+    Stop,
+    /// A 3D file to show (the path, at its real size), and pin / unpin the last model touched.
+    View(String, bool),
+    Pin(bool),
+    /// The settings read again (carbonian-ctl vr home reload).
+    Reload,
+    /// The floor measured: a controller lies on it (carbonian-ctl vr home floor).
+    Floor,
+    /// A panel's picture in its client's own memory (zero copy): the box that changed is to be copied out of it, then
+    /// SHM_DONE sent with its id.
+    ShmFrame(ShmFrame),
+    /// A panel's picture as its client's GPU buffer (zero copy): imported, copied, then SHM_DONE sent with its id.
+    DmabufFrame(DmabufFrame),
+}
+
+#[derive(Debug)]
+pub struct DmabufFrame {
+    pub panel: usize,
+    pub width: u32,
+    pub height: u32,
+    pub format: u32,
+    pub modifier: u64,
+    pub id: u32,
+    /// Each plane: its fd (ours to close), offset, stride.
+    pub planes: Vec<(RawFd, u32, u32)>,
+}
+
+#[derive(Debug)]
+pub struct ShmFrame {
+    pub panel: usize,
+    pub width: u32,
+    pub height: u32,
+    pub fd: RawFd,
+    pub stride: u32,
+    pub offset: u32,
+    pub format: u32,
+    pub id: u32,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
 }
 
 /// The panels the shell sends: 0 the main terminal, then its areas (widgets, monitor, quick settings, hot spot), then
 /// (`FIRST_OWN` on) panels of their own: VR terminals and the windows started from them.
-pub const PANELS: usize = 16;
+pub const PANELS: usize = 32;
+/// From here on the panels are the home's own figures (figures.rs), never the shell's (it numbers below 16).
+pub const FIRST_FIG: usize = 16;
 pub const FIRST_OWN: usize = 5;
 /// The keyboard's panel (the shell draws it): the last one; the own panels stop before it.
 pub const KEYBOARD: usize = 15;
@@ -70,6 +141,13 @@ impl Pic {
 pub struct Link {
     fd: RawFd,
     pub pics: [Pic; PANELS],
+    /// A PLAY's or VIEW's path while its records come: (kind, length, its value, the bytes so far).
+    play: Option<(u32, usize, u32, Vec<u8>)>,
+    /// A SHM_FRAME while its records come: the frame so far, how many records are still to come.
+    shm: Option<(ShmFrame, u8)>,
+    /// A DMABUF_FRAME while its records come: the frame so far (its fds), the plane records had (None: the format
+    /// record first).
+    dmabuf: Option<(DmabufFrame, Option<usize>)>,
 }
 
 impl Link {
@@ -81,7 +159,7 @@ impl Link {
             let flags = libc::fcntl(fd, libc::F_GETFL);
             libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
-        Some(Link { fd, pics: [Pic::EMPTY; PANELS] })
+        Some(Link { fd, pics: [Pic::EMPTY; PANELS], play: None, shm: None, dmabuf: None })
     }
 
     /// A message to the shell (dropped if its socket is full: pointer updates are many and the next one follows).
@@ -135,7 +213,7 @@ impl Link {
         loop {
             let mut words = [0u32; 4];
             let mut iov = libc::iovec { iov_base: words.as_mut_ptr().cast(), iov_len: 16 };
-            let mut cbuf = [0u64; 8]; // room for one SCM_RIGHTS descriptor, aligned
+            let mut cbuf = [0u64; 8]; // room for an SCM_RIGHTS message of up to four descriptors, aligned
             // SAFETY: a zeroed msghdr pointing at our buffers.
             let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
             msg.msg_iov = &raw mut iov;
@@ -154,6 +232,56 @@ impl Link {
             if n != 16 {
                 continue;
             }
+            if let Some((mut f, left)) = self.dmabuf.take() {
+                // a record of a DMABUF_FRAME: the format and id, then one a plane
+                match left {
+                    None => {
+                        f.format = words[0];
+                        f.modifier = u64::from(words[1]) | (u64::from(words[2]) << 32);
+                        f.id = words[3];
+                        self.dmabuf = Some((f, Some(0)));
+                    }
+                    Some(got) => {
+                        // [offset, stride, the plane, how many planes]
+                        let i = words[2] as usize;
+                        if let Some(p) = f.planes.get_mut(i) {
+                            p.1 = words[0];
+                            p.2 = words[1];
+                        }
+                        if got + 1 >= words[3] as usize {
+                            out.push(Message::DmabufFrame(f));
+                        } else {
+                            self.dmabuf = Some((f, Some(got + 1)));
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some((mut f, left)) = self.shm.take() {
+                // a record of a SHM_FRAME
+                if left == 2 {
+                    (f.stride, f.offset, f.format, f.id) = (words[0], words[1], words[2], words[3]);
+                    self.shm = Some((f, 1));
+                } else {
+                    (f.x, f.y, f.w, f.h) = (words[0], words[1], words[2], words[3]);
+                    out.push(Message::ShmFrame(f));
+                }
+                continue;
+            }
+            if let Some((kind, len, value, mut bytes)) = self.play.take() {
+                // a record of a PLAY's or VIEW's path
+                for w in words {
+                    bytes.extend_from_slice(&w.to_ne_bytes());
+                }
+                if bytes.len() >= len {
+                    bytes.truncate(len);
+                    let path = String::from_utf8_lossy(&bytes).into_owned();
+                    out.push(if kind == VIEW { Message::View(path, value != 0) } else { Message::Play(path, value) });
+                } else {
+                    self.play = Some((kind, len, value, bytes));
+                }
+                continue;
+            }
             match words[0] {
                 BUFFER => {
                     // SAFETY: walking the control messages recvmsg filled in.
@@ -169,6 +297,55 @@ impl Link {
                         self.remap(words[3] as usize, fd, words[1] as usize, words[2] as usize);
                     }
                 }
+                DMABUF_FRAME => {
+                    // SAFETY: walking the control message recvmsg filled in: its fds (up to four)
+                    let fds: Vec<RawFd> = unsafe {
+                        let c = libc::CMSG_FIRSTHDR(&raw const msg);
+                        if !c.is_null() && (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
+                            let n = (((*c).cmsg_len as usize) - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<RawFd>();
+                            let data = libc::CMSG_DATA(c).cast::<RawFd>();
+                            (0..n.min(4)).map(|i| std::ptr::read_unaligned(data.add(i))).collect()
+                        } else {
+                            Vec::new()
+                        }
+                    };
+                    let f = DmabufFrame {
+                        panel: words[1] as usize,
+                        width: words[2],
+                        height: words[3],
+                        format: 0,
+                        modifier: 0,
+                        id: 0,
+                        planes: fds.into_iter().map(|fd| (fd, 0, 0)).collect(),
+                    };
+                    self.dmabuf = Some((f, None));
+                }
+                SHM_FRAME => {
+                    // SAFETY: walking the control messages recvmsg filled in.
+                    let fd = unsafe {
+                        let c = libc::CMSG_FIRSTHDR(&raw const msg);
+                        if !c.is_null() && (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
+                            std::ptr::read_unaligned(libc::CMSG_DATA(c).cast::<RawFd>())
+                        } else {
+                            -1
+                        }
+                    };
+                    let f = ShmFrame {
+                        panel: words[1] as usize,
+                        width: words[2],
+                        height: words[3],
+                        fd,
+                        stride: 0,
+                        offset: 0,
+                        format: 0,
+                        id: 0,
+                        x: 0,
+                        y: 0,
+                        w: 0,
+                        h: 0,
+                    };
+                    self.shm = Some((f, 2));
+                }
                 FRAME => out.push(Message::Frame(words[3] as usize, words[1] as usize)),
                 RECENTER => out.push(Message::Recenter),
                 SCALE => out.push(Message::Scale(words[1])),
@@ -177,6 +354,17 @@ impl Link {
                     (words[3] != 0).then(|| (words[1] as f32 / 65535.0, words[2] as f32 / 65535.0)),
                 )),
                 PANEL => out.push(Message::Panel(words[1] as usize, words[2] as usize)),
+                // a release whose press was with Super stays the panels' (Super may be let go first): the home knows
+                MOUSE_BUTTON if words[3] & 1 != 0 => out.push(Message::PanelButton(words[1], words[2] != 0)),
+                MOUSE_BUTTON => out.push(Message::MouseButton(words[1], words[2] != 0)),
+                MOUSE_AXIS if words[3] & 1 != 0 => out.push(Message::PanelAxis(words[1] as i32, words[3])),
+                MOUSE_AXIS => out.push(Message::MouseAxis(words[1] as i32)),
+                PLAY | VIEW if words[1] > 0 && words[1] <= 4000 => self.play = Some((words[0], words[1] as usize, words[2], Vec::new())),
+                PIN => out.push(Message::Pin(words[1] != 0)),
+                RELOAD => out.push(Message::Reload),
+                FLOOR => out.push(Message::Floor),
+                STOP => out.push(Message::Stop),
+                MOUSE => out.push(Message::Mouse(words[1] as i32 as f32 / 16.0, words[2] as i32 as f32 / 16.0)),
                 PANEL_GONE => {
                     if let Some(p) = self.pics.get_mut(words[1] as usize) {
                         p.unmap();

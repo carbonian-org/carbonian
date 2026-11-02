@@ -12,15 +12,9 @@ const VERT: &[u8] = include_bytes!("../shaders/solid.vert.spv");
 const FRAG: &[u8] = include_bytes!("../shaders/solid.frag.spv");
 pub const SCALE: f32 = 0.6;
 
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Vertex {
-    pos: [f32; 3],
-    nrm: [f32; 3],
-    col: [f32; 3],
-}
+use crate::models::Vertex;
 
-type Mat4 = [f32; 16]; // column-major
+pub type Mat4 = [f32; 16]; // column-major
 
 fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
     let mut m = [0.0; 16];
@@ -40,6 +34,57 @@ fn rot(q: xr::Quaternionf) -> [[f32; 3]; 3] {
         [2.0 * (x * y - z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * w)],
         [2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y)],
     ]
+}
+
+/// A model's matrix: its points moved so `centre` is at the pose, scaled by `scale`, turned and placed by the pose.
+pub fn model_matrix(pose: xr::Posef, scale: f32, centre: [f32; 3]) -> Mat4 {
+    let st = [
+        scale, 0.0, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 0.0, scale, 0.0, -scale * centre[0], -scale * centre[1],
+        -scale * centre[2], 1.0,
+    ];
+    mul(&model(pose), &st)
+}
+
+/// A mesh on the GPU (host-visible buffers: written once, read by the GPU each frame).
+pub struct MeshGpu {
+    vbuf: (vk::Buffer, vk::DeviceMemory, u64),
+    ibuf: (vk::Buffer, vk::DeviceMemory, u64),
+    count: u32,
+}
+
+impl MeshGpu {
+    pub fn upload(gpu: &Gpu, vertices: &[Vertex], indices: &[u32]) -> Option<MeshGpu> {
+        // SAFETY: plain old data viewed as bytes.
+        unsafe {
+            let vb = std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), std::mem::size_of_val(vertices));
+            let ib = std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), indices.len() * 4);
+            let v = host_buffer(gpu, vb, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+            let Some(i) = host_buffer(gpu, ib, vk::BufferUsageFlags::INDEX_BUFFER) else {
+                gpu.device.destroy_buffer(v.0, None);
+                gpu.device.free_memory(v.1, None);
+                return None;
+            };
+            Some(MeshGpu { vbuf: v, ibuf: i, count: indices.len() as u32 })
+        }
+    }
+
+    /// Freed; the GPU must be done with it (each frame waits for its work).
+    pub fn free(self, gpu: &Gpu) {
+        // SAFETY: our own buffers, idle.
+        unsafe {
+            for b in [self.vbuf, self.ibuf] {
+                gpu.device.destroy_buffer(b.0, None);
+                gpu.device.free_memory(b.1, None);
+            }
+        }
+    }
+}
+
+/// A model to draw: its mesh, its matrix, its turn (for the normals).
+pub struct Item<'a> {
+    pub mesh: &'a MeshGpu,
+    pub matrix: Mat4,
+    pub turn: xr::Quaternionf,
 }
 
 fn model(p: xr::Posef) -> Mat4 {
@@ -191,9 +236,7 @@ pub struct Solid {
     views: Vec<vk::ImageView>,
     fbs: Vec<vk::Framebuffer>,
     depth: (vk::Image, vk::DeviceMemory, vk::ImageView),
-    vbuf: (vk::Buffer, vk::DeviceMemory, u64),
-    ibuf: (vk::Buffer, vk::DeviceMemory, u64),
-    count: u32,
+    controller: Option<MeshGpu>,
     cmd: vk::CommandBuffer,
     pool: vk::CommandPool,
     fence: vk::Fence,
@@ -372,7 +415,6 @@ impl Solid {
                 )
                 .ok()?[0];
             let fence = d.create_fence(&vk::FenceCreateInfo::default(), None).ok()?;
-            let null = (vk::Buffer::null(), vk::DeviceMemory::null(), 0);
             let mut s = Solid {
                 swap,
                 eye_w,
@@ -383,9 +425,7 @@ impl Solid {
                 views,
                 fbs,
                 depth: (dimg, dmem, dview),
-                vbuf: null,
-                ibuf: null,
-                count: 0,
+                controller: None,
                 cmd,
                 pool,
                 fence,
@@ -395,44 +435,24 @@ impl Solid {
         }
     }
 
-    /// The mesh again, in these colours.
+    /// The controller's mesh again, in these colours.
     pub fn colours(&mut self, gpu: &Gpu, c: &Colours) {
         let (v, i) = mesh(c);
-        // SAFETY: plain old data viewed as bytes; the old buffers are idle (each frame waits for its work).
-        unsafe {
-            self.free_buffers(gpu);
-            let vb = std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len() * std::mem::size_of::<Vertex>());
-            let ib = std::slice::from_raw_parts(i.as_ptr().cast::<u8>(), i.len() * 4);
-            if let (Some(a), Some(b)) = (
-                host_buffer(gpu, vb, vk::BufferUsageFlags::VERTEX_BUFFER),
-                host_buffer(gpu, ib, vk::BufferUsageFlags::INDEX_BUFFER),
-            ) {
-                self.vbuf = a;
-                self.ibuf = b;
-                self.count = i.len() as u32;
-            }
+        if let Some(old) = self.controller.take() {
+            old.free(gpu);
         }
+        self.controller = MeshGpu::upload(gpu, &v, &i);
     }
 
-    /// The mesh's buffers freed; they must be idle.
-    unsafe fn free_buffers(&mut self, gpu: &Gpu) {
-        for b in [&mut self.vbuf, &mut self.ibuf] {
-            if b.0 != vk::Buffer::null() {
-                // SAFETY: our own buffers, idle (the caller's promise).
-                unsafe {
-                    gpu.device.destroy_buffer(b.0, None);
-                    gpu.device.free_memory(b.1, None);
-                }
-                *b = (vk::Buffer::null(), vk::DeviceMemory::null(), 0);
-            }
-        }
-    }
-
-    /// The controllers (grip poses) seen from each eye, into the next image; false: nothing drawn.
-    pub fn draw(&mut self, gpu: &Gpu, views: &[xr::View], grips: &[xr::Posef]) -> bool {
-        if views.len() < 2 || self.count == 0 {
+    /// The controllers (grip poses) and the models seen from each eye, into the next image; false: nothing drawn.
+    pub fn draw(&mut self, gpu: &Gpu, views: &[xr::View], grips: &[xr::Posef], models: &[Item<'_>]) -> bool {
+        if views.len() < 2 || (grips.is_empty() && models.is_empty()) {
             return false;
         }
+        let ctl = self.controller.as_ref().filter(|_| !grips.is_empty());
+        let ctl_items: Vec<Item<'_>> = ctl
+            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation }).collect())
+            .unwrap_or_default();
         let Ok(index) = self.swap.sc.acquire_image() else { return false };
         if self.swap.sc.wait_image(xr::Duration::INFINITE).is_err() {
             return false;
@@ -453,8 +473,6 @@ impl Solid {
                 vk::SubpassContents::INLINE,
             );
             d.cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe);
-            d.cmd_bind_vertex_buffers(self.cmd, 0, &[self.vbuf.0], &[0]);
-            d.cmd_bind_index_buffer(self.cmd, self.ibuf.0, 0, vk::IndexType::UINT32);
             for (eye, v) in views.iter().take(2).enumerate() {
                 let x = (eye as u32 * self.eye_w) as f32;
                 d.cmd_set_viewport(self.cmd, 0, &[vk::Viewport {
@@ -470,9 +488,9 @@ impl Solid {
                     extent: vk::Extent2D { width: self.eye_w, height: self.eye_h },
                 }]);
                 let vp = mul(&projection(v.fov, 0.05, 20.0), &view(v.pose));
-                for g in grips {
-                    let mvp = mul(&vp, &model(*g));
-                    let r = rot(g.orientation);
+                for it in ctl_items.iter().chain(models.iter()) {
+                    let mvp = mul(&vp, &it.matrix);
+                    let r = rot(it.turn);
                     let mut push = [0f32; 28];
                     push[..16].copy_from_slice(&mvp);
                     for c in 0..3 {
@@ -480,7 +498,9 @@ impl Solid {
                     }
                     let bytes = std::slice::from_raw_parts(push.as_ptr().cast::<u8>(), 112);
                     d.cmd_push_constants(self.cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, bytes);
-                    d.cmd_draw_indexed(self.cmd, self.count, 1, 0, 0, 0);
+                    d.cmd_bind_vertex_buffers(self.cmd, 0, &[it.mesh.vbuf.0], &[0]);
+                    d.cmd_bind_index_buffer(self.cmd, it.mesh.ibuf.0, 0, vk::IndexType::UINT32);
+                    d.cmd_draw_indexed(self.cmd, it.mesh.count, 1, 0, 0, 0);
                 }
             }
             d.cmd_end_render_pass(self.cmd);
@@ -499,7 +519,9 @@ impl Solid {
         // SAFETY: our own objects, the device idle first.
         unsafe {
             d.device_wait_idle().ok();
-            self.free_buffers(gpu);
+            if let Some(m) = self.controller.take() {
+                m.free(gpu);
+            }
             for &f in &self.fbs {
                 d.destroy_framebuffer(f, None);
             }

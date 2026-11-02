@@ -21,6 +21,7 @@ openxr/enabled=true
 openxr/form_factor=0
 openxr/view_configuration=1
 openxr/reference_space=2
+openxr/extensions/eye_gaze_interaction=true
 shaders/enabled=true
 
 [physics]

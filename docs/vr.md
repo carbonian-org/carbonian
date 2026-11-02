@@ -116,6 +116,34 @@ Then (carbonian-shell 0.24.76, same day):
   keys and the input method see them. Shift, Ctrl, Alt and AltGr hold for the next key, a double tap locks them.
   Not yet: repeat, F1 to F12.
 
+Then (the same night, carbonian-shell 0.24.77, not yet released):
+
+- The start: the main panel locked to the view (where it would be from the head kept in the layout) until the
+  cameras have the head, then a dip to black and the world; a long fade in (the headset just put on).
+- The mouse in the space: while the home has the focus, its motion turns a direction around the head and the ray
+  from the head points like a controller's (any panel, the keyboard too). For other VR apps it is their gaze
+  (XR_EXT_eye_gaze_interaction, Carbonian's Monado `drivers/carbonian_pointer`, vr.conf `gaze mouse|head|off`).
+- Idle tracking (vr.conf `idle_tracking 5Hz|off`): the cameras keep the headset while no app runs (~10% of a CPU).
+- The video player (`carbonian-ctl vr home play [auto|flat|panel|360|360tb|180|180mono] FILE`, `stop`): libmpv,
+  decoded on the GPU (NVDEC) and drawn with OpenGL into a Vulkan image shared through an fd, copied on the GPU
+  (4K 360 at 30 fps: 3% of a CPU core); 360 and 180 as equirect layers around the head, flat as a cinema screen
+  or a panel; a dip to black in and out; the mouse (left pause, wheel 10 s, right back) and the controllers
+  (trigger, stick, B); nothing of it on the desktop, the sound where PipeWire's default is.
+- Figures (carbonian-notebook 13.0+carbonian23): matplotlib (`plt.show()` with carbonian_mplsixel, `pnb`), R
+  (ggplot through `carbonian_sixel`) and Julia (`jnb`) also send their plots to the home while it runs
+  (`carbonian_vrfig`, `carbonian-vr-figure FILE.png`; a socket of the home's own, devtools/vr-home/src/figures.rs):
+  panels with transparency, the plot floating. A 3D matplotlib plot stays live (a small process keeps it): dragging
+  turns it, the wheel zooms, the right button closes a figure.
+- The focus: the middle button (or the left stick's click) on a panel lights it over the others, dimmed behind a
+  veil; again, off. The right stick's click zooms.
+- 3D files (`carbonian-ctl vr home view [--real] FILE`: OBJ with its MTL's colours, STL, PLY; read on a thread):
+  objects drawn in the same Vulkan layer as the controllers, lit, fitted into half a metre or at their real size.
+  The mouse's drag turns one, the wheel sizes it, the right button takes it away; a grip holds it (both grips size
+  it). Pinned (the middle button, `pin`) it is a decoration the mouse and grips leave alone (a grip held a second
+  lets it loose). The scene is the user's file, ~/.config/carbonian/vr-scene.conf (scene.rs), written as models
+  move and read at the start; a model whose file is missing keeps its line. Next: glTF/GLB, textures, FBX through
+  Blender when installed.
+
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
 made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.
 

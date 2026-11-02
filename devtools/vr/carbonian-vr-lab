@@ -1,0 +1,23 @@
+#!/bin/sh
+# carbonian-vr-lab: the VR lab (carbonian/devtools/vr-lab, a Godot project) on the running OpenXR runtime.
+#   carbonian-vr-lab          start it in the background; its output in $XDG_RUNTIME_DIR/carbonian-vr-lab.log
+#   carbonian-vr-lab --fg     in this terminal (Ctrl-C ends it)
+# Quit from inside: Esc or q at the window, or hold the left menu button 1.5 s. A development tool (README.md):
+# Godot from /var/tmp/vr-apps/godot, or VR_LAB_GODOT.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+lab=$(readlink -f "$here/../vr-lab")
+godot=${VR_LAB_GODOT:-$(ls /var/tmp/vr-apps/godot/Godot_v*_linux.x86_64 2>/dev/null | tail -1)}
+[ -n "$godot" ] && [ -x "$godot" ] || { echo "carbonian-vr-lab: no Godot (VR_LAB_GODOT, or /var/tmp/vr-apps/godot)" >&2; exit 1; }
+[ -f "$lab/project.godot" ] || { echo "carbonian-vr-lab: no lab at $lab" >&2; exit 1; }
+if pgrep -f -- "--path $lab" >/dev/null 2>&1; then
+	echo "carbonian-vr-lab: already running" >&2
+	exit 1
+fi
+cd "$lab"
+if [ "${1:-}" = --fg ]; then
+	exec "$godot" --path "$lab" --display-driver wayland
+fi
+log=${XDG_RUNTIME_DIR:-/tmp}/carbonian-vr-lab.log
+setsid "$godot" --path "$lab" --display-driver wayland > "$log" 2>&1 < /dev/null &
+echo "carbonian-vr-lab: started (log: $log)"

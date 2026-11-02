@@ -7,7 +7,11 @@
 //! floor px py pz qx qy qz qw
 //! area  i px py pz qx qy qz qw scale radius
 //! hidden i
+//! head  px py pz qx qy qz qw
 //! ```
+//!
+//! `head` is where the head last was, tracked (written when the rest changes, and at the end): at the start, until
+//! the cameras find the headset, the main panel is shown locked to the view where it would be seen from there.
 //!
 //! In `$XDG_STATE_HOME/carbonian/vr-home-layout` (`~/.local/state/...`).
 
@@ -20,6 +24,7 @@ pub struct Layout {
     pub floor: Option<xr::Posef>,
     pub areas: Vec<(usize, xr::Posef, f32, f32)>,
     pub hidden: Vec<usize>,
+    pub head: Option<xr::Posef>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -67,6 +72,7 @@ pub fn load() -> Layout {
                     l.areas.push((i, p, nums[8].clamp(0.3, 4.0), nums[9].clamp(0.4, 4.0)));
                 }
             }
+            "head" if nums.len() == 7 => l.head = pose(&nums),
             "hidden" => l.hidden.extend(words.first().and_then(|w| w.parse::<usize>().ok())),
             _ => {}
         }
@@ -88,6 +94,9 @@ impl Layout {
         }
         for i in &self.hidden {
             s += &format!("hidden {i}\n");
+        }
+        if let Some(p) = self.head {
+            s += &format!("head {}\n", put(p));
         }
         s
     }
