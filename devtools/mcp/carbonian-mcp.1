@@ -1,0 +1,68 @@
+.TH CARBONIAN-MCP 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-mcp \- Carbonian's desktop and utilities as an MCP server, for a model to use
+.SH SYNOPSIS
+.B carbonian-mcp
+.RB [ \-\-list | \-\-version ]
+.SH DESCRIPTION
+.B carbonian-mcp
+speaks the Model Context Protocol (JSON-RPC 2.0, one message per line) on standard input and output, the way
+a model client starts it.
+Its tools are every verb of
+.BR carbonian-ctl (1),
+made at start from
+.B carbonian-ctl describe
+(named
+.BR ctl_ \fIVERB\fR,
+the arguments in one string), and a chosen set of the system's utilities: the machine's status, the volume
+.RB ( wpctl ),
+the network
+.RB ( nmcli ),
+the backlight, the palette
+.RB ( carbonian-palette (1)),
+a notification, the apps and opening them (on the desktop or in the VR home), opening a file, a 3D model
+.RB ( carbonian-view3d ),
+the VR runtime, a picture of the screens
+.RB ( grim ),
+manual pages and suspend.
+.PP
+Each tool has a tier, written at the end of its description and in its annotations:
+.B read
+only tells,
+.B change
+can be put back by the same tool, and
+.B confirm
+needs a person's yes before it runs (the client asks, as it does for any tool marked destructive).
+.PP
+Its resources are
+.BR carbonian://state ,
+.BR carbonian://windows ,
+.BR carbonian://caps ,
+.B carbonian://verbs
+and
+.BI man:// NAME . SECTION
+for every manual page of a carbonian package.
+.PP
+Programs are run with their arguments as given, never through a shell, and stopped when they take too long.
+Errors and every call made go to standard error.
+.SH OPTIONS
+.TP
+.B \-\-list
+Print the tools, one per line: the name and the tier.
+.TP
+.B \-\-version
+Print the version.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_CTL
+The carbonian-ctl to run (default: the one in PATH).
+.SH EXAMPLES
+In Claude Code:
+.PP
+.EX
+claude mcp add \-\-scope user carbonian \-\- carbonian\-mcp
+.EE
+.SH SEE ALSO
+.BR carbonian (7),
+.BR carbonian-ctl (1),
+.BR carbonian-shell (1)

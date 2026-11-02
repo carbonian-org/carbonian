@@ -1,0 +1,5 @@
+# carbonian-mcp: the desktop and the system's utilities as an MCP server (devtools/mcp), built from Rust by
+# branding/rust-deb.sh, for every port (factory/README.md, "Rust")
+source devtools/mcp
+install carbonian-mcp.1 usr/share/man/man1/carbonian-mcp.1.gz
+test {} --version

@@ -10,6 +10,7 @@ members = [
     "devtools/clock",
     "devtools/deck",
     "devtools/keyboard",
+    "devtools/mcp",
     "devtools/pause-hidden",
     "devtools/netwatch/netwatchd",
     "devtools/vr-home",
