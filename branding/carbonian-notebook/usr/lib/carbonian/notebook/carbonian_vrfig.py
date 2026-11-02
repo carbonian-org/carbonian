@@ -286,6 +286,51 @@ def main(argv):
     return 0
 
 
+def _earclip(poly):
+    """A simple polygon (its points in 3D, in order) as triangles: ears cut off one by one (a twisted or
+    degenerate rest: a fan)."""
+    pts = np.asarray(poly, float)
+    if len(pts) < 3:
+        return []
+    nrm = np.zeros(3)
+    for i in range(len(pts)):                     # Newell's normal: the polygon's plane and its turning
+        a, b = pts[i], pts[(i + 1) % len(pts)]
+        nrm += np.cross(a, b)
+    if np.linalg.norm(nrm) < 1e-12:
+        return []
+    idx = list(range(len(pts)))
+    out = []
+    guard = 0
+    while len(idx) > 3 and guard < 4 * len(pts) * len(pts):
+        guard += 1
+        n = len(idx)
+        cut = False
+        for k in range(n):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % n]
+            a, b, c = pts[i0], pts[i1], pts[i2]
+            if np.dot(np.cross(b - a, c - b), nrm) <= 0:
+                continue                           # a reflex corner: not an ear
+            inside = False
+            for j in idx:
+                if j in (i0, i1, i2):
+                    continue
+                p = pts[j]
+                if (np.dot(np.cross(b - a, p - a), nrm) >= 0 and np.dot(np.cross(c - b, p - b), nrm) >= 0
+                        and np.dot(np.cross(a - c, p - c), nrm) >= 0):
+                    inside = True
+                    break
+            if not inside:
+                out.append(np.array([a, b, c]))
+                idx.pop(k)
+                cut = True
+                break
+        if not cut:
+            break
+    for k in range(1, len(idx) - 1):
+        out.append(np.array([pts[idx[0]], pts[idx[k]], pts[idx[k + 1]]]))
+    return out
+
+
 def _mesh_of(fig):
     """A 3D figure's scene as triangles with colours, in a box about its middle (its axes' box shape kept), the
     plot's z up: (vertices (N,3), colours (N,3) 0..255, triangles (M,3)). Surfaces and polygons as they are, lines
@@ -302,9 +347,10 @@ def _mesh_of(fig):
         for k in range(1, len(poly) - 1):
             tris.append((base, base + k, base + k + 1))
 
-    for ax in fig.axes:
-        if not hasattr(ax, "get_zlim"):
-            continue
+    axes3 = [ax for ax in fig.axes if hasattr(ax, "get_zlim")]
+    for n_ax, ax in enumerate(axes3):
+        # several 3D axes in one figure: side by side, as the figure has them
+        shift = np.array([(n_ax - (len(axes3) - 1) / 2) * 2.4, 0.0, 0.0])
         lims = np.array([ax.get_xlim(), ax.get_ylim(), ax.get_zlim()], float)
         aspect = np.array(ax.get_box_aspect() if ax.get_box_aspect() is not None else (4, 4, 3), float)
         aspect = aspect / aspect.max()
@@ -313,7 +359,7 @@ def _mesh_of(fig):
             p = np.asarray(p, float)
             u = (p - lims[:, 0]) / np.where(lims[:, 1] > lims[:, 0], lims[:, 1] - lims[:, 0], 1) * 2 - 1
             u = u * aspect
-            return np.stack([u[..., 0], u[..., 2], -u[..., 1]], axis=-1)
+            return np.stack([u[..., 0], u[..., 2], -u[..., 1]], axis=-1) + shift
 
         def tube(a, b, rgb, w=0.006):
             a, b = place(a), place(b)
@@ -341,6 +387,29 @@ def _mesh_of(fig):
                     if c[3] < 0.05:
                         continue
                     add(list(place(poly)), tuple(int(x * 255) for x in c[:3]))
+            elif getattr(col, "_3dverts_codes", None) is not None:
+                # 3D contours: lines (contour3D) as tubes, filled bands (contourf) as polygons, a level a little
+                # above the one under it (their holes are the next levels' fills)
+                filled = getattr(col, "filled", False)
+                fc = np.asarray(col.get_facecolor() if filled else col.get_edgecolor())
+                for lv, (pts, codes) in enumerate(col._3dverts_codes):
+                    pts = np.asarray(pts, float)
+                    if len(pts) < 2:
+                        continue
+                    c = tuple(int(x * 255) for x in (fc[lv % len(fc)] if len(fc) else (0.8, 0.8, 0.8, 1))[:3])
+                    codes = np.asarray(codes) if codes is not None else np.r_[1, np.full(len(pts) - 1, 2)]
+                    starts = list(np.flatnonzero(codes == 1)) + [len(pts)]
+                    for a0, a1 in zip(starts[:-1], starts[1:]):
+                        sub = pts[a0:a1][codes[a0:a1] != 79]
+                        if filled and len(sub) >= 3:
+                            poly = place(sub)
+                            nrm = np.cross(poly[1] - poly[0], poly[2] - poly[0])
+                            nrm = nrm / (np.linalg.norm(nrm) or 1)
+                            for tri in _earclip(poly):
+                                add(list(tri + abs(nrm) * 0.002 * lv), c)
+                        elif not filled:
+                            for k in range(len(sub) - 1):
+                                tube(sub[k], sub[k + 1], c, 0.004)
             elif isinstance(col, art3d.Line3DCollection):
                 lc = np.asarray(col.get_color())
                 for i, seg in enumerate(getattr(col, "_segments3d", [])):
@@ -359,6 +428,13 @@ def _mesh_of(fig):
                     for k in range(4):
                         add([o[k], o[(k + 1) % 4], top], c)
                         add([o[(k + 1) % 4], o[k], bot], c)
+        for patch in ax.patches:                        # ax.bar(..., zs=, zdir=) and other 2D shapes put in 3D
+            seg = getattr(patch, "_segment3d", None)
+            if seg is None or len(seg) < 3:
+                continue
+            c = tuple(int(x * 255) for x in mc.to_rgb(patch.get_facecolor()))
+            for tri in _earclip(place(np.asarray(seg, float))):
+                add(list(tri), c)
         for line in ax.lines:                           # ax.plot(x, y, z): its points as tubes
             xs, ys, zs = (np.asarray(t, float) for t in getattr(line, "_verts3d", ([], [], [])))
             c = tuple(int(x * 255) for x in mc.to_rgb(line.get_color()))
