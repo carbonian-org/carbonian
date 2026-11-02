@@ -18,6 +18,7 @@ T = [
  ("MODEL_DROP","model_drop","m",0.25,"... this far under the eyes"),
  ("MODEL_FIT","model_fit","m",0.5,"... fitted into a box this big (unless at its real size)"),
  ("MODEL_GAP","model_gap","m",0.6,"... the next one this far to the right when the place is taken"),
+ ("CONTROLLERS","controllers","b",1.0,"the controllers: off, not drawn and not read (the mouse and the keyboard only); the quick settings' VR controllers tile"),
  ("ANIMATION_SPEED","animation_speed","pct",1.0,"the 3D models' animations (spin, orbit, path...) at this speed: 100% as written (an orbit given in real time: real time), 0% stopped, 8640000% a day a hundredth of a second"),
  ("MODEL_RAD_PER_PX","model_turn_speed","rad",0.006,"the mouse's drag turns a model this much a pixel"),
  ("ZOOM_DISTANCE","zoom_distance","m",0.7,"the zoom: the panel this far ahead"),
@@ -67,7 +68,7 @@ use std::sync::{Mutex, RwLock};
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {''')
 for c,k,u,d,doc in T:
-    rs.append(f"    /// {doc} ({ {'m':'metres','deg':'degrees','rad':'radians','pct':'0..1','s':'seconds','x':'a number'}[u] })")
+    rs.append(f"    /// {doc} ({ {'m':'metres','deg':'degrees','rad':'radians','pct':'0..1','s':'seconds','x':'a number','b':'1 on, 0 off'}[u] })")
     rs.append(f"    pub {k}: f32,")
 rs.append("}\n\npub const DEFAULT: Settings = Settings {")
 for c,k,u,d,doc in T:
@@ -134,6 +135,11 @@ fn value(unit: &str, text: &str) -> Option<f32> {
             Some(t) => num(t)? / 1000.0,
             None => num(text.strip_suffix('s').unwrap_or(text))?,
         },
+        "b" => match text.trim() {
+            "on" | "yes" | "true" | "1" => 1.0,
+            "off" | "no" | "false" | "0" => 0.0,
+            _ => return None,
+        },
         _ => num(text.strip_suffix('x').unwrap_or(text))?,
     };
     (v >= 0.0).then_some(v)
@@ -179,20 +185,21 @@ pub fn reload_if_changed() -> Option<Vec<String>> {
 ''')
 open('settings.rs','w').write("\n".join(rs))
 # the conf file
-units = {'m':'m','deg':'deg','rad':'deg','pct':'%','s':'s','x':''}
+units = {'m':'m','deg':'deg','rad':'deg','pct':'%','s':'s','x':'','b':''}
 def fmt(u,d):
     if u=='m': return (f"{d*100:g}cm" if d < 1 else f"{d:g}m")
     if u=='rad': return f"{math.degrees(d):.3g}deg"
     if u=='deg': return f"{d:g}deg"
     if u=='pct': return f"{d*100:g}%"
     if u=='s': return f"{d:g}s"
+    if u=='b': return "on" if d else "off"
     return f"{d:g}"
 conf = ["# vr-home.conf: Carbonian's VR home (carbonian-vr-home; carbonian-ctl vr home on). Yours goes in",
         "# ~/.config/carbonian/vr-home.conf: a line there wins over the same line here. Read again as soon as a file",
-        "# changes (or carbonian-ctl vr home reload): no restart. Units: m, cm, mm; deg; % ; s, ms.",
+        "# changes (or carbonian-ctl vr home reload): no restart. Units: m, cm, mm; deg; % ; s, ms; on, off.",
         "# eye_height (the head's height over the floor, seated) is vr.conf's: the lab reads it too.",""]
 sections = [("what: where things go", ["panel_distance","panel_width","panel_drop","terminal_distance","keyboard_distance","keyboard_drop","keyboard_tilt","figure_distance","figure_turn","model_distance","model_drop","model_fit","model_gap","zoom_distance","zoom_width","zoom_height","zoom_grow","cinema_radius","cinema_angle","video_panel_distance","video_panel_width"]),
-            ("how it feels", ["measure_surface", "mouse_speed","mouse_pitch","mouse_hide","model_turn_speed","animation_speed","panel_size_step","panel_push_step","controllers_hide","focus_speed","video_bar_hide"]),
+            ("how it feels", ["measure_surface", "mouse_speed","mouse_pitch","mouse_hide","model_turn_speed","animation_speed","controllers","panel_size_step","panel_push_step","controllers_hide","focus_speed","video_bar_hide"]),
             ("how it looks", ["focus_dim","fade_start_hold","fade_start","fade_in","video_dip","video_in","floor_darken","floor_grid","floor_grid_major","floor_ruler"])]
 byk = {k:(c,k,u,d,doc) for c,k,u,d,doc in T}
 for title, keys in sections:

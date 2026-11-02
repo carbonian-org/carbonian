@@ -35,6 +35,8 @@ pub struct Settings {
     pub model_fit: f32,
     /// ... the next one this far to the right when the place is taken (metres)
     pub model_gap: f32,
+    /// the controllers: off, not drawn and not read (the mouse and the keyboard only); the quick settings' VR controllers tile (1 on, 0 off)
+    pub controllers: f32,
     /// the 3D models' animations (spin, orbit, path...) at this speed: 100% as written (an orbit given in real time: real time), 0% stopped, 8640000% a day a hundredth of a second (0..1)
     pub animation_speed: f32,
     /// the mouse's drag turns a model this much a pixel (radians)
@@ -111,6 +113,7 @@ pub const DEFAULT: Settings = Settings {
     model_drop: 0.25,
     model_fit: 0.5,
     model_gap: 0.6,
+    controllers: 1.0,
     animation_speed: 1.0,
     model_turn_speed: 0.006,
     zoom_distance: 0.7,
@@ -158,6 +161,7 @@ const KEYS: &[(&str, &str)] = &[
     ("model_drop", "m"),
     ("model_fit", "m"),
     ("model_gap", "m"),
+    ("controllers", "b"),
     ("animation_speed", "pct"),
     ("model_turn_speed", "rad"),
     ("zoom_distance", "m"),
@@ -213,6 +217,7 @@ fn set(s: &mut Settings, key: &str, v: f32) {
         "model_drop" => s.model_drop = v,
         "model_fit" => s.model_fit = v,
         "model_gap" => s.model_gap = v,
+        "controllers" => s.controllers = v,
         "animation_speed" => s.animation_speed = v,
         "model_turn_speed" => s.model_turn_speed = v,
         "zoom_distance" => s.zoom_distance = v,
@@ -287,6 +292,11 @@ fn value(unit: &str, text: &str) -> Option<f32> {
         "s" => match text.strip_suffix("ms") {
             Some(t) => num(t)? / 1000.0,
             None => num(text.strip_suffix('s').unwrap_or(text))?,
+        },
+        "b" => match text.trim() {
+            "on" | "yes" | "true" | "1" => 1.0,
+            "off" | "no" | "false" | "0" => 0.0,
+            _ => return None,
         },
         _ => num(text.strip_suffix('x').unwrap_or(text))?,
     };

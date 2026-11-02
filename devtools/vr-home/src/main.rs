@@ -1621,8 +1621,15 @@ fn main() {
             }
         }
 
-        // the controllers (only with the focus)
-        if focused && session.sync_actions(&[xr::ActiveActionSet::new(&set)]).is_ok() {
+        // the controllers (only with the focus; none when switched off: vr-home.conf controllers off, the quick
+        // settings' tile; what a hand held is let go)
+        let controllers_on = cfg().controllers > 0.5;
+        if !controllers_on {
+            grabbing = None;
+            model_grab = [None, None];
+            model_scale0 = None;
+        }
+        if focused && controllers_on && session.sync_actions(&[xr::ActiveActionSet::new(&set)]).is_ok() {
             // the left menu: a short press recenters (on its release); held 1.5 s, the floor is measured where the lower
             // controller lies (the other one, put on the floor)
             if let Ok(m) = menu.state(&session, hands[0]) {
@@ -1840,7 +1847,7 @@ fn main() {
         if focused && panel.placed {
             let arranged = arrangement(&panel, &panel_scs, &away(&hidden, &own), cylinder);
             let owns = own_shown(&own, &panel_scs, &hidden, per_px);
-            for h in 0..2 {
+            for h in (0..2).filter(|_| controllers_on) {
                 let tracked = |l: &xr::SpaceLocation| {
                     l.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID)
                         && l.location_flags.contains(xr::SpaceLocationFlags::ORIENTATION_VALID)

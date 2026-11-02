@@ -176,6 +176,22 @@ def dgpu():   # which apps the launcher starts on the dedicated GPU: auto (the p
 
 BAR_FILE = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'bar-top')
 
+VR_HOME_CONF = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'carbonian', 'vr-home.conf')
+VR_MODE = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/nonexistent', 'carbonian-vr-mode')
+
+def vr_controllers():   # the VR home's controllers on or off (vr-home.conf controllers; the home reads it at once)
+    if not os.path.exists(VR_MODE):   # the home is not running: unavailable
+        return None
+    on = True
+    try:
+        for line in open(VR_HOME_CONF):
+            w = line.split('#')[0].split()
+            if len(w) >= 2 and w[0] == 'controllers':
+                on = w[1] not in ('off', 'no', 'false', '0')
+    except OSError:
+        pass
+    return {'on': on, 'detail': 'on' if on else 'off'}
+
 def bar():
     pos = 'top' if os.path.exists(BAR_FILE) else 'bottom'   # the file is the choice, and tmux.conf follows it
     return {'on': pos == 'top', 'detail': pos}
@@ -356,6 +372,20 @@ def toggle(name, state):
                 os.remove(BAR_FILE)
         except OSError:
             pass
+    elif name == 'vr_controllers':   # the user's vr-home.conf: its controllers line replaced
+        try:
+            lines = open(VR_HOME_CONF).read().splitlines()
+        except OSError:
+            lines = []
+        lines = [l for l in lines if l.split('#')[0].split()[:1] != ['controllers']]
+        lines.append('controllers ' + ('off' if on else 'on'))
+        try:
+            os.makedirs(os.path.dirname(VR_HOME_CONF), exist_ok=True)
+            tmp = VR_HOME_CONF + '.new'
+            open(tmp, 'w').write('\n'.join(lines) + '\n')
+            os.replace(tmp, VR_HOME_CONF)
+        except OSError:
+            pass
     elif name == 'night':
         run('carbonian-ctl', 'night', 'next')
     elif name == 'filter':
@@ -418,7 +448,8 @@ TILES = [('wifi', 'Wi-Fi', '\U000f05a9', wifi), ('bluetooth', 'Bluetooth', '\U00
          ('hints', 'Key hints', '\U000f030c', hints), ('touchpad', 'Touchpad', '\U000f037d', touchpad),
          ('animations', 'Animations', '\U000f0d1b', animations),
          ('toasts', 'Toasts', '\U000f1576', toasts), ('dnd', 'Silent', '\U000f009b', dnd), ('awake', 'Stay awake', '\U000f0176', awake), ('scale', 'Scale', '\U000f0349', scale), ('night', 'Night light', '\U000f0594', night),
-         ('filter', 'Filter', '\U000f0232', filt), ('style', 'Style', '\U000f07f4', style)]
+         ('filter', 'Filter', '\U000f0232', filt), ('style', 'Style', '\U000f07f4', style),
+         ('vr_controllers', 'VR controllers', '\U000f0297', vr_controllers)]
 if dgpu() is not None:   # only a machine with a second GPU has the tile
     TILES.insert(4, ('dgpu', 'GPU', '\U000f0379', dgpu))
 SLIDERS = [('volume', 'volume', '\U000f057e', volume), ('brightness', 'brightness', '\U000f00df', brightness)]
