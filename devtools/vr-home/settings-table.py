@@ -18,6 +18,7 @@ T = [
  ("MODEL_DROP","model_drop","m",0.25,"... this far under the eyes"),
  ("MODEL_FIT","model_fit","m",0.5,"... fitted into a box this big (unless at its real size)"),
  ("MODEL_GAP","model_gap","m",0.6,"... the next one this far to the right when the place is taken"),
+ ("ANIMATION_SPEED","animation_speed","pct",1.0,"the 3D models' animations (spin, orbit, path...) at this speed: 100% as written (an orbit given in real time: real time), 0% stopped, 8640000% a day a hundredth of a second"),
  ("MODEL_RAD_PER_PX","model_turn_speed","rad",0.006,"the mouse's drag turns a model this much a pixel"),
  ("ZOOM_DISTANCE","zoom_distance","m",0.7,"the zoom: the panel this far ahead"),
  ("ZOOM_MAX_W","zoom_width","m",1.35,"... as big as fits this wide"),
@@ -191,7 +192,7 @@ conf = ["# vr-home.conf: Carbonian's VR home (carbonian-vr-home; carbonian-ctl v
         "# changes (or carbonian-ctl vr home reload): no restart. Units: m, cm, mm; deg; % ; s, ms.",
         "# eye_height (the head's height over the floor, seated) is vr.conf's: the lab reads it too.",""]
 sections = [("what: where things go", ["panel_distance","panel_width","panel_drop","terminal_distance","keyboard_distance","keyboard_drop","keyboard_tilt","figure_distance","figure_turn","model_distance","model_drop","model_fit","model_gap","zoom_distance","zoom_width","zoom_height","zoom_grow","cinema_radius","cinema_angle","video_panel_distance","video_panel_width"]),
-            ("how it feels", ["measure_surface", "mouse_speed","mouse_pitch","mouse_hide","model_turn_speed","panel_size_step","panel_push_step","controllers_hide","focus_speed","video_bar_hide"]),
+            ("how it feels", ["measure_surface", "mouse_speed","mouse_pitch","mouse_hide","model_turn_speed","animation_speed","panel_size_step","panel_push_step","controllers_hide","focus_speed","video_bar_hide"]),
             ("how it looks", ["focus_dim","fade_start_hold","fade_start","fade_in","video_dip","video_in","floor_darken","floor_grid","floor_grid_major","floor_ruler"])]
 byk = {k:(c,k,u,d,doc) for c,k,u,d,doc in T}
 for title, keys in sections:

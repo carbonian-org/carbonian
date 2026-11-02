@@ -12,6 +12,9 @@ publish = false
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
 openxr = { version = "0.22.0", features = ["loaded"] }
 libc = "0.2"
+# the textures of 3D models (pure Rust)
+png = "0.18"
+zune-jpeg = "0.5"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

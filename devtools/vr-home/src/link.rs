@@ -22,6 +22,7 @@ const SHM_FRAME: u32 = 16; // [panel, w, h] with the client's pool fd, then [str
 const DMABUF_FRAME: u32 = 17; // [panel, w, h] with the planes' fds, [format, modifier low, high, id], a record a plane
 const RELOAD: u32 = 18; // read the settings again
 const FLOOR: u32 = 19; // the floor where the lower controller lies
+const ANIMATE: u32 = 20; // a: the text's length; the text (as a PLAY's path): the last model's animations
 const PIN: u32 = 15; // a: 1 pin the last model touched, 0 unpin it
 
 // the home to the shell
@@ -72,6 +73,8 @@ pub enum Message {
     Reload,
     /// The floor measured: a controller lies on it (carbonian-ctl vr home floor).
     Floor,
+    /// The last model touched animated (its words: spin 30deg/s, bob 5cm 4s, move ..., pulse 10% 2s, stop).
+    Animate(String),
     /// A panel's picture in its client's own memory (zero copy): the box that changed is to be copied out of it, then
     /// SHM_DONE sent with its id.
     ShmFrame(ShmFrame),
@@ -276,7 +279,11 @@ impl Link {
                 if bytes.len() >= len {
                     bytes.truncate(len);
                     let path = String::from_utf8_lossy(&bytes).into_owned();
-                    out.push(if kind == VIEW { Message::View(path, value != 0) } else { Message::Play(path, value) });
+                    out.push(match kind {
+                        VIEW => Message::View(path, value != 0),
+                        ANIMATE => Message::Animate(path),
+                        _ => Message::Play(path, value),
+                    });
                 } else {
                     self.play = Some((kind, len, value, bytes));
                 }
@@ -359,7 +366,7 @@ impl Link {
                 MOUSE_BUTTON => out.push(Message::MouseButton(words[1], words[2] != 0)),
                 MOUSE_AXIS if words[3] & 1 != 0 => out.push(Message::PanelAxis(words[1] as i32, words[3])),
                 MOUSE_AXIS => out.push(Message::MouseAxis(words[1] as i32)),
-                PLAY | VIEW if words[1] > 0 && words[1] <= 4000 => self.play = Some((words[0], words[1] as usize, words[2], Vec::new())),
+                PLAY | VIEW | ANIMATE if words[1] > 0 && words[1] <= 4000 => self.play = Some((words[0], words[1] as usize, words[2], Vec::new())),
                 PIN => out.push(Message::Pin(words[1] != 0)),
                 RELOAD => out.push(Message::Reload),
                 FLOOR => out.push(Message::Floor),

@@ -2,6 +2,8 @@
 //! binary) and PLY (text or binary little endian, vertex colours when it has them), read without libraries into
 //! one mesh: positions, normals (computed when the file has none: smooth where faces share a vertex), colours
 //! (linear, for the sRGB target), triangles. Read on a thread of its own: a big file never stalls a frame.
+//! An OBJ's textures too: its `vt` coordinates and its MTL's `map_Kd` (PNG or JPEG, sRGB; an alpha below half cuts the
+//! surface away, for rings and leaves), the triangles grouped by the picture they use.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,11 +14,29 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub nrm: [f32; 3],
     pub col: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+/// A picture, RGBA (sRGB), rows top down.
+pub struct Image {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// A run of the indices drawn with one picture (an index into `images`; none: plain colour).
+#[derive(Clone, Copy, Debug)]
+pub struct Part {
+    pub first: u32,
+    pub count: u32,
+    pub image: Option<usize>,
 }
 
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    pub parts: Vec<Part>,
+    pub images: Vec<Image>,
     /// The bounding box, in the file's units.
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -43,8 +63,9 @@ fn linear(c: [f32; 3]) -> [f32; 3] {
 pub fn load(path: &Path, default_colour: [f32; 3]) -> Result<Mesh, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut tex = Textures::default();
     let (mut pos, mut tris, mut cols, mut nrms) = match ext.as_str() {
-        "obj" => obj(&data, path, default_colour)?,
+        "obj" => obj(&data, path, default_colour, &mut tex)?,
         "stl" => stl(&data, default_colour)?,
         "ply" => ply(&data, default_colour)?,
         _ => return Err(format!("{}: not OBJ, STL or PLY", path.display())),
@@ -55,6 +76,7 @@ pub fn load(path: &Path, default_colour: [f32; 3]) -> Result<Mesh, String> {
     if tris.len() / 3 > MAX_TRIANGLES {
         eprintln!("carbonian-vr-home: {}: {} triangles, the first {MAX_TRIANGLES} shown", path.display(), tris.len() / 3);
         tris.truncate(MAX_TRIANGLES * 3);
+        tex.tri_image.truncate(MAX_TRIANGLES);
     }
     if cols.len() != pos.len() {
         cols = vec![linear(default_colour); pos.len()];
@@ -70,13 +92,118 @@ pub fn load(path: &Path, default_colour: [f32; 3]) -> Result<Mesh, String> {
             max[i] = max[i].max(p[i]);
         }
     }
+    if tex.uv.len() != pos.len() {
+        tex.uv = vec![[0.0, 0.0]; pos.len()];
+    }
     let vertices = pos
         .drain(..)
         .zip(nrms)
         .zip(cols)
-        .map(|((p, n), c)| Vertex { pos: p, nrm: n, col: c })
+        .zip(tex.uv)
+        .map(|(((p, n), c), uv)| Vertex { pos: p, nrm: n, col: c, uv })
         .collect();
-    Ok(Mesh { vertices, indices: tris, min, max })
+    // the pictures read (a file that would not read: its triangles plain), the triangles grouped by picture
+    let mut images = Vec::new();
+    let mut slot: Vec<Option<usize>> = Vec::new();
+    for f in &tex.files {
+        match image(f) {
+            Ok(i) => {
+                slot.push(Some(images.len()));
+                images.push(i);
+            }
+            Err(e) => {
+                eprintln!("carbonian-vr-home: {e}");
+                slot.push(None);
+            }
+        }
+    }
+    let (indices, parts) = if tex.tri_image.len() == tris.len() / 3 && !images.is_empty() {
+        let mut order: Vec<usize> = (0..tris.len() / 3).collect();
+        let which = |t: usize| tex.tri_image[t].and_then(|f| slot[f]);
+        order.sort_by_key(|&t| which(t).map_or(0, |i| i + 1));
+        let mut indices = Vec::with_capacity(tris.len());
+        let mut parts: Vec<Part> = Vec::new();
+        for t in order {
+            let img = which(t);
+            match parts.last_mut() {
+                Some(p) if p.image == img => p.count += 3,
+                _ => parts.push(Part { first: indices.len() as u32, count: 3, image: img }),
+            }
+            indices.extend_from_slice(&tris[t * 3..t * 3 + 3]);
+        }
+        (indices, parts)
+    } else {
+        let n = tris.len() as u32;
+        (tris, vec![Part { first: 0, count: n, image: None }])
+    };
+    Ok(Mesh { vertices, indices, parts, images, min, max })
+}
+
+/// An OBJ's texture coordinates (a vertex each), the picture files its materials name, which one each triangle uses.
+#[derive(Default)]
+struct Textures {
+    uv: Vec<[f32; 2]>,
+    files: Vec<PathBuf>,
+    tri_image: Vec<Option<usize>>,
+}
+
+/// The biggest side a picture is kept at (bigger ones halved until they fit).
+const MAX_SIDE: u32 = 8192;
+
+/// A PNG or JPEG read into RGBA.
+pub fn image(path: &Path) -> Result<Image, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let data = std::fs::read(path).map_err(|e| err(&e))?;
+    let mut img = if data.starts_with(b"\x89PNG") {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(&data));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut r = dec.read_info().map_err(|e| err(&e))?;
+        let mut buf = vec![0; r.output_buffer_size().ok_or_else(|| err(&"too big"))?];
+        let info = r.next_frame(&mut buf).map_err(|e| err(&e))?;
+        let (w, h) = (info.width, info.height);
+        let px = &buf[..info.buffer_size()];
+        let rgba: Vec<u8> = match info.color_type {
+            png::ColorType::Rgba => px.to_vec(),
+            png::ColorType::Rgb => px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+            png::ColorType::GrayscaleAlpha => px.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+            png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::Indexed => return Err(err(&"an indexed PNG not expanded")),
+        };
+        Image { w, h, rgba }
+    } else if data.starts_with(&[0xff, 0xd8]) {
+        use zune_jpeg::zune_core::colorspace::ColorSpace;
+        use zune_jpeg::zune_core::options::DecoderOptions;
+        let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA).set_max_width(1 << 15).set_max_height(1 << 15);
+        let mut dec = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(&data), opts);
+        let rgba = dec.decode().map_err(|e| err(&e))?;
+        let (w, h) = dec.dimensions().ok_or_else(|| err(&"no size"))?;
+        Image { w: w as u32, h: h as u32, rgba }
+    } else {
+        return Err(err(&"not PNG or JPEG"));
+    };
+    if img.rgba.len() != (img.w * img.h * 4) as usize || img.w == 0 || img.h == 0 {
+        return Err(err(&"a picture of an odd size"));
+    }
+    while img.w.max(img.h) > MAX_SIDE {
+        img = half(&img);
+    }
+    Ok(img)
+}
+
+/// Half as big each way (boxes of four averaged).
+fn half(i: &Image) -> Image {
+    let (w, h) = ((i.w / 2).max(1), (i.h / 2).max(1));
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..4 {
+                let at = |xx: u32, yy: u32| u32::from(i.rgba[((yy.min(i.h - 1) * i.w + xx.min(i.w - 1)) * 4 + c) as usize]);
+                let s = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                rgba[((y * w + x) * 4 + c) as usize] = (s / 4) as u8;
+            }
+        }
+    }
+    Image { w, h, rgba }
 }
 
 type Parts = (Vec<[f32; 3]>, Vec<u32>, Vec<[f32; 3]>, Vec<[f32; 3]>);
@@ -105,19 +232,22 @@ fn floats<'a>(it: impl Iterator<Item = &'a str>) -> Vec<f32> {
     it.filter_map(|s| s.parse::<f32>().ok()).collect()
 }
 
-/// OBJ: v, vn, f (polygons as fans; v, v/t, v//n, v/t/n; negative indices), usemtl with the MTL's Kd.
-fn obj(data: &[u8], path: &Path, default_colour: [f32; 3]) -> Result<Parts, String> {
+/// OBJ: v, vt, vn, f (polygons as fans; v, v/t, v//n, v/t/n; negative indices), usemtl with the MTL's Kd and map_Kd.
+fn obj(data: &[u8], path: &Path, default_colour: [f32; 3], tex: &mut Textures) -> Result<Parts, String> {
     let text = String::from_utf8_lossy(data);
     let mut vs: Vec<[f32; 3]> = Vec::new();
+    let mut vts: Vec<[f32; 2]> = Vec::new();
     let mut vns: Vec<[f32; 3]> = Vec::new();
-    let mut materials: HashMap<String, [f32; 3]> = HashMap::new();
+    // a material: its colour, its picture (an index into tex.files)
+    let mut materials: HashMap<String, ([f32; 3], Option<usize>)> = HashMap::new();
     let mut colour = linear(default_colour);
+    let mut picture: Option<usize> = None;
     // each distinct (position, normal, colour) a vertex of its own
     let mut out_pos = Vec::new();
     let mut out_nrm = Vec::new();
     let mut out_col = Vec::new();
     let mut tris = Vec::new();
-    let mut seen: HashMap<(u32, i64, u32), u32> = HashMap::new();
+    let mut seen: HashMap<(u32, i64, i64, u32), u32> = HashMap::new();
     let mut colour_id = 0u32;
     let mut has_normals = true;
     for line in text.lines() {
@@ -127,6 +257,12 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3]) -> Result<Parts, Stri
                 let f = floats(w);
                 if f.len() >= 3 {
                     vs.push([f[0], f[1], f[2]]);
+                }
+            }
+            Some("vt") => {
+                let f = floats(w);
+                if f.len() >= 2 {
+                    vts.push([f[0], 1.0 - f[1]]); // OBJ's v up from the bottom; pictures' rows down from the top
                 }
             }
             Some("vn") => {
@@ -143,11 +279,26 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3]) -> Result<Parts, Stri
                     for l in m.lines() {
                         let mut mw = l.split_whitespace();
                         match mw.next() {
-                            Some("newmtl") => name = mw.collect::<Vec<_>>().join(" "),
+                            Some("newmtl") => {
+                                name = mw.collect::<Vec<_>>().join(" ");
+                                materials.insert(name.clone(), (linear(default_colour), None));
+                            }
                             Some("Kd") => {
                                 let f = floats(mw);
                                 if f.len() >= 3 {
-                                    materials.insert(name.clone(), linear([f[0], f[1], f[2]]));
+                                    materials.entry(name.clone()).or_insert((linear(default_colour), None)).0 =
+                                        linear([f[0], f[1], f[2]]);
+                                }
+                            }
+                            Some("map_Kd") => {
+                                // the file is the last word (options before it are not read)
+                                if let Some(file) = mw.next_back() {
+                                    let f = dir.join(file);
+                                    let i = tex.files.iter().position(|g| g == &f).unwrap_or_else(|| {
+                                        tex.files.push(f);
+                                        tex.files.len() - 1
+                                    });
+                                    materials.entry(name.clone()).or_insert((linear(default_colour), None)).1 = Some(i);
                                 }
                             }
                             _ => {}
@@ -157,7 +308,10 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3]) -> Result<Parts, Stri
             }
             Some("usemtl") => {
                 let name = w.collect::<Vec<_>>().join(" ");
-                colour = materials.get(&name).copied().unwrap_or(linear(default_colour));
+                let (c, p) = materials.get(&name).copied().unwrap_or((linear(default_colour), None));
+                // a picture's colours as they are (a Kd of white); the Kd alone otherwise
+                colour = if p.is_some() { [1.0; 3] } else { c };
+                picture = p;
                 colour_id += 1;
             }
             Some("f") => {
@@ -165,7 +319,7 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3]) -> Result<Parts, Stri
                 for item in w {
                     let mut parts = item.split('/');
                     let vi: i64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                    let _ = parts.next();
+                    let ti: Option<i64> = parts.next().and_then(|s| s.parse().ok());
                     let ni: Option<i64> = parts.next().and_then(|s| s.parse().ok());
                     let resolve = |i: i64, len: usize| -> Option<usize> {
                         if i > 0 && (i as usize) <= len {
@@ -181,17 +335,20 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3]) -> Result<Parts, Stri
                     if n.is_none() {
                         has_normals = false;
                     }
-                    let key = (v as u32, n.map_or(-1, |n| n as i64), colour_id);
+                    let t = ti.and_then(|t| resolve(t, vts.len()));
+                    let key = (v as u32, n.map_or(-1, |n| n as i64), t.map_or(-1, |t| t as i64), colour_id);
                     let idx = *seen.entry(key).or_insert_with(|| {
                         out_pos.push(vs[v]);
                         out_nrm.push(n.map_or([0.0, 0.0, 0.0], |n| vns[n]));
                         out_col.push(colour);
+                        tex.uv.push(t.map_or([0.0, 0.0], |t| vts[t]));
                         (out_pos.len() - 1) as u32
                     });
                     poly.push(idx);
                 }
                 for k in 1..poly.len().saturating_sub(1) {
                     tris.extend_from_slice(&[poly[0], poly[k], poly[k + 1]]);
+                    tex.tri_image.push(picture);
                 }
             }
             _ => {}

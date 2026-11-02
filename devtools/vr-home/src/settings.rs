@@ -35,6 +35,8 @@ pub struct Settings {
     pub model_fit: f32,
     /// ... the next one this far to the right when the place is taken (metres)
     pub model_gap: f32,
+    /// the 3D models' animations (spin, orbit, path...) at this speed: 100% as written (an orbit given in real time: real time), 0% stopped, 8640000% a day a hundredth of a second (0..1)
+    pub animation_speed: f32,
     /// the mouse's drag turns a model this much a pixel (radians)
     pub model_turn_speed: f32,
     /// the zoom: the panel this far ahead (metres)
@@ -109,6 +111,7 @@ pub const DEFAULT: Settings = Settings {
     model_drop: 0.25,
     model_fit: 0.5,
     model_gap: 0.6,
+    animation_speed: 1.0,
     model_turn_speed: 0.006,
     zoom_distance: 0.7,
     zoom_width: 1.35,
@@ -155,6 +158,7 @@ const KEYS: &[(&str, &str)] = &[
     ("model_drop", "m"),
     ("model_fit", "m"),
     ("model_gap", "m"),
+    ("animation_speed", "pct"),
     ("model_turn_speed", "rad"),
     ("zoom_distance", "m"),
     ("zoom_width", "m"),
@@ -209,6 +213,7 @@ fn set(s: &mut Settings, key: &str, v: f32) {
         "model_drop" => s.model_drop = v,
         "model_fit" => s.model_fit = v,
         "model_gap" => s.model_gap = v,
+        "animation_speed" => s.animation_speed = v,
         "model_turn_speed" => s.model_turn_speed = v,
         "zoom_distance" => s.zoom_distance = v,
         "zoom_width" => s.zoom_width = v,

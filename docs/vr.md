@@ -141,8 +141,16 @@ Then (the same night, carbonian-shell 0.24.77, not yet released):
   The mouse's drag turns one, the wheel sizes it, the right button takes it away; a grip holds it (both grips size
   it). Pinned (the middle button, `pin`) it is a decoration the mouse and grips leave alone (a grip held a second
   lets it loose). The scene is the user's file, ~/.config/carbonian/vr-scene.conf (scene.rs), written as models
-  move and read at the start; a model whose file is missing keeps its line. Next: glTF/GLB, textures, FBX through
-  Blender when installed.
+  move and read at the start, and again when someone else changes it; a model whose file is missing keeps its line.
+  Textures: an OBJ's `vt` and its MTL's `map_Kd` (PNG, JPEG; sRGB, mipmapped; an alpha under half cuts the surface).
+  Animations (`carbonian-ctl vr home animate WORDS` on the last model touched, or the scene line): spin, bob, move,
+  pulse, orbit (Kepler: ecc, peri, tilt, node, phase, `around NAME`), path (Catmull-Rom through points, bounce,
+  face), from `since UNIX` so an orbit given in real time is right whenever the home starts; vr-home.conf's
+  `animation_speed` runs them all. Light: the room's, `glow`, or `sunlit NAME [from X Y Z]` (one sun, the far side
+  dark). Pinned models and `scenery` (no interaction at all: a ground, a planet) are drawn in a layer behind the
+  panels; the controllers and a model in hand in one over them. A model far off (a sun at its real distance) is
+  drawn at 200 m and as much smaller: the same in the eyes. Next: glTF/GLB, FBX through Blender when installed, the
+  solar system generator (carbonian-vr-solar: the planets where they are now, an orrery or the real sky).
 
 A Carbonian VR Home is **not a screen showing the desktop**. It is one more client of what the desktop is
 made of, drawn for VR at the headset's resolution: crisp text, not a video of a monitor on a wall.

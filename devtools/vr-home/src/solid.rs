@@ -45,14 +45,57 @@ pub fn model_matrix(pose: xr::Posef, scale: f32, centre: [f32; 3]) -> Mat4 {
     mul(&model(pose), &st)
 }
 
-/// A mesh on the GPU (host-visible buffers: written once, read by the GPU each frame).
+/// A picture on the GPU, sampled by the solids' shader (its mip levels made by blits), and its descriptor set.
+struct Texture {
+    image: vk::Image,
+    mem: vk::DeviceMemory,
+    view: vk::ImageView,
+    set: vk::DescriptorSet,
+    pool: vk::DescriptorPool,
+}
+
+impl Texture {
+    fn free(&self, gpu: &Gpu) {
+        // SAFETY: our own objects, idle.
+        unsafe {
+            gpu.device.free_descriptor_sets(self.pool, &[self.set]).ok();
+            gpu.device.destroy_image_view(self.view, None);
+            gpu.device.destroy_image(self.image, None);
+            gpu.device.free_memory(self.mem, None);
+        }
+    }
+}
+
+/// A mesh on the GPU (host-visible buffers: written once, read by the GPU each frame), drawn in runs, each with its
+/// picture (an index into `textures`) or plain.
 pub struct MeshGpu {
     vbuf: (vk::Buffer, vk::DeviceMemory, u64),
     ibuf: (vk::Buffer, vk::DeviceMemory, u64),
-    count: u32,
+    parts: Vec<(u32, u32, Option<usize>)>,
+    textures: Vec<Texture>,
 }
 
 impl MeshGpu {
+    /// A model read from a file (models.rs), its pictures with it.
+    pub fn upload_mesh(gpu: &Gpu, solid: &Solid, mesh: &crate::models::Mesh) -> Option<MeshGpu> {
+        let mut m = MeshGpu::upload(gpu, &mesh.vertices, &mesh.indices)?;
+        let mut slot = Vec::new();
+        for img in &mesh.images {
+            match solid.texture(gpu, img) {
+                Some(t) => {
+                    slot.push(Some(m.textures.len()));
+                    m.textures.push(t);
+                }
+                None => {
+                    eprintln!("carbonian-vr-home: a {}x{} picture not on the GPU", img.w, img.h);
+                    slot.push(None);
+                }
+            }
+        }
+        m.parts = mesh.parts.iter().map(|p| (p.first, p.count, p.image.and_then(|i| slot[i]))).collect();
+        Some(m)
+    }
+
     pub fn upload(gpu: &Gpu, vertices: &[Vertex], indices: &[u32]) -> Option<MeshGpu> {
         // SAFETY: plain old data viewed as bytes.
         unsafe {
@@ -64,12 +107,15 @@ impl MeshGpu {
                 gpu.device.free_memory(v.1, None);
                 return None;
             };
-            Some(MeshGpu { vbuf: v, ibuf: i, count: indices.len() as u32 })
+            Some(MeshGpu { vbuf: v, ibuf: i, parts: vec![(0, indices.len() as u32, None)], textures: Vec::new() })
         }
     }
 
     /// Freed; the GPU must be done with it (each frame waits for its work).
     pub fn free(self, gpu: &Gpu) {
+        for t in &self.textures {
+            t.free(gpu);
+        }
         // SAFETY: our own buffers, idle.
         unsafe {
             for b in [self.vbuf, self.ibuf] {
@@ -80,11 +126,14 @@ impl MeshGpu {
     }
 }
 
-/// A model to draw: its mesh, its matrix, its turn (for the normals).
+/// A model to draw: its mesh, its matrix, its turn (for the normals), its light: `[0, 0, 0, 0]` the room's (from
+/// above and over the shoulder), `[.., .., .., 1]` none (it glows: its colours as they are), `[x, y, z, 2]` from that
+/// way only (a sun's: the side away dark).
 pub struct Item<'a> {
     pub mesh: &'a MeshGpu,
     pub matrix: Mat4,
     pub turn: xr::Quaternionf,
+    pub light: [f32; 4],
 }
 
 fn model(p: xr::Posef) -> Mat4 {
@@ -154,7 +203,7 @@ fn revolve(
             if n == [0.0; 3] {
                 n = if s < 0.5 { [-a[0], -a[1], -a[2]] } else { a };
             }
-            out.0.push(Vertex { pos: p, nrm: n, col });
+            out.0.push(Vertex { pos: p, nrm: n, col, uv: [0.0, 0.0] });
         }
     }
     for i in 0..rings {
@@ -179,7 +228,7 @@ fn torus(out: &mut (Vec<Vertex>, Vec<u32>), centre: [f32; 3], normal: [f32; 3], 
             let ph = j as f32 / segs as f32 * std::f32::consts::TAU;
             let n = [0, 1, 2].map(|k| dir[k] * ph.cos() + a[k] * ph.sin());
             let p = [0, 1, 2].map(|k| centre[k] + dir[k] * big + n[k] * small);
-            out.0.push(Vertex { pos: p, nrm: n, col });
+            out.0.push(Vertex { pos: p, nrm: n, col, uv: [0.0, 0.0] });
         }
     }
     for i in 0..rings {
@@ -226,13 +275,23 @@ fn mesh(c: &Colours) -> (Vec<Vertex>, Vec<u32>) {
     m
 }
 
+/// Two layers of solids: the front one (the controllers, a model in hand: over the panels) and the back one (the
+/// scene's pinned models, the decorations: a moon underfoot, a planet; under the panels), each its own swapchain,
+/// one depth buffer between them (drawn one after the other).
 pub struct Solid {
     pub swap: Swap,
+    pub back_swap: Swap,
+    back_views: Vec<vk::ImageView>,
+    back_fbs: Vec<vk::Framebuffer>,
     pub eye_w: u32,
     pub eye_h: u32,
     pass: vk::RenderPass,
     layout: vk::PipelineLayout,
     pipe: vk::Pipeline,
+    set_layout: vk::DescriptorSetLayout,
+    set_pool: vk::DescriptorPool,
+    sampler: vk::Sampler,
+    white: Option<Texture>,
     views: Vec<vk::ImageView>,
     fbs: Vec<vk::Framebuffer>,
     depth: (vk::Image, vk::DeviceMemory, vk::ImageView),
@@ -277,11 +336,12 @@ impl Solid {
     /// For views of `eye_w` x `eye_h` (the recommended size, scaled), side by side in one swapchain image.
     pub fn new(gpu: &Gpu, session: &xr::Session<xr::Vulkan>, format: u32, eye_w: u32, eye_h: u32, c: &Colours) -> Option<Solid> {
         let swap = Gpu::swapchain(session, format, eye_w * 2, eye_h)?;
+        let back_swap = Gpu::swapchain(session, format, eye_w * 2, eye_h)?;
         let d = &gpu.device;
         // SAFETY: Vulkan objects of our own on the session's device, destroyed in Drop.
         unsafe {
             let colour_fmt = vk::Format::from_raw(format as i32);
-            let depth_fmt = vk::Format::D16_UNORM;
+            let depth_fmt = vk::Format::D32_SFLOAT; // 32 bits: a ground to the horizon and a hand near the eyes
             let atts = [
                 vk::AttachmentDescription::default()
                     .format(colour_fmt)
@@ -348,6 +408,20 @@ impl Solid {
                 );
                 views.push(v);
             }
+            let mut back_views = Vec::new();
+            let mut back_fbs = Vec::new();
+            for &img in &back_swap.images {
+                let v = view_of(img, colour_fmt, vk::ImageAspectFlags::COLOR).ok()?;
+                let at = [v, dview];
+                back_fbs.push(
+                    d.create_framebuffer(
+                        &vk::FramebufferCreateInfo::default().render_pass(pass).attachments(&at).width(w).height(h).layers(1),
+                        None,
+                    )
+                    .ok()?,
+                );
+                back_views.push(v);
+            }
 
             // the pipeline
             let module = |code: &[u8]| {
@@ -355,18 +429,55 @@ impl Solid {
                 d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)
             };
             let (vs, fs) = (module(VERT).ok()?, module(FRAG).ok()?);
-            let ranges = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::VERTEX, offset: 0, size: 112 }];
-            let layout = d.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&ranges), None).ok()?;
+            let ranges = [vk::PushConstantRange {
+                stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                offset: 0,
+                size: 128,
+            }];
+            // the picture: one sampled image, a set each
+            let binding = [vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
+            let set_layout = d.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binding), None).ok()?;
+            let sizes = [vk::DescriptorPoolSize { ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER, descriptor_count: 1024 }];
+            let set_pool = d
+                .create_descriptor_pool(
+                    &vk::DescriptorPoolCreateInfo::default()
+                        .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
+                        .max_sets(1024)
+                        .pool_sizes(&sizes),
+                    None,
+                )
+                .ok()?;
+            let sampler = d
+                .create_sampler(
+                    &vk::SamplerCreateInfo::default()
+                        .mag_filter(vk::Filter::LINEAR)
+                        .min_filter(vk::Filter::LINEAR)
+                        .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+                        .address_mode_u(vk::SamplerAddressMode::REPEAT)
+                        .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                        .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                        .max_lod(vk::LOD_CLAMP_NONE),
+                    None,
+                )
+                .ok()?;
+            let set_layouts = [set_layout];
+            let layout = d
+                .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts).push_constant_ranges(&ranges), None)
+                .ok()?;
             let name = c"main";
             let stages = [
                 vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(name),
                 vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(name),
             ];
-            let binds = [vk::VertexInputBindingDescription { binding: 0, stride: 36, input_rate: vk::VertexInputRate::VERTEX }];
-            let attrs = [0, 1, 2].map(|i| vk::VertexInputAttributeDescription {
+            let binds = [vk::VertexInputBindingDescription { binding: 0, stride: 44, input_rate: vk::VertexInputRate::VERTEX }];
+            let attrs = [0, 1, 2, 3].map(|i| vk::VertexInputAttributeDescription {
                 location: i,
                 binding: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: if i == 3 { vk::Format::R32G32_SFLOAT } else { vk::Format::R32G32B32_SFLOAT },
                 offset: i * 12,
             });
             let vi = vk::PipelineVertexInputStateCreateInfo::default().vertex_binding_descriptions(&binds).vertex_attribute_descriptions(&attrs);
@@ -417,11 +528,18 @@ impl Solid {
             let fence = d.create_fence(&vk::FenceCreateInfo::default(), None).ok()?;
             let mut s = Solid {
                 swap,
+                back_swap,
+                back_views,
+                back_fbs,
                 eye_w,
                 eye_h,
                 pass,
                 layout,
                 pipe,
+                set_layout,
+                set_pool,
+                sampler,
+                white: None,
                 views,
                 fbs,
                 depth: (dimg, dmem, dview),
@@ -431,7 +549,175 @@ impl Solid {
                 fence,
             };
             s.colours(gpu, c);
+            s.white = s.texture(gpu, &crate::models::Image { w: 1, h: 1, rgba: vec![255; 4] });
+            s.white.as_ref()?;
             Some(s)
+        }
+    }
+
+    /// A picture on the GPU: through a staging buffer into level 0, the smaller levels blitted from it, ready to sample.
+    fn texture(&self, gpu: &Gpu, img: &crate::models::Image) -> Option<Texture> {
+        let d = &gpu.device;
+        let levels = 32 - img.w.max(img.h).leading_zeros();
+        let fmt = vk::Format::R8G8B8A8_SRGB;
+        // SAFETY: objects of our own; the work waited for before the staging buffer goes.
+        unsafe {
+            let (sbuf, smem, _) = host_buffer(gpu, &img.rgba, vk::BufferUsageFlags::TRANSFER_SRC)?;
+            let done = |ok: Option<Texture>| {
+                d.destroy_buffer(sbuf, None);
+                d.free_memory(smem, None);
+                ok
+            };
+            let Ok(image) = d.create_image(
+                &vk::ImageCreateInfo::default()
+                    .image_type(vk::ImageType::TYPE_2D)
+                    .format(fmt)
+                    .extent(vk::Extent3D { width: img.w, height: img.h, depth: 1 })
+                    .mip_levels(levels)
+                    .array_layers(1)
+                    .samples(vk::SampleCountFlags::TYPE_1)
+                    .usage(vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED),
+                None,
+            ) else {
+                return done(None);
+            };
+            let Some(mem) = memory(gpu, d.get_image_memory_requirements(image), vk::MemoryPropertyFlags::DEVICE_LOCAL) else {
+                d.destroy_image(image, None);
+                return done(None);
+            };
+            d.bind_image_memory(image, mem, 0).ok();
+            let range = |base: u32, count: u32| {
+                vk::ImageSubresourceRange::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .base_mip_level(base)
+                    .level_count(count)
+                    .layer_count(1)
+            };
+            let barrier = |level: u32, from: vk::ImageLayout, to: vk::ImageLayout, src: vk::AccessFlags, dst: vk::AccessFlags| {
+                vk::ImageMemoryBarrier::default()
+                    .image(image)
+                    .subresource_range(range(level, 1))
+                    .old_layout(from)
+                    .new_layout(to)
+                    .src_access_mask(src)
+                    .dst_access_mask(dst)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            };
+            let Ok(pool) = d.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(gpu.queue_family), None) else {
+                d.destroy_image(image, None);
+                d.free_memory(mem, None);
+                return done(None);
+            };
+            let cmd = d
+                .allocate_command_buffers(
+                    &vk::CommandBufferAllocateInfo::default().command_pool(pool).level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(1),
+                )
+                .ok()
+                .map(|v| v[0]);
+            let ok = cmd.is_some_and(|cmd| {
+                d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).ok();
+                let all = vk::ImageMemoryBarrier::default()
+                    .image(image)
+                    .subresource_range(range(0, levels))
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                let stage = |a, b, bar: &[vk::ImageMemoryBarrier]| {
+                    d.cmd_pipeline_barrier(cmd, a, b, vk::DependencyFlags::empty(), &[], &[], bar);
+                };
+                stage(vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER, &[all]);
+                let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+                d.cmd_copy_buffer_to_image(cmd, sbuf, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[vk::BufferImageCopy::default()
+                    .image_subresource(layers)
+                    .image_extent(vk::Extent3D { width: img.w, height: img.h, depth: 1 })]);
+                let (mut w, mut h) = (img.w as i32, img.h as i32);
+                for l in 1..levels {
+                    stage(vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER, &[barrier(
+                        l - 1,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        vk::AccessFlags::TRANSFER_WRITE,
+                        vk::AccessFlags::TRANSFER_READ,
+                    )]);
+                    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+                    d.cmd_blit_image(
+                        cmd,
+                        image,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &[vk::ImageBlit::default()
+                            .src_subresource(layers.mip_level(l - 1))
+                            .src_offsets([vk::Offset3D::default(), vk::Offset3D { x: w, y: h, z: 1 }])
+                            .dst_subresource(layers.mip_level(l))
+                            .dst_offsets([vk::Offset3D::default(), vk::Offset3D { x: nw, y: nh, z: 1 }])],
+                        vk::Filter::LINEAR,
+                    );
+                    stage(vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::FRAGMENT_SHADER, &[barrier(
+                        l - 1,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        vk::AccessFlags::TRANSFER_READ,
+                        vk::AccessFlags::SHADER_READ,
+                    )]);
+                    (w, h) = (nw, nh);
+                }
+                stage(vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::FRAGMENT_SHADER, &[barrier(
+                    levels - 1,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::AccessFlags::TRANSFER_WRITE,
+                    vk::AccessFlags::SHADER_READ,
+                )]);
+                d.end_command_buffer(cmd).ok();
+                let Ok(fence) = d.create_fence(&vk::FenceCreateInfo::default(), None) else { return false };
+                let cmds = [cmd];
+                let sent = d.queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], fence).is_ok();
+                let waited = sent && d.wait_for_fences(&[fence], true, u64::MAX).is_ok();
+                d.destroy_fence(fence, None);
+                waited
+            });
+            d.destroy_command_pool(pool, None);
+            let view = if ok {
+                d.create_image_view(
+                    &vk::ImageViewCreateInfo::default()
+                        .image(image)
+                        .view_type(vk::ImageViewType::TYPE_2D)
+                        .format(fmt)
+                        .subresource_range(range(0, levels)),
+                    None,
+                )
+                .ok()
+            } else {
+                None
+            };
+            let layouts = [self.set_layout];
+            let set = view.and_then(|_| {
+                d.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.set_pool).set_layouts(&layouts))
+                    .ok()
+                    .map(|v| v[0])
+            });
+            let (Some(view), Some(set)) = (view, set) else {
+                if let Some(v) = view {
+                    d.destroy_image_view(v, None);
+                }
+                d.destroy_image(image, None);
+                d.free_memory(mem, None);
+                return done(None);
+            };
+            let info = [vk::DescriptorImageInfo { sampler: self.sampler, image_view: view, image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL }];
+            d.update_descriptor_sets(
+                &[vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&info)],
+                &[],
+            );
+            done(Some(Texture { image, mem, view, set, pool: self.set_pool }))
         }
     }
 
@@ -445,19 +731,22 @@ impl Solid {
     }
 
     /// The controllers (grip poses) and the models seen from each eye, into the next image; false: nothing drawn.
-    pub fn draw(&mut self, gpu: &Gpu, views: &[xr::View], grips: &[xr::Posef], models: &[Item<'_>]) -> bool {
+    /// Into the back layer's swapchain when `back` (no controllers there).
+    pub fn draw(&mut self, gpu: &Gpu, views: &[xr::View], grips: &[xr::Posef], models: &[Item<'_>], back: bool) -> bool {
         if views.len() < 2 || (grips.is_empty() && models.is_empty()) {
             return false;
         }
         let ctl = self.controller.as_ref().filter(|_| !grips.is_empty());
         let ctl_items: Vec<Item<'_>> = ctl
-            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation }).collect())
+            .map(|m| grips.iter().map(|g| Item { mesh: m, matrix: model(*g), turn: g.orientation, light: [0.0; 4] }).collect())
             .unwrap_or_default();
-        let Ok(index) = self.swap.sc.acquire_image() else { return false };
-        if self.swap.sc.wait_image(xr::Duration::INFINITE).is_err() {
+        let sc = if back { &mut self.back_swap.sc } else { &mut self.swap.sc };
+        let Ok(index) = sc.acquire_image() else { return false };
+        if sc.wait_image(xr::Duration::INFINITE).is_err() {
             return false;
         }
         let d = &gpu.device;
+        let Some(white) = self.white.as_ref().map(|w| w.set) else { return false };
         // SAFETY: recording and submitting on our own command buffer; the image is ours until released.
         unsafe {
             d.reset_command_buffer(self.cmd, vk::CommandBufferResetFlags::empty()).ok();
@@ -469,7 +758,7 @@ impl Solid {
             let area = vk::Rect2D { offset: vk::Offset2D { x: 0, y: 0 }, extent: vk::Extent2D { width: self.eye_w * 2, height: self.eye_h } };
             d.cmd_begin_render_pass(
                 self.cmd,
-                &vk::RenderPassBeginInfo::default().render_pass(self.pass).framebuffer(self.fbs[index as usize]).render_area(area).clear_values(&clear),
+                &vk::RenderPassBeginInfo::default().render_pass(self.pass).framebuffer(if back { self.back_fbs[index as usize] } else { self.fbs[index as usize] }).render_area(area).clear_values(&clear),
                 vk::SubpassContents::INLINE,
             );
             d.cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe);
@@ -487,20 +776,25 @@ impl Solid {
                     offset: vk::Offset2D { x: x as i32, y: 0 },
                     extent: vk::Extent2D { width: self.eye_w, height: self.eye_h },
                 }]);
-                let vp = mul(&projection(v.fov, 0.05, 20.0), &view(v.pose));
+                let vp = mul(&projection(v.fov, 0.05, 1000.0), &view(v.pose));
                 for it in ctl_items.iter().chain(models.iter()) {
                     let mvp = mul(&vp, &it.matrix);
                     let r = rot(it.turn);
-                    let mut push = [0f32; 28];
+                    let mut push = [0f32; 32];
                     push[..16].copy_from_slice(&mvp);
                     for c in 0..3 {
                         push[16 + c * 4..16 + c * 4 + 3].copy_from_slice(&r[c]);
                     }
-                    let bytes = std::slice::from_raw_parts(push.as_ptr().cast::<u8>(), 112);
-                    d.cmd_push_constants(self.cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, bytes);
+                    push[28..32].copy_from_slice(&it.light);
+                    let bytes = std::slice::from_raw_parts(push.as_ptr().cast::<u8>(), 128);
+                    d.cmd_push_constants(self.cmd, self.layout, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT, 0, bytes);
                     d.cmd_bind_vertex_buffers(self.cmd, 0, &[it.mesh.vbuf.0], &[0]);
                     d.cmd_bind_index_buffer(self.cmd, it.mesh.ibuf.0, 0, vk::IndexType::UINT32);
-                    d.cmd_draw_indexed(self.cmd, it.mesh.count, 1, 0, 0, 0);
+                    for &(first, count, tex) in &it.mesh.parts {
+                        let set = tex.and_then(|i| it.mesh.textures.get(i)).map_or(white, |t| t.set);
+                        d.cmd_bind_descriptor_sets(self.cmd, vk::PipelineBindPoint::GRAPHICS, self.layout, 0, &[set], &[]);
+                        d.cmd_draw_indexed(self.cmd, count, 1, first, 0, 0);
+                    }
                 }
             }
             d.cmd_end_render_pass(self.cmd);
@@ -510,7 +804,7 @@ impl Solid {
             d.queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], self.fence).ok();
             d.wait_for_fences(&[self.fence], true, u64::MAX).ok();
         }
-        self.swap.sc.release_image().ok();
+        if back { self.back_swap.sc.release_image().ok() } else { self.swap.sc.release_image().ok() };
         true
     }
 
@@ -522,10 +816,16 @@ impl Solid {
             if let Some(m) = self.controller.take() {
                 m.free(gpu);
             }
-            for &f in &self.fbs {
+            if let Some(t) = self.white.take() {
+                t.free(gpu);
+            }
+            d.destroy_sampler(self.sampler, None);
+            d.destroy_descriptor_pool(self.set_pool, None);
+            d.destroy_descriptor_set_layout(self.set_layout, None);
+            for &f in self.fbs.iter().chain(&self.back_fbs) {
                 d.destroy_framebuffer(f, None);
             }
-            for &v in &self.views {
+            for &v in self.views.iter().chain(&self.back_views) {
                 d.destroy_image_view(v, None);
             }
             d.destroy_image_view(self.depth.2, None);

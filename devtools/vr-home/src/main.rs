@@ -394,14 +394,84 @@ struct Model3d {
     pose: xr::Posef,
     scale: f32,
     pinned: bool,
+    anim: scene::Anim,
+    name: Option<String>,
+    light: scene::Light,
+    /// Only scenery: no interaction, behind the panels.
+    scenery: bool,
+    /// Where it is drawn now (its animations applied) and how big.
+    shown: (xr::Posef, f32),
+}
+
+/// Every model's pose and scale now: its animations at `clock` (seconds since 1970, the animations' own: sped up or
+/// slowed), those orbiting another after it (by name; one round another round another, a few deep).
+fn animate(models: &mut [Model3d], clock: f64, start: f64) {
+    let mut done = vec![false; models.len()];
+    for _ in 0..6 {
+        let mut progress = false;
+        for i in 0..models.len() {
+            if done[i] {
+                continue;
+            }
+            let centre = match models[i].anim.around() {
+                None => None,
+                Some(n) => match models.iter().position(|m| m.name.as_deref() == Some(n)) {
+                    Some(j) if j != i && done[j] => Some(models[j].shown.0.position),
+                    Some(j) if j != i => continue,
+                    _ => None, // no such model: round its own place
+                },
+            };
+            let m = &models[i];
+            let t = clock - if m.anim.since > 0.0 { m.anim.since } else { start };
+            models[i].shown = m.anim.apply(m.pose, m.scale, t, centre);
+            done[i] = true;
+            progress = true;
+        }
+        if !progress {
+            break;
+        }
+    }
+    for i in 0..models.len() {
+        if !done[i] {
+            let m = &models[i];
+            models[i].shown = m.anim.apply(m.pose, m.scale, clock - start, None); // a loop of names: round its place
+        }
+    }
+}
+
+/// Models farther than this from the eyes are drawn this far, as much smaller (the solids' depth reaches 1 km).
+const FAR_DRAWN: f32 = 200.0;
+
+/// The light a model is drawn with (solid::Item's).
+fn light_of(models: &[Model3d], m: &Model3d) -> [f32; 4] {
+    match &m.light {
+        scene::Light::Room => [0.0; 4],
+        scene::Light::Glow => [0.0, 0.0, 0.0, 1.0],
+        scene::Light::Sun(name, from) => match models.iter().find(|s| s.name.as_deref() == Some(name)) {
+            Some(s) => {
+                let to = s.shown.0.position;
+                let at = from.map_or(m.shown.0.position, |f| xr::Vector3f { x: f[0], y: f[1], z: f[2] });
+                [to.x - at.x, to.y - at.y, to.z - at.z, 2.0]
+            }
+            None => [0.0; 4],
+        },
+    }
 }
 
 /// Where a ray (origin, unit direction) meets a model's box: the distance.
 fn model_hit(m: &Model3d, o: xr::Vector3f, d: xr::Vector3f) -> Option<f32> {
-    let qi = qinv(m.pose.orientation);
-    let lo = qrot(qi, sub(o, m.pose.position));
+    if m.scenery {
+        return None; // only scenery: nothing takes it
+    }
+    let (pose, scale) = m.shown; // where it is seen
+    let qi = qinv(pose.orientation);
+    let lo = qrot(qi, sub(o, pose.position));
     let ld = qrot(qi, d);
-    let (lo, ld) = ([lo.x, lo.y, lo.z].map(|v| v / m.scale), [ld.x, ld.y, ld.z].map(|v| v / m.scale));
+    let (lo, ld) = ([lo.x, lo.y, lo.z].map(|v| v / scale), [ld.x, ld.y, ld.z].map(|v| v / scale));
+    // a ray from inside its box (the ground underfoot, a sky around the head): not taken by the mouse or a hand
+    if (0..3).all(|i| (m.min[i]..=m.max[i]).contains(&(lo[i] + m.centre[i]))) {
+        return None;
+    }
     let (mut t0, mut t1) = (0.0f32, f32::MAX);
     for i in 0..3 {
         let o = lo[i] + m.centre[i];
@@ -796,6 +866,12 @@ fn main() {
     let mut scene_kept = String::new();
     let mut missing: Vec<scene::Placed> = Vec::new(); // in the scene, their files not read
     let mut scene_checked = Instant::now();
+    let mut scene_mtime = scene::mtime();
+    // the animations' clock: seconds since 1970, run at animation_speed; the home's start on it
+    let unix_now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let anim_start = unix_now();
+    let mut anim_clock = anim_start;
+    let mut anim_frame: Option<Instant> = None;
     let default_colour = [0.78, 0.80, 0.86];
     if stage {
         for p in scene::load() {
@@ -927,6 +1003,19 @@ fn main() {
                                 loading.push((models::load_in_background(path.into(), default_colour), None, real));
                             }
                             link::Message::Floor => floor_measure = true,
+                            link::Message::Animate(text) => {
+                                let words: Vec<String> = text.split_whitespace().map(String::from).collect();
+                                match last_model.and_then(|i| models3d.get_mut(i)) {
+                                    Some(m) => {
+                                        let bad = m.anim.read(&words);
+                                        if !bad.is_empty() {
+                                            eprintln!("carbonian-vr-home: animate: not understood: {}", bad.join(" "));
+                                        }
+                                        eprintln!("carbonian-vr-home: {} animated:{}", m.path.display(), m.anim.text());
+                                    }
+                                    None => eprintln!("carbonian-vr-home: animate: no model touched yet"),
+                                }
+                            }
                             link::Message::Reload => {
                                 for said in settings::load() {
                                     eprintln!("carbonian-vr-home: {said}");
@@ -1971,9 +2060,17 @@ fn main() {
         // the models read meanwhile: on the GPU, where the scene had them, or ahead of the head (fitted, unless real)
         let mut still = Vec::new();
         for (rx, placed, real) in loading.drain(..) {
+            if solid.is_none() && !solid_failed {
+                still.push((rx, placed, real)); // the GPU's side not ready: next time
+                continue;
+            }
             match rx.try_recv() {
                 Ok((path, Ok(mesh))) => {
-                    let Some(gm) = solid::MeshGpu::upload(&gpu, &mesh.vertices, &mesh.indices) else { continue };
+                    let Some(gm) = solid.as_ref().and_then(|sd| solid::MeshGpu::upload_mesh(&gpu, sd, &mesh)) else { continue };
+                    let anim = placed.as_ref().map(|p| p.anim.clone()).unwrap_or_default();
+                    let name = placed.as_ref().and_then(|p| p.name.clone());
+                    let light = placed.as_ref().map(|p| p.light.clone()).unwrap_or_default();
+                    let scenery = placed.as_ref().is_some_and(|p| p.scenery);
                     let (pose, scale, pinned) = match placed {
                         Some(p) => (p.pose, p.scale, p.pinned),
                         None => {
@@ -1999,10 +2096,26 @@ fn main() {
                             (p, scale, false)
                         }
                     };
-                    eprintln!("carbonian-vr-home: model {} ({} triangles){}", path.display(), mesh.indices.len() / 3,
-                        if pinned { ", pinned" } else { "" });
-                    models3d.push(Model3d { path, mesh: gm, centre: mesh.centre(), min: mesh.min, max: mesh.max, pose, scale, pinned });
-                    last_model = Some(models3d.len() - 1);
+                    eprintln!("carbonian-vr-home: model {} ({} triangles, {} pictures){}", path.display(), mesh.indices.len() / 3,
+                        mesh.images.len(), if pinned { ", pinned" } else { "" });
+                    models3d.push(Model3d {
+                        path,
+                        mesh: gm,
+                        centre: mesh.centre(),
+                        min: mesh.min,
+                        max: mesh.max,
+                        pose,
+                        scale,
+                        pinned,
+                        anim,
+                        name,
+                        light,
+                        scenery,
+                        shown: (pose, scale),
+                    });
+                    if !scenery {
+                        last_model = Some(models3d.len() - 1);
+                    }
                 }
                 Ok((_, Err(e))) => {
                     eprintln!("carbonian-vr-home: {e}");
@@ -2015,19 +2128,59 @@ fn main() {
             }
         }
         loading = still;
-        // the scene kept when it changed (checked once a second), in the stage space
-        if stage && scene_checked.elapsed() > Duration::from_secs(1) && model_drag.is_none() && model_grab.iter().all(Option::is_none) {
+        // the animations' clock (sped up, slowed or stopped by animation_speed), every model where it is now
+        if let Some(prev) = anim_frame.replace(Instant::now()) {
+            anim_clock += prev.elapsed().as_secs_f64() * f64::from(cfg().animation_speed);
+        }
+        animate(&mut models3d, anim_clock, anim_start);
+        // the scene changed by someone else (carbonian-vr-solar, an editor): read again, every model anew
+        if stage && scene_checked.elapsed() > Duration::from_secs(1) && scene::mtime() != scene_mtime && loading.is_empty() {
+            scene_mtime = scene::mtime();
+            eprintln!("carbonian-vr-home: the scene changed, read again");
+            model_drag = None;
+            model_move = None;
+            model_grab = [None, None];
+            model_pointed = None;
+            model_under = None;
+            last_model = None;
+            for m in models3d.drain(..) {
+                m.mesh.free(&gpu);
+            }
+            missing.clear();
+            for p in scene::load() {
+                loading.push((models::load_in_background(p.path.clone(), default_colour), Some(p), false));
+            }
+            scene_kept = String::new();
+        }
+        // the scene kept when it changed (checked once a second), in the stage space; not while the scene's models
+        // are still being read (they would be left out)
+        if stage
+            && scene_checked.elapsed() > Duration::from_secs(1)
+            && model_drag.is_none()
+            && model_grab.iter().all(Option::is_none)
+            && loading.iter().all(|l| l.1.is_none())
+        {
             scene_checked = Instant::now();
             let now = scene::text(
                 &models3d
                     .iter()
-                    .map(|m| scene::Placed { path: m.path.clone(), pose: m.pose, scale: m.scale, pinned: m.pinned })
+                    .map(|m| scene::Placed {
+                        path: m.path.clone(),
+                        pose: m.pose,
+                        scale: m.scale,
+                        pinned: m.pinned,
+                        anim: m.anim.clone(),
+                        name: m.name.clone(),
+                        light: m.light.clone(),
+                        scenery: m.scenery,
+                    })
                     .chain(missing.iter().cloned())
                     .collect::<Vec<_>>(),
             );
             if now != scene_kept {
                 if !scene_kept.is_empty() || !models3d.is_empty() {
                     scene::save(&now);
+                    scene_mtime = scene::mtime(); // ours: not read again
                 }
                 scene_kept = now;
             }
@@ -2516,11 +2669,39 @@ fn main() {
         // the controllers' solids, from each eye, over the panels
         let mut proj_views: Vec<xr::CompositionLayerProjectionView<xr::Vulkan>> = Vec::new();
         // the models with them (the scene's decorations too)
-        let items: Vec<solid::Item<'_>> = models3d
+        let eye_at = view.locate(&base, t).ok().map(|v| v.pose.position);
+        let (items, back_items): (Vec<(bool, solid::Item<'_>)>, Vec<(bool, solid::Item<'_>)>) = models3d
             .iter()
-            .map(|m| solid::Item { mesh: &m.mesh, matrix: solid::model_matrix(m.pose, m.scale, m.centre), turn: m.pose.orientation })
-            .collect();
-        if let (true, Some(sd)) = (state.should_render && focused && !locked && (!grips.is_empty() || !items.is_empty()), solid.as_mut()) {
+            .map(|m| {
+                // where its animations have it (animate, above), lit as it says; one far off (a sun at its real
+                // distance) drawn nearer and as much smaller: the same in the eyes, inside the depth's reach
+                let (mut pose, mut scale) = m.shown;
+                if let Some(e) = eye_at {
+                    let d = sub(pose.position, e);
+                    let dist = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+                    // its whole box far (a sphere around the head, a moon underfoot, is not)
+                    let half = (0..3).map(|i| (m.max[i] - m.min[i]).powi(2)).sum::<f32>().sqrt() * 0.5 * scale;
+                    if dist - half > FAR_DRAWN {
+                        let k = FAR_DRAWN / dist;
+                        pose.position = add_scaled(e, d, k);
+                        scale *= k;
+                    }
+                }
+                (m.pinned || m.scenery, solid::Item {
+                    mesh: &m.mesh,
+                    matrix: solid::model_matrix(pose, scale, m.centre),
+                    turn: pose.orientation,
+                    light: light_of(&models3d, m),
+                })
+            })
+            .partition(|(pinned, _)| !*pinned);
+        // the pinned ones (decorations) under the panels, the others with the controllers over them
+        let items: Vec<solid::Item<'_>> = items.into_iter().map(|i| i.1).collect();
+        let back_items: Vec<solid::Item<'_>> = back_items.into_iter().map(|i| i.1).collect();
+        let mut back_views: Vec<xr::CompositionLayerProjectionView<xr::Vulkan>> = Vec::new();
+        if let (true, Some(sd)) =
+            (state.should_render && focused && !locked && (!grips.is_empty() || !items.is_empty() || !back_items.is_empty()), solid.as_mut())
+        {
             if let Ok((_, views)) = session.locate_views(xr::ViewConfigurationType::PRIMARY_STEREO, t, &base) {
                 if !fov_logged && views.len() >= 2 {
                     // the fields of view the runtime gives (degrees), and the eyes' distance: the world's scale hangs on them
@@ -2533,8 +2714,22 @@ fn main() {
                     eprintln!("carbonian-vr-home: the eyes {:.1} mm apart", ipd * 1000.0);
                     fov_logged = true;
                 }
-                if sd.draw(&gpu, &views, &grips, &items) {
-                    let (w, h) = (sd.eye_w as i32, sd.eye_h as i32);
+                let (w, h) = (sd.eye_w as i32, sd.eye_h as i32);
+                let drew_back = sd.draw(&gpu, &views, &[], &back_items, true);
+                let drew_front = sd.draw(&gpu, &views, &grips, &items, false);
+                if drew_back {
+                    for (i, v) in views.iter().take(2).enumerate() {
+                        back_views.push(
+                            xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov).sub_image(
+                                xr::SwapchainSubImage::new().swapchain(&sd.back_swap.sc).image_rect(xr::Rect2Di {
+                                    offset: xr::Offset2Di { x: i as i32 * w, y: 0 },
+                                    extent: xr::Extent2Di { width: w, height: h },
+                                }),
+                            ),
+                        );
+                    }
+                }
+                if drew_front {
                     for (i, v) in views.iter().take(2).enumerate() {
                         proj_views.push(
                             xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov).sub_image(
@@ -2550,8 +2745,14 @@ fn main() {
         }
         let projection = (proj_views.len() == 2)
             .then(|| xr::CompositionLayerProjection::new().layer_flags(alpha).space(&base).views(&proj_views));
-        // the floor, then the panels far to near (one in front of another covers it, wherever they were put)
+        let back_projection = (back_views.len() == 2)
+            .then(|| xr::CompositionLayerProjection::new().layer_flags(alpha).space(&base).views(&back_views));
+        // the floor, the scene's decorations, then the panels far to near (one in front of another covers it,
+        // wherever they were put)
         let mut refs: Vec<&xr::CompositionLayerBase<xr::Vulkan>> = floor_layer.iter().map(|l| &**l).collect();
+        if let Some(p) = back_projection.as_ref() {
+            refs.push(p);
+        }
         let mut panels: Vec<(f32, &xr::CompositionLayerBase<xr::Vulkan>)> = Vec::new();
         panels.extend(layers_d.iter().copied().zip(layers.iter().map(|l| &**l)));
         panels.extend(curved_d.iter().copied().zip(curved.iter().map(|c| &**c)));
