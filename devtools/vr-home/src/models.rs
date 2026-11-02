@@ -276,18 +276,21 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3], tex: &mut Textures) -
                 let dir = path.parent().unwrap_or(Path::new("."));
                 if let Ok(m) = std::fs::read_to_string(dir.join(rest.join(" "))) {
                     let mut name = String::new();
+                    let mut kd_given = false;
                     for l in m.lines() {
                         let mut mw = l.split_whitespace();
                         match mw.next() {
                             Some("newmtl") => {
                                 name = mw.collect::<Vec<_>>().join(" ");
                                 materials.insert(name.clone(), (linear(default_colour), None));
+                                kd_given = false;
                             }
                             Some("Kd") => {
                                 let f = floats(mw);
                                 if f.len() >= 3 {
                                     materials.entry(name.clone()).or_insert((linear(default_colour), None)).0 =
                                         linear([f[0], f[1], f[2]]);
+                                    kd_given = true;
                                 }
                             }
                             Some("map_Kd") => {
@@ -298,7 +301,11 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3], tex: &mut Textures) -
                                         tex.files.push(f);
                                         tex.files.len() - 1
                                     });
-                                    materials.entry(name.clone()).or_insert((linear(default_colour), None)).1 = Some(i);
+                                    let m = materials.entry(name.clone()).or_insert((linear(default_colour), None));
+                                    m.1 = Some(i);
+                                    if !kd_given {
+                                        m.0 = [1.0; 3];
+                                    }
                                 }
                             }
                             _ => {}
@@ -309,8 +316,8 @@ fn obj(data: &[u8], path: &Path, default_colour: [f32; 3], tex: &mut Textures) -
             Some("usemtl") => {
                 let name = w.collect::<Vec<_>>().join(" ");
                 let (c, p) = materials.get(&name).copied().unwrap_or((linear(default_colour), None));
-                // a picture's colours as they are (a Kd of white); the Kd alone otherwise
-                colour = if p.is_some() { [1.0; 3] } else { c };
+                // the Kd times the picture (a material with a picture and no Kd: the picture as it is)
+                colour = c;
                 picture = p;
                 colour_id += 1;
             }
