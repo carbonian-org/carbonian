@@ -4,7 +4,7 @@
 
 use crate::floor::Colours;
 
-pub const W: usize = 1500;
+pub const W: usize = 1600;
 pub const H: usize = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,18 +17,19 @@ pub enum Act {
     Bigger,
     Flatter,
     Deeper,
+    Swap,
     Recentre,
     Close,
 }
 
 /// The buttons left to right: (x from, x to, what), in pixels of the bar; the progress between the two groups.
 const LEFT: [Act; 3] = [Act::Back, Act::Play, Act::Ahead];
-const RIGHT: [Act; 6] = [Act::Smaller, Act::Bigger, Act::Flatter, Act::Deeper, Act::Recentre, Act::Close];
+const RIGHT: [Act; 7] = [Act::Smaller, Act::Bigger, Act::Flatter, Act::Deeper, Act::Swap, Act::Recentre, Act::Close];
 const BTN_L: usize = 110;
 const BTN_R: usize = 100;
 const GAP: usize = 20;
 const PROG_X0: usize = 3 * BTN_L + GAP;
-const PROG_X1: usize = W - 6 * BTN_R - GAP;
+const PROG_X1: usize = W - 7 * BTN_R - GAP;
 
 fn button_box(i: usize) -> (usize, usize) {
     if i < 3 { (i * BTN_L, (i + 1) * BTN_L) } else { (PROG_X1 + GAP + (i - 3) * BTN_R, PROG_X1 + GAP + (i - 2) * BTN_R) }
@@ -38,16 +39,19 @@ fn act_of(i: usize) -> Act {
     if i < 3 { LEFT[i] } else { RIGHT[i - 3] }
 }
 
-/// What is at (u, v) across and down the bar (0..1), and which button (an index; the progress: 9).
+/// The progress's index among the buttons (after them all).
+pub const PROGRESS: usize = 10;
+
+/// What is at (u, v) across and down the bar (0..1), and which button (an index; the progress: PROGRESS).
 pub fn hit(u: f32, v: f32) -> Option<(Act, usize)> {
     if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
         return None;
     }
     let x = (u * W as f32) as usize;
     if (PROG_X0..PROG_X1).contains(&x) {
-        return Some((Act::Seek((x - PROG_X0) as f32 / (PROG_X1 - PROG_X0) as f32), 9));
+        return Some((Act::Seek((x - PROG_X0) as f32 / (PROG_X1 - PROG_X0) as f32), PROGRESS));
     }
-    (0..9).find(|&i| {
+    (0..PROGRESS).find(|&i| {
         let (a, b) = button_box(i);
         (a..b).contains(&x)
     })
@@ -211,7 +215,7 @@ pub fn pixels(c: &Colours, hover: Option<usize>, paused: bool, at: f32, len: f32
         }
     }
     let (my, h) = (H as f32 / 2.0, H as f32);
-    for i in 0..9 {
+    for i in 0..PROGRESS {
         let (x0, x1) = button_box(i);
         let cx = (x0 + x1) as f32 / 2.0;
         let lit = hover == Some(i);
@@ -250,6 +254,13 @@ pub fn pixels(c: &Colours, hover: Option<usize>, paused: bool, at: f32, len: f32
                 cv.ring(cx - s * 0.3, my, s * 0.6, 3.0, col);
                 cv.ring(cx + s * 0.3, my, s * 0.6, 3.0, col);
             }
+            Act::Swap => {
+                // two arrows, one each way: the eyes' pictures exchanged
+                cv.line((cx - s * 1.1, my - s * 0.45), (cx + s * 1.1, my - s * 0.45), 3.0, col);
+                cv.poly(&[(cx + s * 1.1, my - s * 0.9), (cx + s * 1.6, my - s * 0.45), (cx + s * 1.1, my)], col);
+                cv.line((cx - s * 1.1, my + s * 0.45), (cx + s * 1.1, my + s * 0.45), 3.0, col);
+                cv.poly(&[(cx - s * 1.1, my), (cx - s * 1.6, my + s * 0.45), (cx - s * 1.1, my + s * 0.9)], col);
+            }
             Act::Recentre => {
                 cv.ring(cx, my, s * 0.9, 3.0, col);
                 cv.disc(cx, my, s * 0.3, col);
@@ -265,7 +276,7 @@ pub fn pixels(c: &Colours, hover: Option<usize>, paused: bool, at: f32, len: f32
     let (x0, x1) = (PROG_X0 as f32 + 10.0, PROG_X1 as f32 - 10.0);
     let frac = if len > 0.0 { (at / len).clamp(0.0, 1.0) } else { 0.0 };
     let ty = H as f32 * 0.4;
-    let lit = hover == Some(9);
+    let lit = hover == Some(PROGRESS);
     cv.rect(x0 as i32, (ty - 3.0) as i32, x1 as i32, (ty + 3.0) as i32, dim, 1.0);
     let xp = x0 + (x1 - x0) * frac;
     cv.rect(x0 as i32, (ty - 3.0) as i32, xp as i32, (ty + 3.0) as i32, acc, 1.0);
@@ -299,7 +310,7 @@ mod tests {
         assert_eq!(px.len(), super::W * super::H * 4);
         assert_eq!(super::hit(0.05, 0.5).map(|x| x.0), Some(super::Act::Back));
         assert_eq!(super::hit(0.99, 0.5).map(|x| x.0), Some(super::Act::Close));
-        assert!(matches!(super::hit(0.5, 0.5), Some((super::Act::Seek(_), 9))));
+        assert!(matches!(super::hit(0.45, 0.5), Some((super::Act::Seek(_), super::PROGRESS))));
         if let Some(path) = std::env::var_os("CARBONIAN_BAR_PNG") {
             let f = std::fs::File::create(path).unwrap();
             let mut e = png::Encoder::new(std::io::BufWriter::new(f), super::W as u32, super::H as u32);

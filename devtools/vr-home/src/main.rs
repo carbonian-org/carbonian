@@ -957,6 +957,7 @@ fn main() {
     let mut bar_drawn: Option<(Option<usize>, bool, u32, u32)> = None;
     let mut bar_click = false;
     let mut video_depth = 0.0f32;
+    let mut video_swap = false; // the eyes' pictures exchanged (a file made right eye first)
     let mut video_routed = false; // the shell was told the mouse's buttons are the player's
     let mut osd_until = Instant::now();
     let mut osd_sc = gpu::Gpu::swapchain(&session, format, OSD_W as u32, OSD_H as u32);
@@ -1042,6 +1043,7 @@ fn main() {
                             link::Message::Play(path, mode) => {
                                 video_zoom = 1.0;
                                 video_depth = 0.0;
+                                video_swap = false;
                                 video = None;
                                 video_sc = None;
                                 video_shown = false;
@@ -2575,6 +2577,10 @@ fn main() {
                             videobar::Act::Bigger => video_zoom = (video_zoom * 1.08).clamp(0.5, 1.4),
                             videobar::Act::Flatter => video_depth = (video_depth - 0.003).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX),
                             videobar::Act::Deeper => video_depth = (video_depth + 0.003).clamp(-VIDEO_DEPTH_MAX, VIDEO_DEPTH_MAX),
+                            videobar::Act::Swap => {
+                                video_swap = !video_swap;
+                                eprintln!("carbonian-vr-home: the video's eyes {}", if video_swap { "exchanged" } else { "as filmed" });
+                            }
                             videobar::Act::Recentre => {
                                 if let Ok(l) = view.locate(&base, t) {
                                     video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
@@ -3173,17 +3179,20 @@ fn main() {
             // each eye's picture turned toward the other's by half the depth (nearer when more)
             let eye_front = |d: f32| xr::Posef { orientation: qmul(video_front.orientation, yaw_quat(d)), position: video_front.position };
             let (lf, rf) = (eye_front(-video_depth / 2.0), eye_front(video_depth / 2.0));
+            // which half (or third... top, bottom) each eye gets: exchanged when asked
+            let (le, re) = if video_swap { (xr::EyeVisibility::RIGHT, xr::EyeVisibility::LEFT) } else { (xr::EyeVisibility::LEFT, xr::EyeVisibility::RIGHT) };
+            let (lf, rf) = if video_swap { (rf, lf) } else { (lf, rf) };
             let z = video_zoom;
             match mode {
                 video::Mode::Mono360 if equirect => video_eq.push(sphere(&base, video_front, xr::EyeVisibility::BOTH, sub(0, 0, w, h), tau, z)),
                 video::Mode::Mono180 if equirect => video_eq.push(sphere(&base, video_front, xr::EyeVisibility::BOTH, sub(0, 0, w, h), pi, z)),
                 video::Mode::Tb360 if equirect => {
-                    video_eq.push(sphere(&base, lf, xr::EyeVisibility::LEFT, sub(0, 0, w, h / 2), tau, z));
-                    video_eq.push(sphere(&base, rf, xr::EyeVisibility::RIGHT, sub(0, h / 2, w, h / 2), tau, z));
+                    video_eq.push(sphere(&base, lf, le, sub(0, 0, w, h / 2), tau, z));
+                    video_eq.push(sphere(&base, rf, re, sub(0, h / 2, w, h / 2), tau, z));
                 }
                 video::Mode::Sbs180 if equirect => {
-                    video_eq.push(sphere(&base, lf, xr::EyeVisibility::LEFT, sub(0, 0, w / 2, h), pi, z));
-                    video_eq.push(sphere(&base, rf, xr::EyeVisibility::RIGHT, sub(w / 2, 0, w / 2, h), pi, z));
+                    video_eq.push(sphere(&base, lf, le, sub(0, 0, w / 2, h), pi, z));
+                    video_eq.push(sphere(&base, rf, re, sub(w / 2, 0, w / 2, h), pi, z));
                 }
                 video::Mode::Panel => {
                     let centre = Panel { pose: video_front, width: cfg().video_panel_width, radius: cfg().video_panel_distance, placed: true }.centre(0.0);
