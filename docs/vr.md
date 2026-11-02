@@ -120,7 +120,8 @@ Then (the same night, carbonian-shell 0.24.77, not yet released):
 
 - The start: the main panel locked to the view (where it would be from the head kept in the layout) until the
   cameras have the head, then a dip to black and the world; a long fade in (the headset just put on).
-- The mouse in the space: while the home has the focus, its motion turns a direction around the head and the ray
+- The mouse in the space (the home opens with the mouse on the screens; Super+Esc takes it into VR, or vr.conf `mouse_start vr`):
+  while the home has the focus, its motion turns a direction around the head and the ray
   from the head points like a controller's (any panel, the keyboard too). For other VR apps it is their gaze
   (XR_EXT_eye_gaze_interaction, Carbonian's Monado `drivers/carbonian_pointer`, vr.conf `gaze mouse|head|off`).
 - Idle tracking (vr.conf `idle_tracking 5Hz|off`): the cameras keep the headset while no app runs (~10% of a CPU).

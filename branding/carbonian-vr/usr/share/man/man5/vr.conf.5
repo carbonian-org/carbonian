@@ -56,6 +56,11 @@ the mouse and the keyboard are all VR's; Super+Esc gives the screen back for the
 the headset is worn (its presence sensor), hybrid when it is lifted off. \fBcarbonian\-ctl vr home mode\fR changes
 it for the session.
 .TP
+.B mouse_start desktop
+In hybrid, where the mouse is when the home opens: \fBdesktop\fR (the screens'; Super+Esc, or
+\fBcarbonian\-ctl vr home mouse on\fR, takes it into VR; a headset may not be on the head, as with a phone in a
+holder) or \fBvr\fR (the home's pointer from the first moment). Read when the home starts.
+.TP
 .B desktop_rate 10Hz
 While a VR session runs, the desktop (out of sight in the headset) is drawn, and its apps are let draw, this
 often. \fBfull\fR: unchanged. carbonian\-shell reads it when a session starts (the runtime tells it with
