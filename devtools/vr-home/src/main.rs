@@ -918,6 +918,8 @@ fn main() {
     // a video around the head as the user set it: its size (the angles it takes, 1 as filmed) and its depth (each eye's
     // picture turned toward the other's, radians: nearer when more)
     let mut video_zoom = 1.0f32;
+    // the headset just put on: a video around the head turned to where it looks, a moment later (the head settled)
+    let mut video_refront: Option<Instant> = None;
     let mut video_depth = 0.0f32;
     let mut video_routed = false; // the shell was told the mouse's buttons are the player's
     let mut osd_until = Instant::now();
@@ -1483,6 +1485,9 @@ fn main() {
         while let Some(event) = instance.poll_event(&mut events).ok().flatten() {
             if let xr::Event::UserPresenceChangedEXT(e) = event {
                 eprintln!("carbonian-vr-home: the headset {}", if e.is_user_present() { "on" } else { "off" });
+                if e.is_user_present() {
+                    video_refront = Some(Instant::now() + Duration::from_millis(600));
+                }
                 if let Some(l) = link.as_ref() {
                     l.send(link::PRESENCE, u32::from(e.is_user_present()), 0);
                 }
@@ -3114,6 +3119,17 @@ fn main() {
             }
         }
         let immersive_now = video_shown && video_mode.is_some_and(|m| m.immersive());
+        // a video started with the headset off (typed at the desktop) or the headset put on again: its front where the
+        // head looks now
+        if video_refront.is_some_and(|at| Instant::now() >= at) {
+            video_refront = None;
+            if immersive_now {
+                if let Ok(l) = view.locate(&base, t) {
+                    video_front = xr::Posef { orientation: upright(l.pose.orientation), position: l.pose.position };
+                    eprintln!("carbonian-vr-home: the video turned to where the head looks");
+                }
+            }
+        }
         if immersive_now {
             refs.clear(); // the home out of sight: only the video
         }

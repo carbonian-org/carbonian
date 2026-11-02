@@ -151,7 +151,8 @@ Then (the same night, carbonian-shell 0.24.77, not yet released):
   panels; the controllers and a model in hand in one over them. A model far off (a sun at its real distance) is
   drawn at 200 m and as much smaller: the same in the eyes. A video around the head (180, 360): the right stick sideways seeks 10 s, up and
   down its size; the left stick sideways its depth (each eye's picture turned toward the other's), up and down its
-  tilt; the left menu puts its front where the head looks (so does carbonian-ctl vr home recenter); the trigger
+  tilt; the left menu puts its front where the head looks (so does carbonian-ctl vr home recenter, and the headset put
+  on: a video started from the desktop faces where the head looks once it is worn); the trigger
   pauses, B ends it. With the mouse: left pauses, the wheel seeks, right or middle ends; Super + the wheel its
   size, Super + Shift + the wheel its depth, Super + Ctrl + the wheel its tilt, Super + middle recenters.
   Next: glTF/GLB, FBX through Blender when installed, the
