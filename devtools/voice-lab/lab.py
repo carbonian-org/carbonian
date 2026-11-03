@@ -5,6 +5,7 @@
 #   confirm is not run) → the system's state checked with carbonian-ctl, and put back.
 # A lab, not the resident program (that one is Rust, ADR 0005). Everything stays on the machine.
 #   lab.py [--speak] [CASE...]      cases by number; --speak says the answer on the speakers too
+#   lab.py --mic [SECONDS] [--target NODE]   your own voice from the microphone, once
 # Needs ~/.cache/carbonian-voice: venv (piper-tts), models (the voice, whisper, the LLM), src/*/build.
 import json, os, re, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
@@ -238,8 +239,50 @@ def run_case(i, c, mcp, tools, tmp, say_out):
     return verdict == "OK "
 
 
+def from_mic(seconds, target, mcp, tools, tmp):
+    # the real microphone: SECONDS of it (the default source, or TARGET), then the same way as a case
+    rec = os.path.join(tmp, "mic.wav")
+    cmd = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16"] + (["--target", target] if target else []) + [rec]
+    print(f"fale agora ({seconds} s)...", flush=True)
+    r = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(seconds)
+    r.terminate(); r.wait()
+    t0 = time.time()
+    raw = hear(rec)
+    heard = mend(raw)
+    print(f"ouviu: {raw}" + (f"  → {heard}" if heard != raw else ""))
+    if not heard.strip() or heard.strip() in ("[BLANK_AUDIO]", "..."):
+        print("nada ouvido: o microfone está ligado e com volume?")
+        return
+    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": heard}]
+    for _ in range(3):
+        m = chat(messages, tools)
+        calls = m.get("tool_calls") or []
+        if not calls:
+            print(f"resposta: {(m.get('content') or '').strip()}  ({time.time() - t0:.1f} s)")
+            return
+        messages.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
+        for tc in calls:
+            name, a = tc["function"]["name"], json.loads(tc["function"]["arguments"] or "{}")
+            tier = next((t["description"].rsplit("[tier: ", 1)[-1].rstrip("]") for t in mcp.tools if t["name"] == name), "?")
+            if tier == "confirm":
+                result = "Não executado: precisa da confirmação da pessoa. Pergunte se ela confirma."
+            else:
+                result, _ = mcp.call(name, a)
+            print(f"chamou: {name} {json.dumps(a, ensure_ascii=False)} → {result[:120]}")
+            messages.append({"role": "tool", "tool_call_id": tc.get("id", name), "content": result})
+
+
 def main():
     args = sys.argv[1:]
+    if "--mic" in args:   # lab.py --mic [SECONDS] [--target NODE]
+        i = args.index("--mic")
+        seconds = float(args[i + 1]) if i + 1 < len(args) and args[i + 1].replace(".", "").isdigit() else 5
+        target = args[args.index("--target") + 1] if "--target" in args else None
+        mcp = Mcp()
+        with tempfile.TemporaryDirectory() as tmp:
+            from_mic(seconds, target, mcp, openai_tools(mcp.tools), tmp)
+        return
     say_out = "--speak" in args
     picks = [int(a) for a in args if a.isdigit()]
     mcp = Mcp()
