@@ -1,0 +1,23 @@
+[package]
+name = "screen-android"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian Screen for Android: a phone or tablet as another screen of the desktop (H.264 in, touch out), NDK only, no crates"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "screen_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
