@@ -1,6 +1,7 @@
-//! The two ports (the device listens, the Dell connects): 7710 the picture, 7711 control and touch, lines:
+//! The Dell talks to this app in lines, over either transport: TCP (the device listens: 7710 the picture, 7711 control and touch; for development) or
+//! the USB accessory (aoa.rs: one stream of channel frames, no network):
 //!   hello                  -> hello ID MODEL WxH DPI ORIENTATION   (the window's size now)
-//!   size WxH               the picture's size (the next video connection decodes that)
+//!   size WxH               the picture's size (the next picture decodes that)
 //!   fit contain|cover|stretch
 //!   touch on|off           the touches come back on this connection: `t ACTION ID X Y` (down|move|up|cancel, 0..1 of the window)
 //!   get                    fit, size
@@ -15,6 +16,64 @@ pub fn spawn() {
     std::thread::Builder::new().name("scr-video".into()).spawn(|| video(state::get())).ok();
 }
 
+/// One line of the control protocol: the answer (ending with `end`), and whether the Dell asked to close. `touch` makes the writer the touches go to.
+pub fn handle_line(sh: &Shared, line: &str, touch: &dyn Fn() -> Option<Box<dyn Write + Send>>) -> (String, bool) {
+    let t: Vec<&str> = line.split_whitespace().collect();
+    let (ww, wh) = (sh.win_w.load(Ordering::Relaxed), sh.win_h.load(Ordering::Relaxed));
+    let mut out = String::new();
+    match t.as_slice() {
+        [] => return (String::new(), false),
+        ["hello"] => out.push_str(&format!(
+            "hello {} {} {}x{} 0 {}\n",
+            sh.id,
+            state::model(),
+            ww,
+            wh,
+            if ww >= wh { "landscape" } else { "portrait" }
+        )),
+        ["size", v] => match v.split_once('x').and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?))) {
+            Some((a, b)) if a > 15 && b > 15 && a <= 8192 && b <= 8192 => {
+                sh.vid_w.store(a, Ordering::Relaxed);
+                sh.vid_h.store(b, Ordering::Relaxed);
+                out.push_str("ok\n");
+            }
+            _ => out.push_str("error size WxH\n"),
+        },
+        ["fit", v] => {
+            let f = match *v {
+                "contain" => 0,
+                "cover" => 1,
+                "stretch" => 2,
+                _ => -1,
+            };
+            if f >= 0 {
+                sh.fit.store(f, Ordering::Relaxed);
+                out.push_str("ok\n");
+            } else {
+                out.push_str("error fit contain|cover|stretch\n");
+            }
+        }
+        ["touch", "on"] => {
+            *sh.touch.lock().unwrap() = touch();
+            out.push_str("ok\n");
+        }
+        ["touch", "off"] => {
+            *sh.touch.lock().unwrap() = None;
+            out.push_str("ok\n");
+        }
+        ["get"] => out.push_str(&format!(
+            "fit {}\nsize {}x{}\n",
+            ["contain", "cover", "stretch"][sh.fit.load(Ordering::Relaxed).clamp(0, 2) as usize],
+            sh.vid_w.load(Ordering::Relaxed),
+            sh.vid_h.load(Ordering::Relaxed)
+        )),
+        ["quit"] => return (String::new(), true),
+        _ => out.push_str(&format!("error {}\n", line)),
+    }
+    out.push_str("end\n");
+    (out, false)
+}
+
 fn control(sh: &'static Shared) {
     let Ok(l) = TcpListener::bind("0.0.0.0:7711") else {
         state::log("cannot listen on 7711");
@@ -24,60 +83,10 @@ fn control(sh: &'static Shared) {
         let _ = c.set_nodelay(true);
         let Ok(mut w) = c.try_clone() else { continue };
         let tw = c.try_clone().ok();
+        let make = move || tw.as_ref().and_then(|s| s.try_clone().ok()).map(|s| Box::new(s) as Box<dyn Write + Send>);
         for line in BufReader::new(c).lines().map_while(Result::ok) {
-            let t: Vec<&str> = line.split_whitespace().collect();
-            let (ww, wh) = (sh.win_w.load(Ordering::Relaxed), sh.win_h.load(Ordering::Relaxed));
-            let mut out = String::new();
-            match t.as_slice() {
-                ["hello"] => out.push_str(&format!(
-                    "hello {} {} {}x{} 0 {}\n",
-                    sh.id,
-                    state::model(),
-                    ww,
-                    wh,
-                    if ww >= wh { "landscape" } else { "portrait" }
-                )),
-                ["size", v] => match v.split_once('x').and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?))) {
-                    Some((a, b)) if a > 15 && b > 15 && a <= 8192 && b <= 8192 => {
-                        sh.vid_w.store(a, Ordering::Relaxed);
-                        sh.vid_h.store(b, Ordering::Relaxed);
-                        out.push_str("ok\n");
-                    }
-                    _ => out.push_str("error size WxH\n"),
-                },
-                ["fit", v] => {
-                    let f = match *v {
-                        "contain" => 0,
-                        "cover" => 1,
-                        "stretch" => 2,
-                        _ => -1,
-                    };
-                    if f >= 0 {
-                        sh.fit.store(f, Ordering::Relaxed);
-                        out.push_str("ok\n");
-                    } else {
-                        out.push_str("error fit contain|cover|stretch\n");
-                    }
-                }
-                ["touch", "on"] => {
-                    *sh.touch.lock().unwrap() = tw.as_ref().and_then(|s| s.try_clone().ok());
-                    out.push_str("ok\n");
-                }
-                ["touch", "off"] => {
-                    *sh.touch.lock().unwrap() = None;
-                    out.push_str("ok\n");
-                }
-                ["get"] => out.push_str(&format!(
-                    "fit {}\nsize {}x{}\n",
-                    ["contain", "cover", "stretch"][sh.fit.load(Ordering::Relaxed).clamp(0, 2) as usize],
-                    sh.vid_w.load(Ordering::Relaxed),
-                    sh.vid_h.load(Ordering::Relaxed)
-                )),
-                ["quit"] => break,
-                _ => out.push_str(&format!("error {}\n", line)),
-            }
-            out.push_str("end\n");
-            if w.write_all(out.as_bytes()).is_err() {
+            let (out, quit) = handle_line(sh, &line, &make);
+            if quit || w.write_all(out.as_bytes()).is_err() {
                 break;
             }
         }

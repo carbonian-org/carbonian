@@ -1,5 +1,6 @@
 //! Carbonian Screen for Android: a phone or tablet as another screen of the desktop (docs/screen.md). A NativeActivity against the NDK's C API (no Java,
 //! no crates): the Dell's picture (H.264 on :7710) decoded in hardware and shown over the whole window, the touches sent back on :7711.
+mod aoa;
 mod decoder;
 mod ffi;
 mod jni;
@@ -29,7 +30,10 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(a: *mut ANativeActivity, _save
         cb.onWindowFocusChanged = Some(focus_changed);
         cb.onInputQueueCreated = Some(input_created);
         cb.onInputQueueDestroyed = Some(input_destroyed);
-        START.call_once(net::spawn);
+        START.call_once(|| {
+            net::spawn();
+            aoa::spawn(a);
+        });
         state::log(&format!("Carbonian Screen started, id {}", state::get().id));
     }
 }

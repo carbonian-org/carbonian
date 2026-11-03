@@ -1,6 +1,6 @@
 //! What the threads share.
 use crate::ffi::*;
-use std::net::TcpStream;
+use std::io::Write;
 use std::sync::atomic::{AtomicI32, AtomicPtr};
 use std::sync::{Mutex, OnceLock};
 
@@ -9,7 +9,7 @@ pub struct Shared {
     /// This device's id: made at the first run, kept (the Dell names the screen by it: the address of a cable says nothing).
     pub id: String,
     /// Where the touches go: the control connection that said `touch on`.
-    pub touch: Mutex<Option<TcpStream>>,
+    pub touch: Mutex<Option<Box<dyn Write + Send>>>,
     pub reader: AtomicPtr<AImageReader>,
     pub win_w: AtomicI32,
     pub win_h: AtomicI32,
@@ -26,11 +26,11 @@ fn make_id(path: &str) -> String {
     let file = format!("{}/id.txt", path);
     if let Ok(t) = std::fs::read_to_string(&file) {
         let t = t.trim();
-        if t.len() == 32 {
+        if t.len() == 16 {
             return t.to_string();
         }
     }
-    let mut b = [0u8; 16];
+    let mut b = [0u8; 8];
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
         use std::io::Read;
         let _ = f.read_exact(&mut b);

@@ -11,7 +11,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 struct SendPtr<T>(*mut T);
 unsafe impl<T> Send for SendPtr<T> {}
 
+/// The picture from a TCP connection: messages of a 4-byte big endian length, then the 40-byte header and the unit.
 pub fn run(sh: &'static Shared, mut s: TcpStream) {
+    run_with(sh, move |buf: &mut [u8]| {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).ok()?;
+        let n = u32::from_be_bytes(len) as usize;
+        if n <= 40 || n > buf.len() {
+            return None;
+        }
+        s.read_exact(&mut buf[..n]).ok()?;
+        Some(n)
+    });
+}
+
+/// `next` fills the buffer with the next message (40 bytes of header, the unit) and says its length; None ends the picture. It blocks for the first
+/// one before the decoder is made, so the size the Dell announced (`size WxH`) is known by then.
+pub fn run_with(sh: &'static Shared, mut next: impl FnMut(&mut [u8]) -> Option<usize>) {
+    let mut buf = vec![0u8; 4 << 20];
+    let mut first = match next(&mut buf) {
+        Some(n) => Some(n),
+        None => return,
+    };
     unsafe {
         let (mut w, mut h) = (sh.vid_w.load(Ordering::Relaxed), sh.vid_h.load(Ordering::Relaxed));
         if w <= 0 || h <= 0 {
@@ -65,12 +86,16 @@ pub fn run(sh: &'static Shared, mut s: TcpStream) {
             })
             .ok();
 
-        let mut len = [0u8; 4];
-        let mut buf = vec![0u8; 4 << 20];
-        while s.read_exact(&mut len).is_ok() {
-            let n = u32::from_be_bytes(len) as usize;
-            if n <= 40 || n > buf.len() || s.read_exact(&mut buf[..n]).is_err() {
-                break;
+        loop {
+            let n = match first.take() {
+                Some(n) => n,
+                None => match next(&mut buf) {
+                    Some(n) => n,
+                    None => break,
+                },
+            };
+            if n <= 40 {
+                continue;
             }
             let frame = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
             let i = AMediaCodec_dequeueInputBuffer(codec, 100_000);

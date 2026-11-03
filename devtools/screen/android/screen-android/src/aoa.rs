@@ -1,0 +1,305 @@
+//! The USB accessory transport (Android Open Accessory; devtools/usb-aoa): no adb, no tethering, no network. The NDK has no C API for accessories, so
+//! the few calls of UsbManager go through JNI by hand (the function table's indices are those of jni.h); no Java code. One worker thread waits for the
+//! Dell's accessory, asks the user once for the permission, opens it, and serves one stream of frames: 1 byte of channel, 4 bytes (big endian) of
+//! length, the payload. Channel 0 is the control protocol (lines, both ways, touches included), channel 1 the picture (from the Dell: the message of
+//! the TCP transport, 4-byte length first). The manifest's accessory filter (Carbonian / Screen / 1) opens the app by itself when the cable is plugged.
+use crate::ffi::ANativeActivity;
+use crate::state::{self, Shared};
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::io::Write;
+use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, Mutex};
+
+type Env = *mut *const *const c_void;
+type Obj = *mut c_void;
+
+unsafe extern "C" {
+    fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
+    fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
+    fn close(fd: c_int) -> c_int;
+}
+
+const FIND_CLASS: usize = 6;
+const EXCEPTION_CLEAR: usize = 17;
+const NEW_OBJECT: usize = 28;
+const GET_OBJECT_CLASS: usize = 31;
+const GET_METHOD_ID: usize = 33;
+const CALL_OBJECT_METHOD: usize = 34;
+const CALL_BOOLEAN_METHOD: usize = 37;
+const CALL_INT_METHOD: usize = 49;
+const GET_STATIC_METHOD_ID: usize = 113;
+const CALL_STATIC_OBJECT_METHOD: usize = 114;
+const NEW_STRING_UTF: usize = 167;
+const GET_ARRAY_LENGTH: usize = 171;
+const GET_OBJECT_ARRAY_ELEMENT: usize = 173;
+const EXCEPTION_CHECK: usize = 228;
+
+const PKG: &CStr = c"org.carbonian.screen";
+const PERMISSION_ACTION: &CStr = c"org.carbonian.screen.PERMISSION";
+const FLAG_MUTABLE: i32 = 0x0200_0000;
+
+struct Jni {
+    env: Env,
+    activity: Obj,
+}
+
+macro_rules! jfn {
+    ($self:expr, $idx:expr, $ty:ty) => {
+        std::mem::transmute::<*const c_void, $ty>(*(*$self.env).add($idx))
+    };
+}
+
+impl Jni {
+    unsafe fn class_of(&self, o: Obj) -> Obj {
+        unsafe { jfn!(self, GET_OBJECT_CLASS, unsafe extern "C" fn(Env, Obj) -> Obj)(self.env, o) }
+    }
+    unsafe fn find_class(&self, name: &CStr) -> Obj {
+        unsafe { jfn!(self, FIND_CLASS, unsafe extern "C" fn(Env, *const c_char) -> Obj)(self.env, name.as_ptr()) }
+    }
+    unsafe fn method(&self, cls: Obj, name: &CStr, sig: &CStr) -> Obj {
+        unsafe { jfn!(self, GET_METHOD_ID, unsafe extern "C" fn(Env, Obj, *const c_char, *const c_char) -> Obj)(self.env, cls, name.as_ptr(), sig.as_ptr()) }
+    }
+    unsafe fn string(&self, s: &CStr) -> Obj {
+        unsafe { jfn!(self, NEW_STRING_UTF, unsafe extern "C" fn(Env, *const c_char) -> Obj)(self.env, s.as_ptr()) }
+    }
+    /// A pending Java exception is a lost call: cleared, and said.
+    unsafe fn failed(&self, what: &str) -> bool {
+        unsafe {
+            if jfn!(self, EXCEPTION_CHECK, unsafe extern "C" fn(Env) -> u8)(self.env) != 0 {
+                jfn!(self, EXCEPTION_CLEAR, unsafe extern "C" fn(Env))(self.env);
+                state::log(&format!("jni: {what}: a Java exception"));
+                return true;
+            }
+            false
+        }
+    }
+}
+
+/// The first accessory the Dell attached, or null.
+unsafe fn accessory(j: &Jni, usb: Obj) -> Obj {
+    unsafe {
+        let m = j.method(j.class_of(usb), c"getAccessoryList", c"()[Landroid/hardware/usb/UsbAccessory;");
+        let list = jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, usb, m);
+        if j.failed("getAccessoryList") || list.is_null() {
+            return std::ptr::null_mut();
+        }
+        if jfn!(j, GET_ARRAY_LENGTH, unsafe extern "C" fn(Env, Obj) -> i32)(j.env, list) < 1 {
+            return std::ptr::null_mut();
+        }
+        jfn!(j, GET_OBJECT_ARRAY_ELEMENT, unsafe extern "C" fn(Env, Obj, i32) -> Obj)(j.env, list, 0)
+    }
+}
+
+unsafe fn has_permission(j: &Jni, usb: Obj, acc: Obj) -> bool {
+    unsafe {
+        let m = j.method(j.class_of(usb), c"hasPermission", c"(Landroid/hardware/usb/UsbAccessory;)Z");
+        let r = jfn!(j, CALL_BOOLEAN_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> u8)(j.env, usb, m, acc);
+        !j.failed("hasPermission") && r != 0
+    }
+}
+
+/// The system's dialog "let this app use the accessory?": answered by the user once. The answer comes as a broadcast this app does not listen to;
+/// the worker asks hasPermission again instead.
+unsafe fn request_permission(j: &Jni, usb: Obj, acc: Obj) {
+    unsafe {
+        let intent_cls = j.find_class(c"android/content/Intent");
+        let init = j.method(intent_cls, c"<init>", c"(Ljava/lang/String;)V");
+        let action = j.string(PERMISSION_ACTION);
+        let intent = jfn!(j, NEW_OBJECT, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, intent_cls, init, action);
+        // targetSdk 34 wants an explicit intent for a mutable PendingIntent
+        let m = j.method(intent_cls, c"setPackage", c"(Ljava/lang/String;)Landroid/content/Intent;");
+        jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, intent, m, j.string(PKG));
+        let pi_cls = j.find_class(c"android/app/PendingIntent");
+        let get = jfn!(j, GET_STATIC_METHOD_ID, unsafe extern "C" fn(Env, Obj, *const c_char, *const c_char) -> Obj)(
+            j.env,
+            pi_cls,
+            c"getBroadcast".as_ptr(),
+            c"(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;".as_ptr(),
+        );
+        let pi = jfn!(j, CALL_STATIC_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, pi_cls, get, j.activity, 0i32, intent, FLAG_MUTABLE);
+        if j.failed("PendingIntent.getBroadcast") {
+            return;
+        }
+        let m = j.method(j.class_of(usb), c"requestPermission", c"(Landroid/hardware/usb/UsbAccessory;Landroid/app/PendingIntent;)V");
+        jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, usb, m, acc, pi);
+        j.failed("requestPermission");
+    }
+}
+
+/// openAccessory(), then ParcelFileDescriptor.detachFd(): the fd is ours to close.
+unsafe fn open_fd(j: &Jni, usb: Obj, acc: Obj) -> c_int {
+    unsafe {
+        let m = j.method(j.class_of(usb), c"openAccessory", c"(Landroid/hardware/usb/UsbAccessory;)Landroid/os/ParcelFileDescriptor;");
+        let pfd = jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, usb, m, acc);
+        if j.failed("openAccessory") || pfd.is_null() {
+            return -1;
+        }
+        let m = j.method(j.class_of(pfd), c"detachFd", c"()I");
+        let fd = jfn!(j, CALL_INT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> i32)(j.env, pfd, m);
+        if j.failed("detachFd") { -1 } else { fd }
+    }
+}
+
+// ---- the stream ----
+
+/// The accessory's fd, written from several threads: a frame goes out in one piece.
+struct Out {
+    fd: c_int,
+    lock: Mutex<()>,
+}
+
+impl Out {
+    fn frame(&self, ch: u8, payload: &[u8]) -> bool {
+        let _g = self.lock.lock().unwrap();
+        let mut m = Vec::with_capacity(5 + payload.len());
+        m.push(ch);
+        m.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        m.extend_from_slice(payload);
+        let mut off = 0;
+        while off < m.len() {
+            let w = unsafe { write(self.fd, m.as_ptr().add(off).cast(), m.len() - off) };
+            if w <= 0 {
+                return false;
+            }
+            off += w as usize;
+        }
+        true
+    }
+}
+
+/// What the touches go through: channel 0 frames.
+struct Ch0(Arc<Out>);
+
+impl Write for Ch0 {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if self.0.frame(0, b) { Ok(b.len()) } else { Err(std::io::ErrorKind::BrokenPipe.into()) }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serve(sh: &'static Shared, fd: c_int) {
+    let out = Arc::new(Out { fd, lock: Mutex::new(()) });
+    let (tx, rx) = sync_channel::<Vec<u8>>(8);
+    // the decoder: it waits for the first picture, then lives as long as this stream
+    let dec = std::thread::Builder::new().name("scr-decode".into()).spawn(move || {
+        crate::decoder::run_with(sh, move |buf: &mut [u8]| {
+            let m = rx.recv().ok()?;
+            let n = m.len().min(buf.len());
+            buf[..n].copy_from_slice(&m[..n]);
+            Some(n)
+        });
+    });
+    let mut acc: Vec<u8> = Vec::with_capacity(1 << 20);
+    let mut rb = vec![0u8; 1 << 18];
+    let mut lines: Vec<u8> = Vec::new();
+    let o2 = out.clone();
+    let make = move || Some(Box::new(Ch0(o2.clone())) as Box<dyn Write + Send>);
+    'stream: loop {
+        let n = unsafe { read(fd, rb.as_mut_ptr().cast(), rb.len()) };
+        if n <= 0 {
+            break;
+        }
+        acc.extend_from_slice(&rb[..n as usize]);
+        let mut pos = 0;
+        while acc.len() - pos >= 5 {
+            let len = u32::from_be_bytes([acc[pos + 1], acc[pos + 2], acc[pos + 3], acc[pos + 4]]) as usize;
+            if len > 8 << 20 {
+                state::log("accessory: a frame too long, the stream is lost");
+                break 'stream;
+            }
+            if acc.len() - pos < 5 + len {
+                break;
+            }
+            let ch = acc[pos];
+            let payload = &acc[pos + 5..pos + 5 + len];
+            match ch {
+                0 => {
+                    lines.extend_from_slice(payload);
+                    while let Some(nl) = lines.iter().position(|&b| b == b'\n') {
+                        let line = String::from_utf8_lossy(&lines[..nl]).trim().to_string();
+                        lines.drain(..=nl);
+                        let (reply, quit) = crate::net::handle_line(sh, &line, &make);
+                        if quit {
+                            break 'stream;
+                        }
+                        if !reply.is_empty() && !out.frame(0, reply.as_bytes()) {
+                            break 'stream;
+                        }
+                    }
+                }
+                1 if len > 4 => {
+                    // the picture: the TCP message without nothing cut but its length; behind is behind, the next key frame repairs it
+                    let _ = tx.try_send(payload[4..].to_vec());
+                }
+                _ => {}
+            }
+            pos += 5 + len;
+        }
+        acc.drain(..pos);
+    }
+    *sh.touch.lock().unwrap() = None;
+    drop(tx);
+    if let Ok(d) = dec {
+        let _ = d.join();
+    }
+}
+
+struct Ctx(*mut ANativeActivity);
+unsafe impl Send for Ctx {}
+
+fn worker(c: Ctx) {
+    let sh = state::get();
+    unsafe {
+        let a = c.0;
+        let vm = (*a).vm as *mut *const *const c_void;
+        let mut envp: *mut c_void = std::ptr::null_mut();
+        let attach: unsafe extern "C" fn(*mut *const *const c_void, *mut *mut c_void, *mut c_void) -> i32 = std::mem::transmute(*(*vm).add(4));
+        if attach(vm, &mut envp, std::ptr::null_mut()) != 0 {
+            state::log("accessory: could not attach the worker to the JVM");
+            return;
+        }
+        let j = Jni { env: envp as Env, activity: (*a).clazz };
+        let get_service = j.method(j.class_of(j.activity), c"getSystemService", c"(Ljava/lang/String;)Ljava/lang/Object;");
+        let usb = jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, j.activity, get_service, j.string(c"usb"));
+        if usb.is_null() {
+            state::log("accessory: no UsbManager");
+            return;
+        }
+        state::log("accessory: waiting for the Dell");
+        let mut asked = false;
+        loop {
+            let acc = accessory(&j, usb);
+            if acc.is_null() {
+                asked = false;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                continue;
+            }
+            if !has_permission(&j, usb, acc) {
+                if !asked {
+                    state::log("accessory: asking the user's permission");
+                    request_permission(&j, usb, acc);
+                    asked = true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                continue;
+            }
+            let fd = open_fd(&j, usb, acc);
+            if fd < 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+                continue;
+            }
+            state::log(&format!("accessory: open, fd {fd}"));
+            serve(sh, fd);
+            close(fd);
+            state::log("accessory: closed");
+            asked = false;
+        }
+    }
+}
+
+pub fn spawn(a: *mut ANativeActivity) {
+    let c = Ctx(a);
+    let _ = std::thread::Builder::new().name("scr-aoa".into()).spawn(move || worker(c));
+}
