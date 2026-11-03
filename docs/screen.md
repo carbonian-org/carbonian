@@ -71,14 +71,36 @@ The app lists what its hardware decodes in its hello (`hello ID MODEL WxH DPI OR
 tries them in order (`encoder auto|nvenc|v4l2` in screen.conf), keeps the first that opens and whose codec the app decodes, and says `codec h264` before the
 picture. An app that does not say decodes H.264. HEVC is in the protocol and the app's decoder; no backend makes it yet (NVENC could, on cards that have it).
 
-## On a Pi (the Pi 2 is the floor)
+## On a Pi (the Pi 2 is the floor; measured 03/11/2026 on the Pi 2, kernel 6.18.50, shell 0.24.87)
 
-Today the daemon builds there (it needs wayland-client and libusb, no NVIDIA headers) but has no encoder: `screen/enc_v4l2.c` is a stub that says why. The Pi
-session does it: the VideoCore's H.264 encoder through V4L2 (`/dev/video11`, bcm2835-codec; the stub's comment lists what it has to do), tested with
-`shell/tests/fake-screen-app.py` over TCP (`carbonian-screend --host 127.0.0.1`, no phone needed; `tests/run.sh screend`) and under qemu-user if the real
-device is not at hand; then with a phone on the Pi's USB 2 port (the AOA transport is the same). What to measure there: the cost of the capture, of the
-conversion to the encoder's pixel format and of the encode, at 1280x720 and 30 frames/s (screen.conf `fps 30`; the virtual screen's size is the device's
-window: `screens.conf` scale or a smaller `size` is the lever). The principle is the Pi's: if it is not smooth on a Cortex-A7 it is not done.
+The encoder is `screen/enc_v4l2.c`: the VideoCore's H.264 encoder through V4L2 (bcm2835-codec, found as the first `/dev/video*` that is a memory-to-memory
+device with H264 on its capture side: `/dev/video11` on a Pi 2). What the hardware gives, and so what the backend does:
+- **No conversion on the ARM.** The encoder takes the capture's 4-byte pixels as they are (`BGR4` = B,G,R,X and `AB24` = R,G,B,A, beside the YUV formats)
+  and converts on the VideoCore. Measured: YUV in is 25.5 ms a 1280x720 frame, RGB in 29.9 ms; converting to YUV on a Cortex-A7 would cost far more than
+  the 4 ms the RGB path costs the ARM (one `memcpy` of the frame into the encoder's buffer).
+- **One frame in, one unit out**, synchronously (no B-frames). The driver marks no buffer `KEYFRAME`/`PFRAME`, so a picture is told by its NAL types (a
+  slice, 1 or 5). The parameter sets come joined with the first frame and repeated before every IDR (`repeat_sequence_header`), so a forced key frame
+  carries SPS and PPS. Profile main, level 4.2, a key frame every 2 s, VBR up to the VideoCore's 25 Mb/s. The stream decodes (300 frames: 6 IDR, each with SPS+PPS).
+- **The VideoCore's speed**: 1280x720 about 30 ms a frame (33/s at most), 960x540 about 18 ms (55/s). 1920x1080 does not start with `gpu_mem=32`
+  (`bcm2835_codec_start_streaming: Failed enabling i/p port, ret -2`): the encoder's memory is the firmware's, and the Pi runs with 32 MB of it.
+
+Tested emulated (`carbonian-screend --host 127.0.0.1 --usb off` against `shell/tests/fake-screen-app.py`, the real shell and the real VideoCore): codec
+negotiated (h264), screen added and removed, IDR with its header first, touches moving the pointer. Built natively on armhf (wayland-client, libusb; the
+three wayland-protocols XML are needed at build time and `wayland-protocols` is not in carbonian-pi2).
+
+Cost at 1280x720, `fps 30`, a terminal changing 30 times a second on the screen:
+- **19 frames/s** (15 before the daemon asked for the next capture before encoding the current one: capture and encode now overlap);
+- the compositor's capture is now the limit: **carbonian-shell about 70% of a core** (the shm capture: render, then read back from the VC4 into memory);
+  the daemon 15% of a core (the copy, the wait), the whole Pi a third of its 4 cores;
+- at rest (a static screen): daemon 0.5% of a core, 8 wake-ups/s over TCP (its 250 ms poll; over USB it is 1000 ms), shell 2.5%.
+
+So: usable at 1280x720 for a terminal, a document, a slide (it sends only when something changes), not smooth for video or fast scrolling. What would make
+it smooth, in order of what it buys:
+1. **dma-buf capture into the encoder** (ext-image-copy-capture with a linear dma-buf the VC4 renders into, imported by the encoder as `V4L2_MEMORY_DMABUF`):
+   no readback and no copy on the ARM; the capture's 70% of a core is the readback.
+2. **A smaller screen**: 960x540 halves both the capture and the encode (`screens.conf` scale 2 on a 1080p phone gives it).
+3. **15 frames/s** (`fps 15`) when the content is mostly still.
+1080p on a Pi 2 needs both 1 and more firmware memory (`gpu_mem` above 32), which the rest of the system pays for.
 
 ## Open
 
