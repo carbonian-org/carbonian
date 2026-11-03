@@ -121,6 +121,9 @@ build_port() {   # build_port <port> <source> <version> <dsc>: build, then publi
 	if [ $DRY = 1 ]; then say "would build $s $v for $p"; return; fi
 	if "$F/build.sh" $p "$dsc" >/dev/null; then
 		while read -r line; do say "$line"; done < <("$F/build.sh" --publish $p "$dsc" 2>&1 | grep -E '^(replaced|build\.sh:)')
+		# reprepro only warns when it skips a version below the one it has: then nothing was published, and without
+		# this every sync built it again (Monado 3c127389b, 03/11: a version that sorted below the published one)
+		if ! published $p $s $v; then fail $s-$p $v "built, but the archive kept another version (a version below it?)"; return; fi
 		say "built $s $v for $p"; did=1
 	else
 		case ${BUILD[$p]} in queue-one) fail $s-$p $v "${ARCH[$p]} build: $B/logs/$s.log" ;;
