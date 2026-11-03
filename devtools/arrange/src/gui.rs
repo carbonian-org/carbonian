@@ -15,6 +15,16 @@ unsafe extern "C" {
     fn munmap(addr: *mut u8, len: usize) -> i32;
 }
 
+/// CARBONIAN_ARRANGE_DEBUG=1: what the window sees and how long it takes, on stderr
+fn debug() -> bool {
+    static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *D.get_or_init(|| std::env::var_os("CARBONIAN_ARRANGE_DEBUG").is_some())
+}
+
+macro_rules! dbg_log {
+    ($($a:tt)*) => { if debug() { eprintln!("arrange: {:>9.3} {}", crate::since_start(), format!($($a)*)); } };
+}
+
 struct Buf {
     buffer: wl_buffer::WlBuffer,
     data: *mut u8,
@@ -70,8 +80,10 @@ impl State {
     fn press(&mut self, x: f64, y: f64) {
         let Some(v) = &self.view else { return };
         let (wx, wy) = v.to_world(x as i32, y as i32);
+        dbg_log!("press at {x:.0},{y:.0} = world {wx},{wy}");
         self.selected = self.screens.iter().rposition(|s| wx >= s.x && wx < s.x + s.w && wy >= s.y && wy < s.y + s.h);
         self.drag = self.selected.map(|i| (i, wx - self.screens[i].x, wy - self.screens[i].y, self.screens[i].x, self.screens[i].y));
+        dbg_log!("selected {:?}", self.selected.map(|i| self.screens[i].name.clone()));
         self.dirty = true;
     }
     fn motion(&mut self, x: f64, y: f64) {
@@ -84,9 +96,11 @@ impl State {
             d.4 = ny;
             self.dirty = true;
         }
+        dbg_log!("motion {x:.0},{y:.0} -> {} at {nx},{ny}", self.screens[d.0].name);
     }
     fn release(&mut self) {
         if let Some((i, _, _, x, y)) = self.drag.take() {
+            dbg_log!("release: {} wants {x},{y} (was {},{}); the layout would be connected: {}", self.screens[i].name, self.screens[i].x, self.screens[i].y, connected(&moved(&self.screens, i, x, y)));
             if (x, y) != (self.screens[i].x, self.screens[i].y) && !connected(&moved(&self.screens, i, x, y)) {
                 self.status = "not there: a screen would be left that the mouse cannot reach".into();
             } else if (x, y) != (self.screens[i].x, self.screens[i].y) {
@@ -175,12 +189,14 @@ impl State {
             return;
         }
         let Some(idx) = self.bufs.iter().position(|b| !b.busy) else {
+            dbg_log!("both buffers are the compositor's: waiting for a release");
             self.waiting = true; // both held by the compositor: when it lets one go
             return;
         };
         if self.view.is_none() {
             self.refit();
         }
+        let t0 = std::time::Instant::now();
         let scale = self.scale();
         let dragged = self.drag.map(|d| (d.0, d.3, d.4));
         let mut c: Canvas = render(&self.screens, self.view.as_ref().unwrap(), self.selected, dragged, self.w, self.h, scale);
@@ -201,6 +217,7 @@ impl State {
             out[i * 4 + 3] = 255;
         }
         b.busy = true;
+        dbg_log!("draw {}x{} in {:.1} ms (buffer {idx})", self.w, self.h, t0.elapsed().as_secs_f64() * 1000.0);
         let s = self.surface.as_ref().unwrap();
         s.attach(Some(&b.buffer), 0, 0);
         s.damage_buffer(0, 0, self.w as i32, self.h as i32);

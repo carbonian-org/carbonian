@@ -293,7 +293,7 @@ impl View {
         (((x - self.ox) as f64 / self.s).round() as i32, ((y - self.oy) as f64 / (self.s * self.ys)).round() as i32)
     }
     fn to_world(&self, cx: i32, cy: i32) -> (i32, i32) {
-        ((cx as f64 * self.s) as i32 + self.ox, (cy as f64 * self.s * 2.0) as i32 + self.oy)
+        ((cx as f64 * self.s) as i32 + self.ox, (cy as f64 * self.s * self.ys) as i32 + self.oy)
     }
 }
 
@@ -496,7 +496,13 @@ pub(crate) fn render(screens: &[Screen], view: &View, selected: Option<usize>, d
     c
 }
 
+pub(crate) fn since_start() -> f64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
 fn main() {
+    since_start();
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // give the terminal back first (the mouse reports, the alternate screen), then say what happened
@@ -683,6 +689,21 @@ mod tests {
         assert!(connected(&v));
         assert!(!connected(&moved(&v, 1, 1920, 5000)), "the bridge moved away");
         assert!(connected(&moved(&v, 2, 3000, 1400)));
+    }
+
+    #[test]
+    fn a_click_is_where_the_screen_is_drawn() {
+        // the pixel of a screen's corner gives back the screen's corner, in the character mode (a row is two columns) and in the window (pixels)
+        let v = vec![s("eDP-1", 0, 0, 1920, 1080), s("tablet", -2000, 0, 2000, 1200), s("a", 1920, 0, 1080, 2400)];
+        for (cols, rows, ys, text) in [(1353usize, 669usize, 1.0f64, 0usize), (174, 19, 2.0, 3), (1910, 946, 1.0, 0)] {
+            let view = fit(&v, cols, rows, ys, text);
+            for sc in &v {
+                let (cx, cy) = view.to_cell(sc.x + sc.w / 2, sc.y + sc.h / 2);
+                let (wx, wy) = view.to_world(cx, cy);
+                assert!((wx - (sc.x + sc.w / 2)).abs() <= view.s as i32 + 1 && (wy - (sc.y + sc.h / 2)).abs() <= (view.s * ys) as i32 + 1, "{} at ys {ys}: {wx},{wy}", sc.name);
+                assert!(wx >= sc.x && wx < sc.x + sc.w && wy >= sc.y && wy < sc.y + sc.h, "the centre of {} is not on it at ys {ys}: {wx},{wy}", sc.name);
+            }
+        }
     }
 
     #[test]
