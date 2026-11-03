@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }
-carbonian-sixel = { path = "../../notebook/sixel" }   # the pixel mode: the picture goes to the terminal as sixel
 
 [profile.release]
 opt-level = 3

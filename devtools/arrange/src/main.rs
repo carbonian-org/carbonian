@@ -6,7 +6,7 @@
 //!   click    select a screen        d   forget the selected screen's place (back to the automatic one)
 //!   r        read the layout again  q   quit
 //!
-//! No crates: the terminal is put in raw mode with `stty`, the size is read with ioctl, the mouse comes as SGR reports (CSI < b ; x ; y M|m).
+//! The window is the way in (gui.rs: wayland-client, a shared-memory buffer, mouse and touch); `--text` is the same in the terminal, for ssh: raw mode with `stty`, the size with ioctl, the mouse as SGR reports (CSI < b ; x ; y M|m).
 mod gui;
 
 use std::io::{Read, Write};
@@ -203,7 +203,7 @@ impl Drop for Term {
 enum Ev {
     Press(usize, usize),
     Drag(usize, usize),
-    Release(usize, usize),
+    Release,
     Key(u8),
     Tick,
 }
@@ -233,7 +233,7 @@ fn next_event(buf: &mut Vec<u8>) -> Ev {
                 if b & 64 != 0 {
                     return Ev::Tick; // the wheel
                 }
-                return if !press { Ev::Release(x, y) } else if b & 32 != 0 { Ev::Drag(x, y) } else if b & 3 == 0 { Ev::Press(x, y) } else { Ev::Tick };
+                return if !press { Ev::Release } else if b & 32 != 0 { Ev::Drag(x, y) } else if b & 3 == 0 { Ev::Press(x, y) } else { Ev::Tick };
             }
         } else if buf.len() < 32 {
             return Ev::Tick; // the rest of the report has not come yet
@@ -347,7 +347,7 @@ fn draw(screens: &[Screen], view: &View, selected: Option<usize>, dragged: Optio
     let _ = std::io::stdout().flush();
 }
 
-// ---- the pixel mode: the same picture as a sixel image, drawn with a console font ----
+// ---- the picture: pixels, drawn with a console font (the window shows it; main.rs draws characters for --text) ----
 
 pub(crate) struct Font {
     data: &'static [u8],
@@ -496,53 +496,6 @@ pub(crate) fn render(screens: &[Screen], view: &View, selected: Option<usize>, d
     c
 }
 
-/// Whether the terminal draws sixel: the answer to a device attributes request carries 4.
-fn terminal_has_sixel() -> bool {
-    print!("\x1b[c");
-    let _ = std::io::stdout().flush();
-    let mut pf = PollFd { fd: 0, events: 1, revents: 0 };
-    let mut got = Vec::new();
-    for _ in 0..4 {
-        if unsafe { poll(&mut pf, 1, 150) } <= 0 {
-            break;
-        }
-        let mut tmp = [0u8; 128];
-        if let Ok(n) = std::io::stdin().read(&mut tmp) {
-            got.extend_from_slice(&tmp[..n]);
-        }
-        if got.contains(&b'c') {
-            break;
-        }
-    }
-    let s = String::from_utf8_lossy(&got).to_string();
-    s.split(['?', ';', 'c']).any(|t| t == "4")
-}
-
-/// The size of a character cell in pixels: the terminal's own report, else 10x20.
-fn cell_px(cols: usize, rows: usize) -> (usize, usize) {
-    let mut ws = Winsize::default();
-    unsafe { ioctl(1, 0x5413, &mut ws) };
-    if ws.x > 0 && ws.y > 0 && cols > 0 && rows > 0 {
-        (((ws.x as usize) / cols).max(4), ((ws.y as usize) / rows).max(8))
-    } else {
-        (10, 20)
-    }
-}
-
-fn show_pixels(screens: &[Screen], view: &View, selected: Option<usize>, dragged: Option<(usize, i32, i32)>, status: &str, cell: (usize, usize)) {
-    let (cols, rows) = (view.cols / cell.0, view.rows / cell.1 + 2); // the view is in pixels; the terminal is in cells
-    let canvas = render(screens, view, selected, dragged, view.cols, view.rows, 1);
-    let idx = carbonian_sixel::quantize(&canvas.buf, canvas.w, canvas.h, 64, 0.001);
-    let sixel = carbonian_sixel::encode(&idx);
-    let mut out = Vec::with_capacity(sixel.len() + 400);
-    out.extend_from_slice(b"\x1b[?80h\x1b[H");
-    out.extend_from_slice(&sixel);
-    let help = "drag: move   click: select   p: main   d: automatic place   r: reload   q: quit";
-    out.extend_from_slice(format!("\x1b[{};1H\x1b[0;2m{:<w$}\x1b[0m\x1b[{};1H\x1b[0;1m{:<w$}\x1b[0m", rows - 1, help, rows, status, w = cols).as_bytes());
-    let _ = std::io::stdout().write_all(&out);
-    let _ = std::io::stdout().flush();
-}
-
 fn main() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -574,30 +527,19 @@ fn main() {
         return;
     }
     let _term = Term::new();
-    let pixels = !text_only && terminal_has_sixel();
     let mut buf: Vec<u8> = Vec::new();
     let mut selected: Option<usize> = None;
     let mut drag: Option<(usize, i32, i32, i32, i32)> = None; // screen, grab offset in pixels (dx, dy), current position (x, y)
-    let mut status = String::from(if pixels { "drag a screen to where it is on your desk" } else { "drag a screen to where it is on your desk (no sixel here: the character mode)" });
+    let mut status = String::from("drag a screen to where it is on your desk");
     let (mut cols, mut rows) = term_size();
-    let mut cell = cell_px(cols, rows);
-    // the view: in pixels (the picture) or in cells (the characters)
-    let make_view = |screens: &[Screen], cols: usize, rows: usize, cell: (usize, usize)| {
-        if pixels { fit(screens, cols * cell.0, (rows.saturating_sub(2)) * cell.1 - 4, 1.0, 0) } else { fit(screens, cols, rows, 2.0, 3) }
-    };
-    let mut view = make_view(&screens, cols, rows, cell);
+    let make_view = |screens: &[Screen], cols: usize, rows: usize| fit(screens, cols, rows, 2.0, 3);
+    let mut view = make_view(&screens, cols, rows);
     let mut dirty = true;
     let mut last_draw = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    // an event position (a cell) in the view's units
-    let unit = |cx: usize, cy: usize, cell: (usize, usize)| if pixels { (cx * cell.0 + cell.0 / 2, cy * cell.1 + cell.1 / 2) } else { (cx, cy) };
     loop {
         if dirty && last_draw.elapsed() >= std::time::Duration::from_millis(40) {
             let cur = drag.map(|d| (d.0, d.3, d.4));
-            if pixels {
-                show_pixels(&screens, &view, selected, cur, &status, cell);
-            } else {
-                draw(&screens, &view, selected, cur, &status);
-            }
+            draw(&screens, &view, selected, cur, &status);
             dirty = false;
             last_draw = std::time::Instant::now();
         }
@@ -606,15 +548,13 @@ fn main() {
                 let sz = term_size();
                 if sz != (cols, rows) {
                     (cols, rows) = sz;
-                    cell = cell_px(cols, rows);
-                    view = make_view(&screens, cols, rows, cell);
+                    view = make_view(&screens, cols, rows);
                     print!("\x1b[2J");
                     dirty = true;
                 }
             }
             Ev::Press(cx, cy) => {
-                let (ux, uy) = unit(cx, cy, cell);
-                let (wx, wy) = view.to_world(ux as i32, uy as i32);
+                let (wx, wy) = view.to_world(cx as i32, cy as i32);
                 if let Some(i) = screens.iter().rposition(|s| wx >= s.x && wx < s.right() && wy >= s.y && wy < s.bottom()) {
                     selected = Some(i);
                     drag = Some((i, wx - screens[i].x, wy - screens[i].y, screens[i].x, screens[i].y));
@@ -625,8 +565,7 @@ fn main() {
             }
             Ev::Drag(cx, cy) => {
                 if let Some(d) = drag.as_mut() {
-                    let (ux, uy) = unit(cx, cy, cell);
-                    let (wx, wy) = view.to_world(ux as i32, uy as i32);
+                    let (wx, wy) = view.to_world(cx as i32, cy as i32);
                     let others: Vec<Screen> = screens.iter().enumerate().filter(|(i, _)| *i != d.0).map(|(_, s)| s.clone()).collect();
                     let (x, y) = settle(&screens[d.0], wx - d.1, wy - d.2, &others);
                     if (d.3, d.4) != (x, y) {
@@ -636,7 +575,7 @@ fn main() {
                     }
                 }
             }
-            Ev::Release(..) => {
+            Ev::Release => {
                 if let Some((i, _, _, x, y)) = drag.take() {
                     if (x, y) != (screens[i].x, screens[i].y) && !connected(&moved(&screens, i, x, y)) {
                         status = "not there: a screen would be left that the mouse cannot reach".into();
@@ -653,7 +592,7 @@ fn main() {
             Ev::Key(b'q') | Ev::Key(3) => break,
             Ev::Key(b'r') => {
                 screens = read_layout();
-                view = make_view(&screens, cols, rows, cell);
+                view = make_view(&screens, cols, rows);
                 status = "layout read again".into();
                 dirty = true;
             }
@@ -670,7 +609,7 @@ fn main() {
                     let r = ctl(&["display", "place", &screens[i].name.clone(), "auto"]);
                     status = if r == "ok" { format!("{}: automatic place", screens[i].name) } else { r };
                     screens = read_layout();
-                    view = make_view(&screens, cols, rows, cell);
+                    view = make_view(&screens, cols, rows);
                     dirty = true;
                 }
             }
@@ -724,12 +663,10 @@ mod tests {
     #[test]
     fn renders_pixels_without_panic() {
         let v = vec![s("eDP-1", 0, 0, 1920, 1080), s("a", 1920, 0, 1080, 2400), s("tablet", -2000, 0, 2000, 1200)];
-        for (w, h) in [(1740, 340), (800, 400), (200, 100)] {
+        for (w, h, sc) in [(1740, 340, 1), (800, 400, 1), (200, 100, 1), (2400, 1300, 2)] {
             let view = fit(&v, w, h, 1.0, 0);
-            let c = render(&v, &view, Some(0), Some((1, 1920, 50)), w, h, 1);
+            let c = render(&v, &view, Some(0), Some((1, 1920, 50)), w, h, sc);
             assert_eq!(c.buf.len(), w * h * 3);
-            let idx = carbonian_sixel::quantize(&c.buf, c.w, c.h, 64, 0.001);
-            assert!(carbonian_sixel::encode(&idx).starts_with(b"\x1bP"));
         }
     }
 
