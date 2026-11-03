@@ -1,9 +1,9 @@
 Package: carbonian-vr-phone
-Version: 13.0+carbonian3
+Version: 13.0+carbonian4
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-vr, python3, ffmpeg, network-manager
-Recommends: adb, iproute2, monado-service (>= 25.1.0~)
+Recommends: adb, iproute2, rustup | rustc, monado-service (>= 25.1.0~)
 Section: utils
 Priority: optional
 Description: a phone in a cardboard holder as a VR headset

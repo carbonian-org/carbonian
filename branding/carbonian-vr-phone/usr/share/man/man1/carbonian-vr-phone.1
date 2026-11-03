@@ -18,11 +18,13 @@ and open the app, \fBCarbonian HMD\fR. The Dell finds the phone as that interfac
 Ports on the phone: 7701 head tracking, 7702 picture, 7703 settings.
 .SH COMMANDS
 .TP
-.BR install " [" hmd | xfer ]
-Build the Android app on this machine and install it (adb, USB debugging on). Needs the Android SDK of Debian's
-google-android-platform-34-installer and google-android-build-tools-34.0.0-installer, and a JDK.
+.BR install " [" hmd\-native | hmd | xfer ]
+Build the Android app on this machine and install it (adb, USB debugging on). \fBhmd\-native\fR (the default) is Rust
+against the NDK only, a NativeActivity with no Java and no crates: it needs rustup's \fBaarch64\-linux\-android\fR target and
+the NDK of Debian's google\-android\-ndk\-r27c\-installer; \fBhmd\fR is the Java one. Both need the Android SDK of
+google\-android\-platform\-34\-installer and google\-android\-build\-tools\-34.0.0\-installer; Java also a JDK.
 .TP
-.BR build " [" hmd | xfer ]
+.BR build " [" hmd\-native | hmd | xfer ]
 Only build it: /var/tmp/phone-build/APP.apk. \fBxfer\fR is the transfer test (throughput and latency).
 .TP
 .B status

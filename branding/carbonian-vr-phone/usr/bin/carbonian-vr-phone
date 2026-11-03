@@ -8,8 +8,8 @@ track) shift; exec python3 "$lib/phone-track" "$@" ;;
 view) shift; exec python3 "$lib/phone-view" "$@" ;;
 encode) shift; exec python3 "$lib/phone-encode" "$@" ;;
 xfer) shift; exec python3 "$lib/xfer-server" "$@" ;;
-install) shift; exec sh "$lib/phone-build" "${1:-hmd}" install ;;
-build) shift; exec sh "$lib/phone-build" "${1:-hmd}" ;;
+install) shift; exec sh "$lib/phone-build" "${1:-hmd-native}" install ;;
+build) shift; exec sh "$lib/phone-build" "${1:-hmd-native}" ;;
 status)
 	echo "USB network interface:"; for d in /sys/class/net/*; do
 		case $(basename "$(readlink "$d/device/driver" 2>/dev/null)") in rndis_host|cdc_ncm|cdc_ether) echo "  $(basename "$d") $(ip -br -4 addr show dev "$(basename "$d")" | awk '{print $3}')  phone: $(ip -4 neigh show dev "$(basename "$d")" | awk '{print $1; exit}')" ;; esac
@@ -17,8 +17,9 @@ status)
 	command -v adb >/dev/null && { echo "adb:"; adb devices | sed 1d | sed 's/^/  /'; } ;;
 *) cat <<'H'
 carbonian-vr-phone COMMAND
-  install [hmd|xfer]   build the Android app on this machine and install it on the phone (adb, USB debugging)
-  build [hmd|xfer]     only build it (/var/tmp/phone-build/APP.apk)
+  install [APP]        build the Android app on this machine and install it on the phone (adb, USB debugging);
+                       APP is hmd-native (Rust, NDK; the default), hmd (Java) or xfer (the transfer test)
+  build [APP]          only build it (/var/tmp/phone-build/APP.apk)
   status               the USB tethering interface, the phone's address, adb
   tune                 the lens, centring and picture with the keyboard, live
   recenter             the way the phone points now is straight ahead (no need to reopen the app)
