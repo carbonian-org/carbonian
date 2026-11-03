@@ -1,9 +1,9 @@
 Package: carbonian-vr
-Version: 13.0+carbonian13
+Version: 13.0+carbonian14
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: xr-hardware, libvulkan1, libopenxr-loader1, libwayland-client0
-Recommends: carbonian-shell (>= 0.24.79), monado-service (>= 25.1.0~), libmpv2
+Recommends: carbonian-shell (>= 0.24.79), monado-service (>= 25.1.0~), libmpv2 (>= 0.40.0-3+deb13u1+carbonian1~)
 Section: utils
 Priority: optional
 Description: Carbonian's VR: the headset, the XR runtime and their settings

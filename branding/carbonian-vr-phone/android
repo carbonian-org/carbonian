@@ -1,0 +1,3 @@
+# the Android app of this package (branding/apk-build.sh builds it into the staged tree)
+app hmd-native
+apk usr/share/carbonian-vr-phone/hmd-native.apk

@@ -271,6 +271,14 @@ An Android phone in a cardboard holder is a head-mounted display for the Home, n
   the packaged Monado, no environment typed and no local build; `up` waits until the runtime's socket answers (a file left by a killed runtime proves
   nothing), opens the home, and `down` gives a headset's runtime back if it was running. `devtools/vr/vr-sim` stays as the development and
   measuring tool (local Monado builds, runs with a duration and a summary). Tried 03/11 on the Dell with the factory's Monado 0440765cf.
+- **The Android app is packaged (03/11)**: the package carries `hmd-native.apk` (225 KB: the Rust `.so` for arm64, no Java, no crates) and
+  `carbonian-vr-phone install` is an `adb install -r` of it; `install --build` makes it from the sources (the SDK, the NDK, rustup). Built by the
+  factory: `branding/carbonian-vr-phone/android` marks the package, `stage.sh` calls `branding/apk-build.sh`, which runs phone-build in release mode
+  (the factory's key, `versionCode` = the package's carbonian revision, apksigner verify) and puts the APK in the staged tree. The host needs the
+  Android SDK and NDK of Debian's google-android-*-installer packages, a JDK, rustup's aarch64-linux-android target and the release key
+  (`$BUILD_ROOT/carbonian/apk/carbonian-release.keystore` + `keystore.pass`); until it has them the package is built without the APK and says so
+  (`APK_REQUIRED=1` makes that an error). Android only updates an app signed with the same key: the debug-signed app of the tests must be
+  uninstalled once when the release one goes on. The Java apps (`hmd`, `xfer`) are in `devtools/vr/android-java`, not in the package.
 - **Recording (03/11)**: `carbonian-vr-phone record --eye left|right|both [SECONDS] [FILE]` on the Dell: Monado's phone target taps its encoded stream
   while a control file names a target (comp_window_phone.c), and one eye is cut out with ffmpeg: 1200x1080, 60 frames/s, no lens distortion, no
   phone needed (`both` is a remux); `--screen` records the phone's own screen instead (adb screenrecord, distortion and timewarp included).

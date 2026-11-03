@@ -26,7 +26,18 @@ track) shift; exec python3 "$lib/phone-track" "$@" ;;
 view) shift; exec python3 "$lib/phone-view" "$@" ;;
 encode) shift; exec python3 "$lib/phone-encode" "$@" ;;
 xfer) shift; exec python3 "$lib/xfer-server" "$@" ;;
-install) shift; exec sh "$lib/phone-build" "${1:-hmd-native}" install ;;
+install)   # the packaged APK by adb; --build makes it from the sources instead (the Android SDK and NDK, a Rust toolchain)
+	shift; build=0
+	if [ "${1:-}" = --build ]; then build=1; shift; fi
+	app=${1:-hmd-native}
+	apk=${CARBONIAN_VR_PHONE_APK:-/usr/share/carbonian-vr-phone/$app.apk}
+	if [ $build = 0 ] && [ -f "$apk" ]; then
+		command -v adb >/dev/null || { echo "carbonian-vr-phone install: adb is needed (apt install adb; USB debugging on the phone)" >&2; exit 1; }
+		echo "installing $apk" >&2
+		exec adb install -r "$apk"
+	fi
+	[ $build = 1 ] || echo "carbonian-vr-phone install: no packaged $app.apk: building it from the sources" >&2
+	exec sh "$lib/phone-build" "$app" install ;;
 build) shift; exec sh "$lib/phone-build" "${1:-hmd-native}" ;;
 record)   # one eye (or both) from the compositor's stream, or the phone's own screen
 	shift; eye=left; screen=0
@@ -115,9 +126,9 @@ status)
 carbonian-vr-phone COMMAND
   up                   start the runtime with the phone as the headset (carbonian-vr-phone.service) and open the VR home
   down                 close the home, stop the runtime (a headset's runtime comes back if it was running)
-  install [APP]        build the Android app on this machine and install it on the phone (adb, USB debugging);
-                       APP is hmd-native (Rust, NDK; the default), hmd (Java) or xfer (the transfer test)
-  build [APP]          only build it (/var/tmp/phone-build/APP.apk)
+  install [--build] [APP]   put the app on the phone (adb, USB debugging): the package's APK; --build makes it from the sources
+                       (the Android SDK and NDK, rustup); APP is hmd-native (the default); hmd and xfer (Java) only from a checkout
+  build [APP]          only build it from the sources (/var/tmp/phone-build/APP.apk)
   status               the USB tethering interface, the phone's address, adb
   tune                 the lens, centring and picture with the keyboard, live
   latency [SECONDS]    measure the latency: clocks synchronised with the phone, the display's own presentation times
