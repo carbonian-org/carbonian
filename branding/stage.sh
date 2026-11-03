@@ -25,4 +25,17 @@ fi
 # out 0644 in carbonian-survey 5: "permission denied" on the Dell, 02/11)
 for d in usr/bin usr/sbin; do [ -d "$root/$d" ] && find "$root/$d" -type f -exec chmod 755 {} +; done
 for s in preinst postinst prerm postrm config; do [ -f "$root/DEBIAN/$s" ] && chmod 755 "$root/DEBIAN/$s"; done
+# every script it installs parses (sh -n, bash -n, Python's parser): carbonian-screen 13.0+carbonian2 shipped a `;;` lost in a
+# comment and every command failed (03/11, the Dell). A package that does not parse is not built.
+bad=
+for f in $(find "$root/usr/bin" "$root/usr/sbin" "$root/usr/lib/carbonian" "$root/etc" "$root/DEBIAN" -type f 2>/dev/null); do
+  case $(head -c 64 "$f" | head -1) in
+    '#!/bin/sh'*|'#!/usr/bin/sh'*|'#!/usr/bin/env sh'*|'#!/bin/dash'*) err=$(sh -n "$f" 2>&1) || : ;;
+    '#!/bin/bash'*|'#!/usr/bin/bash'*|'#!/usr/bin/env bash'*) err=$(bash -n "$f" 2>&1) || : ;;
+    '#!/usr/bin/python3'*|'#!/usr/bin/env python3'*) err=$(python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1],"rb").read(), sys.argv[1])' "$f" 2>&1 | tail -1) ;;
+    *) continue ;;
+  esac
+  [ -z "$err" ] || { echo "stage.sh: $P: ${f#"$root"/} does not parse: $err" >&2; bad=1; }
+done
+[ -z "$bad" ] || exit 1
 true
