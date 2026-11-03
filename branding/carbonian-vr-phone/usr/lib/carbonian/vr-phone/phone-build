@@ -22,14 +22,18 @@ if [ -f "$src/Cargo.toml" ]; then
 	clang=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang
 	CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
 		cargo build --release --locked --offline --target aarch64-linux-android --manifest-path "$src/Cargo.toml" --target-dir "$out/cargo" 2>&1 | tail -20
-	"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 30 --target-sdk-version 34 ${XFER_VERSION_CODE:+--version-code $XFER_VERSION_CODE} ${XFER_VERSION_NAME:+--version-name $XFER_VERSION_NAME}
+	res=
+	if [ -d "$src/res" ]; then "$bt/aapt2" compile --dir "$src/res" -o "$out/res.zip"; res=$out/res.zip; fi   # resources (an accessory filter, say)
+	"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 30 --target-sdk-version 34 ${XFER_VERSION_CODE:+--version-code $XFER_VERSION_CODE} ${XFER_VERSION_NAME:+--version-name $XFER_VERSION_NAME} $res
 	mkdir -p "$out/lib/arm64-v8a"
 	cp "$out"/cargo/aarch64-linux-android/release/lib*.so "$out/lib/arm64-v8a/"
 	(cd "$out" && zip -q unsigned.apk lib/arm64-v8a/*.so)
 else
 javac -source 8 -target 8 -Xlint:-options -classpath "$jar" -d "$out/classes" $(find "$src/src" -name '*.java')
 "$bt/d8" --lib "$jar" --min-api 26 --output "$out" $(find "$out/classes" -name '*.class')
-"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34
+res=
+if [ -d "$src/res" ]; then "$bt/aapt2" compile --dir "$src/res" -o "$out/res.zip"; res=$out/res.zip; fi   # resources (an accessory filter, say)
+"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$src/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 $res
 (cd "$out" && zip -q -j unsigned.apk classes.dex)
 fi
 "$bt/zipalign" -f 4 "$out/unsigned.apk" "$out/aligned.apk"

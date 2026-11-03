@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.carbonian.aoatest">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
+    <uses-feature android:name="android.hardware.usb.accessory"/>
+    <application android:label="AOA test" android:hasCode="false" android:allowBackup="false">
+        <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
+                  android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density|smallestScreenSize">
+            <meta-data android:name="android.app.lib_name" android:value="aoa_test_native"/>
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            <intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/accessory_filter"/>
+        </activity>
+    </application>
+</manifest>

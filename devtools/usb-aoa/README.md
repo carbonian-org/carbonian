@@ -1,0 +1,25 @@
+# usb-aoa: a phone as a USB accessory (Android Open Accessory)
+
+No adb, no USB debugging, no tethering, no network: the Dell (host) switches the phone into accessory mode with three kinds of control
+transfer (protocol version, identification strings, start), the phone reappears as `18d1:2d00` (`2d01` with adb on) with two bulk endpoints, and
+the app opens them. The phone asks the user once ("let this app use the accessory?", "always" can be ticked); with the manifest's
+`USB_ACCESSORY_ATTACHED` filter (manufacturer `Carbonian`, model `Screen`) the app also opens by itself when the cable is plugged.
+
+- `aoa-test.c` (libusb): `probe`, `ping [N]`, `tx SECONDS`, `rx SECONDS`; `-s SIZE_KB -q IN_FLIGHT`. Build:
+  `cc -O2 -o aoa-test aoa-test.c $(pkg-config --cflags --libs libusb-1.0)`; needs access to the USB device (sudo, or a udev rule).
+- `android/aoa-test-native`: the phone's side in Rust and the NDK only (no Java code, no crates): a NativeActivity whose worker thread calls
+  UsbManager through JNI by hand (getAccessoryList, hasPermission, requestPermission, openAccessory, ParcelFileDescriptor.detachFd) and then
+  reads and writes the fd. Build: `XFER_APPDIR=$PWD/android sh ../../branding/carbonian-vr-phone/usr/lib/carbonian/vr-phone/phone-build aoa-test-native`;
+  results of the phone's side in logcat (`adb logcat -s aoa-test`).
+
+## First measurements (03/11/2026, Dell, Galaxy S21+ SM-G996B, Android 15, USB 2 cable: link 480M)
+
+| | |
+|---|---|
+| AOA protocol | version 2 |
+| round trip, 64-byte packets, 300 | min 0.18 ms, p50 0.68, p90 1.77, p99 2.25, max 3.17; none lost |
+| host to phone | 25 MB/s (205 Mbit/s), the same for 64 KB, 256 KB and 1 MB transfers: the phone reads 16 KB at a time (the kernel's f_accessory buffer) |
+| phone to host | 44 MB/s (356 Mbit/s) with 256 KB transfers x 8 in flight |
+
+The video of carbonian-screen and carbonian-vr-phone needs 25 to 50 Mbit/s: an order of magnitude below either direction. A USB 3 cable (5 Gbit/s link)
+is still to be measured: it may not lift the 16 KB-per-request ceiling of the accessory driver.
