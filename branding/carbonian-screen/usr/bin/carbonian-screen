@@ -1,11 +1,11 @@
 #!/bin/sh
 # carbonian-screen: phones and tablets on a USB cable as more screens (man carbonian-screen).
 case ${1:-} in
-up) systemctl --user start carbonian-screen.service && echo "carbonian-screen: up (carbonian-screen status)" ;;
+up) systemctl --user start carbonian-screen.service   # and carbonian-link.service with it && echo "carbonian-screen: up (carbonian-screen status)" ;;
 down) systemctl --user stop carbonian-screen.service && echo "carbonian-screen: down" ;;
 status)
 	systemctl --user is-active carbonian-screen.service
-	echo "devices on a cable: $(carbonian-screend --list 2>/dev/null | tr '\n' ' ')"
+	carbonian-device list 2>/dev/null
 	carbonian-ctl screen list ;;
 list) carbonian-ctl screen list ;;
 log) shift; exec journalctl --user -u carbonian-screen.service "$@" ;;

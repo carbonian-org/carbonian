@@ -1,0 +1,12 @@
+[Unit]
+Description=Carbonian Link: the USB cable to Android devices (carbonian-linkd)
+Documentation=man:carbonian-device(1)
+
+[Service]
+ExecStart=/usr/bin/carbonian-linkd
+# the socket lives in $XDG_RUNTIME_DIR/carbonian (made with the service, mode 0700)
+RuntimeDirectory=carbonian
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
