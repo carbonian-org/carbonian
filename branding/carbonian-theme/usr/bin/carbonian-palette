@@ -195,7 +195,7 @@ def main(argv):
     elif cmd == 'current':
         print(current())
     elif cmd == 'set' and len(argv) == 3:
-        name = argv[2]
+        name = argv[2].strip().lower()   # "Lilac", as a voice or a person says it, is lilac
         if not re.fullmatch(r'[a-z0-9-]+', name) or name not in palettes():
             sys.exit(f'carbonian-palette: no palette "{name}" (carbonian-palette list)')
         if os.geteuid() != 0:   # at the seat: polkit lets the service do it
