@@ -2718,7 +2718,7 @@ fn main() {
                 let z = to_eye;
                 let x = normalized(cross(xr::Vector3f { x: 0.0, y: 1.0, z: 0.0 }, z));
                 let y = cross(z, x);
-                let size = 0.012 * (sub(head, p).x.powi(2) + sub(head, p).y.powi(2) + sub(head, p).z.powi(2)).sqrt().max(0.3);
+                let size = cfg().dot_size * (sub(head, p).x.powi(2) + sub(head, p).y.powi(2) + sub(head, p).z.powi(2)).sqrt().max(0.3);
                 marks_layers.push(
                     xr::CompositionLayerQuad::new()
                         .layer_flags(alpha)

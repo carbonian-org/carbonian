@@ -59,6 +59,8 @@ pub struct Settings {
     pub mouse_pitch: f32,
     /// ... its dot goes this long after the mouse last moved (seconds)
     pub mouse_hide: f32,
+    /// ... the dot where the pointer meets a panel: its size seen from the eyes (radians)
+    pub dot_size: f32,
     /// a controller still this long is not drawn (seconds)
     pub controllers_hide: f32,
     /// the start: black this long (seconds)
@@ -125,6 +127,7 @@ pub const DEFAULT: Settings = Settings {
     mouse_speed: 0.0015,
     mouse_pitch: 1.2,
     mouse_hide: 5.0,
+    dot_size: 0.012,
     controllers_hide: 5.0,
     fade_start_hold: 0.3,
     fade_start: 1.5,
@@ -173,6 +176,7 @@ const KEYS: &[(&str, &str)] = &[
     ("mouse_speed", "rad"),
     ("mouse_pitch", "rad"),
     ("mouse_hide", "s"),
+    ("dot_size", "rad"),
     ("controllers_hide", "s"),
     ("fade_start_hold", "s"),
     ("fade_start", "s"),
@@ -229,6 +233,7 @@ fn set(s: &mut Settings, key: &str, v: f32) {
         "mouse_speed" => s.mouse_speed = v,
         "mouse_pitch" => s.mouse_pitch = v,
         "mouse_hide" => s.mouse_hide = v,
+        "dot_size" => s.dot_size = v.clamp(0.002, 0.2),
         "controllers_hide" => s.controllers_hide = v,
         "fade_start_hold" => s.fade_start_hold = v,
         "fade_start" => s.fade_start = v,
