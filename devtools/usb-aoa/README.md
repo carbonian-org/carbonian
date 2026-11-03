@@ -21,5 +21,16 @@ the app opens them. The phone asks the user once ("let this app use the accessor
 | host to phone | 25 MB/s (205 Mbit/s), the same for 64 KB, 256 KB and 1 MB transfers: the phone reads 16 KB at a time (the kernel's f_accessory buffer) |
 | phone to host | 44 MB/s (356 Mbit/s) with 256 KB transfers x 8 in flight |
 
-The video of carbonian-screen and carbonian-vr-phone needs 25 to 50 Mbit/s: an order of magnitude below either direction. A USB 3 cable (5 Gbit/s link)
-is still to be measured: it may not lift the 16 KB-per-request ceiling of the accessory driver.
+Same phone, USB 3 cable (link 5000M, 04e8:6860 in normal mode, 18d1:2d01 as accessory):
+
+| | |
+|---|---|
+| round trip, 64-byte packets, 300 | min 0.12 ms, p50 0.35, p90 1.22, p99 1.71, max 2.52; none lost |
+| host to phone | 55-58 MB/s (about 450 Mbit/s): the 16 KB reads of the phone's f_accessory remain the ceiling, only higher |
+| phone to host | 199 MB/s (1.6 Gbit/s) with 1 MB x 16 in flight, 226 MB/s (1.8 Gbit/s) with 64 KB x 32 |
+
+So the link speed matters: USB 3 lifts phone to host about five times and host to phone about twice, and halves the latency; the 5 Gbit/s is not reached
+(the accessory driver, not the cable). The first run after a `tx` can show 0 MB/s: the phone's previous send thread is still writing; wait a second.
+The accessory must be opened by the app (running on the phone) before the switch is tried again after a replug.
+
+The video of carbonian-screen and carbonian-vr-phone needs 25 to 50 Mbit/s: an order of magnitude below any of these.
