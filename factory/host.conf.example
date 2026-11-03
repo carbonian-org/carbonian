@@ -36,3 +36,9 @@ NAS_DIR=carbonian/www/carbonian
 
 # Who runs the builds: User= of the units rebuild.sh installs (default: whoever runs rebuild.sh).
 #FACTORY_USER=builder
+
+# Android apps of branding packages (branding/apk-build.sh, carbonian-vr-phone's hmd-native.apk): 1 once the host has the
+# Android SDK/NDK (Debian's google-android-*-installer), a JDK, rustup's aarch64-linux-android target and the release key in
+# $BUILD_ROOT/carbonian/apk/ (carbonian-release.keystore, keystore.pass): a missing prerequisite then fails the package.
+# Unset: the package is built without its APK and the log says so.
+#APK_REQUIRED=1

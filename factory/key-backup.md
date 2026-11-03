@@ -17,6 +17,13 @@ The archive cannot be rebuilt without two things that live only in WSL on the PC
 Both are backed up, with their revocation certificates. Check the fingerprints of a restored key
 against this table.
 
+The Android release key (03/11; the user's decision: the factory's, kept like the archive keys, never in a repository):
+`/srv/build/carbonian/apk/carbonian-release.keystore`, alias `carbonian`, RSA 4096, valid to 2126, `CN=Carbonian`, its password in
+`keystore.pass` beside it (mode 600). Certificate SHA-256 `5693f04ab7ec8ecb80d460f4213b17ce16895022b07cccc5c5d3bf9203f3ffba`. It signs
+carbonian-vr-phone's `hmd-native.apk` (branding/apk-build.sh). Android only updates an app signed with the same key: once phones have the
+app it must never change, so it is backed up with the others (`carbonian-archive-apk-key-<date>.tar.gpg`, the same passphrase); restore
+by unpacking that tar into `/srv/build/carbonian/` (mode 700 directory, 600 files) and check the SHA-256 above with `keytool -list -v`.
+
 ## Making the backup (the user runs this, on a terminal)
 
 ```sh

@@ -9,6 +9,9 @@
 #   carbonian-archive-secret-keys-<date>.asc.gpg  every secret key of $GNUPGHOME (armoured),
 #                                                 encrypted with a passphrase you type now
 #   carbonian-archive-revocs-<date>.tar.gpg       the revocation certificates, encrypted the same way
+#   carbonian-archive-apk-key-<date>.tar.gpg      the Android release key ($B/carbonian/apk: keystore and its password
+#                                                 file; carbonian-vr-phone's APK), encrypted the same way: Android only
+#                                                 updates an app signed with the same key, so it is not remade
 #   carbonian-archive-public-keys-<date>.asc      the public keys (public)
 #   carbonian-archive-ownertrust-<date>.txt       gpg's ownertrust (public)
 #   reprepro-state-<date>.tar.gz                  reprepro conf/ and db/ (not secret)
@@ -70,6 +73,17 @@ if [ $secret = 1 ]; then
 		n=$(gpg --homedir "$sym" --no-symkey-cache --pinentry-mode loopback --quiet --decrypt "$out/$r" | tar -tf - | grep -c '[.]rev$')
 		[ "$n" -gt 0 ] || { echo "CHECK FAILED: $r does not decrypt to the certificates" >&2; exit 1; }
 		echo "ok: $r holds $n revocation certificates"
+	fi
+	if [ -f "$B/carbonian/apk/carbonian-release.keystore" ]; then
+		k=carbonian-archive-apk-key-$d.tar.gpg
+		echo "The Android release key: the same passphrase, twice more (encrypt, then check)."
+		tar -C "$B/carbonian" -cf - apk \
+			| gpg --homedir "$sym" --no-symkey-cache --pinentry-mode loopback --symmetric \
+				--cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+				--output "$out/$k"
+		n=$(gpg --homedir "$sym" --no-symkey-cache --pinentry-mode loopback --quiet --decrypt "$out/$k" | tar -tf - | grep -c -E 'apk/(carbonian-release.keystore|keystore.pass)$')
+		[ "$n" = 2 ] || { echo "CHECK FAILED: $k does not decrypt to the keystore and its password" >&2; exit 1; }
+		echo "ok: $k holds the Android release keystore and its password"
 	fi
 fi
 
