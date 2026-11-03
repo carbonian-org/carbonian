@@ -1,0 +1,23 @@
+[package]
+name = "carbonian-voice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian's voice: a local voice core (whisper.cpp, a local model, Piper) over carbonian-mcp, drawn as a small box with the microphone's indicator"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+carbonian-widget = { path = "../widget" }
+libc = "0.2"
+serde_json = "1"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_possible_wrap = "allow"

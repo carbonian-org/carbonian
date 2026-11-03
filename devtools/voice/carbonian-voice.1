@@ -1,0 +1,64 @@
+.TH CARBONIAN-VOICE 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-voice \- Carbonian's local voice core, in a small box
+.SH SYNOPSIS
+.B carbonian-voice
+.br
+.B carbonian-voice
+.BR talk | auto | quit | state
+.br
+.B carbonian-voice mute
+.RB [ on | off | toggle ]
+.SH DESCRIPTION
+With no argument,
+.B carbonian-voice
+draws its box in the terminal and listens: the microphone's indicator and level, what it does, what it heard,
+the tool it called and the answer, which it also says aloud.
+What is said goes to whisper-server, the words heard are mended toward the system's own (n\[~a]o perturbe, Stream
+Deck), and a local model on llama-server picks one of the tools of
+.BR carbonian-mcp (1).
+A tool of the confirm tier runs only after a spoken yes.
+Everything runs on this machine; the servers are started when they do not answer and stopped with the box.
+.PP
+It listens for one utterance at a time (push to talk), or for everything said in auto mode, and never while it
+thinks or speaks.
+.SH COMMANDS
+.TP
+.B talk
+Take the next thing said (what the space key does in the box).
+.TP
+.B auto
+Listening to everything on or off.
+.TP
+.BR mute " [" on | off | toggle ]
+The agent deaf, for a meeting: a file,
+.IR ~/.local/state/carbonian/voice-muted ,
+so it holds with the box closed or restarted; a Stream Deck key shows it (see
+.BR deck.conf (5),
+.BR on ).
+It does not mute the microphone for other programs.
+.TP
+.B quit
+Close the box.
+.TP
+.B state
+ok ptt, ok auto or ok muted.
+.SH KEYS
+space talk, a auto, m mute, q quit.
+.SH FILES
+.TP
+.I ~/.config/carbonian/voice.conf
+key value lines: home, mic, mode ptt|auto, speak on|off, llm, whisper, llm-model, whisper-model, voice, piper.
+.TP
+.I ~/.cache/carbonian-voice
+The servers' builds, the models, Piper, the servers' logs.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_VOICE_MIC
+A PipeWire node to listen to, in place of voice.conf's mic.
+.TP
+.B CARBONIAN_MCP
+The MCP server to run (default carbonian-mcp).
+.SH SEE ALSO
+.BR carbonian-mcp (1),
+.BR deck.conf (5)

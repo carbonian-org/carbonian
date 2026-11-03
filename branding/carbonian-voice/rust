@@ -1,0 +1,5 @@
+# carbonian-voice: the local voice core and its box (devtools/voice), built from Rust by branding/rust-deb.sh, for
+# every port (factory/README.md, "Rust"). The servers and models are not packaged yet (devtools/voice-lab/README.md).
+source devtools/voice
+install carbonian-voice.1 usr/share/man/man1/carbonian-voice.1.gz
+test {} --version

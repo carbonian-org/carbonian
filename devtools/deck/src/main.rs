@@ -57,7 +57,7 @@ impl Look {
             &self.palette,
             deck.model.px,
             self.conf.font_size,
-            self.conf.keys.get(&(slot + 1)),
+            self.conf.keys.get(&(slot + 1)).map(conf::Key::shown).as_ref(),
             pressed,
         )
     }
@@ -253,6 +253,8 @@ fn main() {
         children: Vec::new(),
     };
     let mut stamp = conf::stamp();
+    let lit_now = |look: &Look, n: usize| look.conf.keys.get(&(n + 1)).is_some_and(conf::Key::lit);
+    let mut lit: Vec<bool> = (0..deck.model.keys).map(|n| lit_now(&look, n)).collect();
     loop {
         match sys::wait(deck.fd(), 1000) {
             Err(e) => fail("waiting", &e),
@@ -286,6 +288,17 @@ fn main() {
                         .and_then(|()| draw_all(&mut deck, &look))
                     {
                         fail("redrawing", &e);
+                    }
+                }
+                // a key whose on file came or went: drawn again
+                for (n, was) in lit.iter_mut().enumerate() {
+                    let now = lit_now(&look, n);
+                    if now != *was {
+                        *was = now;
+                        let jpeg = look.image(&deck, n, false);
+                        if let Err(e) = deck.set_image(n, &jpeg) {
+                            fail("redrawing", &e);
+                        }
                     }
                 }
                 let idle = look.conf.idle;

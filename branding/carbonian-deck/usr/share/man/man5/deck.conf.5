@@ -31,6 +31,24 @@ What a press runs, through \fBsh \-c\fR, with the session's environment.
 The glyph's colour, and the key's while it is held: a palette colour (\fBaccent\fR, \fBcolor1\fR ... \fBcolor15\fR,
 \fBhighlight\fR ...) or \fB#rrggbb\fR. Default: \fBaccent\fR.
 .TP
+.BI "key " "N " "on " PATH
+A state the key shows: while the file
+.I PATH
+exists (\fB~/\fR is the home) the key shows its
+.B label-on
+and
+.B color-on
+instead of its label and colour, within a second of the change. Its program is what makes and removes the file
+(the voice agent's mute is one:
+.BR "carbonian-voice mute toggle" ).
+.TP
+.BI "key " "N " "label-on " TEXT
+.TQ
+.BI "key " "N " "color-on " NAME
+The label and colour while the
+.B on
+file exists.
+.TP
 .BI "key " "N " none
 An empty slot (in the user's file, to leave a key blank).
 .PP

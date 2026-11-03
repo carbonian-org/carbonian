@@ -18,6 +18,40 @@ pub struct Key {
     pub program: String,
     /// A palette name (accent, color1...) or #rrggbb: the glyph's and the pressed key's colour.
     pub color: Option<String>,
+    /// `key N on PATH`: while PATH exists the key shows `label-on` and `color-on` instead (a state the key's
+    /// program toggles: the voice core's mute is a file).
+    pub on: Option<String>,
+    pub label_on: Option<String>,
+    pub color_on: Option<String>,
+}
+
+impl Key {
+    /// Whether its `on` file is there now.
+    pub fn lit(&self) -> bool {
+        self.on.as_ref().is_some_and(|p| std::path::Path::new(&expand(p)).exists())
+    }
+
+    /// The key as it shows now: its `-on` look while lit.
+    pub fn shown(&self) -> Key {
+        let mut k = self.clone();
+        if self.lit() {
+            if let Some(l) = &self.label_on {
+                k.label.clone_from(l);
+            }
+            if self.color_on.is_some() {
+                k.color.clone_from(&self.color_on);
+            }
+        }
+        k
+    }
+}
+
+/// ~/ is the home
+fn expand(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
+        None => p.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +155,8 @@ fn read(path: &str, conf: &mut Conf, keys: &mut HashMap<usize, Key>, problems: &
     }
 }
 
-/// `key N label TEXT`, `key N program COMMAND`, `key N color NAME`, `key N none`.
+/// `key N label TEXT`, `key N program COMMAND`, `key N color NAME`, `key N on PATH`, `key N label-on TEXT`,
+/// `key N color-on NAME`, `key N none`.
 fn key_line(v: &str, keys: &mut HashMap<usize, Key>) -> bool {
     let mut it = v.splitn(3, char::is_whitespace);
     let (Some(n), Some(field)) = (it.next(), it.next()) else {
@@ -143,6 +178,9 @@ fn key_line(v: &str, keys: &mut HashMap<usize, Key>) -> bool {
         "label" => key.label = rest.replace("\\n", "\n"),
         "program" => key.program = rest,
         "color" if !rest.is_empty() => key.color = Some(rest),
+        "on" if !rest.is_empty() => key.on = Some(rest),
+        "label-on" => key.label_on = Some(rest.replace("\\n", "\n")),
+        "color-on" if !rest.is_empty() => key.color_on = Some(rest),
         _ => return false,
     }
     true

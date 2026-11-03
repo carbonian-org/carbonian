@@ -23,7 +23,8 @@ network, and the third only reaches out when asked.
 
 ## 2. carbonian-voice: a local voice core (next)
 
-Tried end to end in `devtools/voice-lab` (Piper → PipeWire → whisper.cpp → Qwen3 8B → carbonian-mcp): 9 of 9
+The resident core is `devtools/voice` (carbonian-voice: a box with the microphone's indicator, push to talk
+or auto, the agent's mute on a Stream Deck key). Tried end to end first in `devtools/voice-lab` (Piper → PipeWire → whisper.cpp → Qwen3 8B → carbonian-mcp): 9 of 9
 spoken commands right on the PC, about 1.5 s from the end of speech to the tool's answer.
 
 A resident Rust program (ADR 0005), all on the machine:

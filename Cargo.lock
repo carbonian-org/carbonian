@@ -134,6 +134,15 @@ name = "carbonian-sixel"
 version = "1.0.0"
 
 [[package]]
+name = "carbonian-voice"
+version = "0.1.0"
+dependencies = [
+ "carbonian-widget",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "carbonian-vr-home"
 version = "0.1.0"
 dependencies = [

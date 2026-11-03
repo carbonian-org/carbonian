@@ -1,0 +1,17 @@
+Package: carbonian-voice
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-mcp (>= 13.0+carbonian3), pipewire-bin
+Recommends: carbonian-deck (>= 13.0+carbonian3)
+Section: utils
+Priority: optional
+Description: Carbonian's local voice core, in a small box
+ carbonian-voice listens on the microphone (push to talk, or everything said), hears
+ with whisper.cpp, understands with a local model on llama-server and acts through
+ carbonian-mcp's tools, asking aloud before anything of the confirm tier. Its box
+ shows the microphone's indicator and level, what it heard, the tool it called and
+ the answer, which Piper says. Everything stays on the machine. "carbonian-voice
+ mute" makes the agent deaf for a meeting, shown on the Stream Deck.
+ The servers (whisper-server, llama-server), Piper and the models are not part of
+ this package yet: see /usr/share/doc/carbonian-voice/README.md.
