@@ -1,0 +1,104 @@
+#!/bin/sh
+# vr-soak: a passive, read-only soak log of a phone or tablet as a headset or a screen (carbonian-vr-phone, carbonian-screen), to compare devices.
+#
+#   vr-soak start [--serial ADB_SERIAL] [--app PACKAGE] [--interval SECONDS] [PROCESS ...]
+#   vr-soak stop  [DIR]
+#   vr-soak report [--md] [DIR]
+#
+# start   makes /var/tmp/vr-soak-DATE/ and logs: machine.csv every 10 s (vr-monitor: CPU, memory, temperature and GPU of the machine and of the processes,
+#         default monado-service carbonian-vr-ho carbonian-shell) and phone.csv every INTERVAL seconds (default 60) from adb: the battery (level, status,
+#         temperature), the thermal service (processor, amplifier, skin, USB temperatures and the thermal status), the frequency of three cores, the
+#         GPU's load and clock (Mali's /sys/kernel/gpu: a device without it leaves them empty), the CPU in all, the app's CPU and PSS, and the
+#         headset app's own counters from logcat (received, dropped, decoded, shown, drawn) plus the Dell's encode line and the connection's drops.
+# report  the start, the end, the minimum, the maximum and the mean of every column: the same table for every device. --md: as markdown.
+# Needs adb (USB debugging), vr-monitor (this directory) with passwordless sudo for intel_gpu_top, and for the Dell's lines carbonian-vr-phone.service.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+cmd=${1:-}; [ $# -gt 0 ] && shift
+serial=; app=org.carbonian.hmdnative; interval=60
+case $cmd in
+start)
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--serial) serial=$2; shift 2 ;;
+		--app) app=$2; shift 2 ;;
+		--interval) interval=$2; shift 2 ;;
+		*) break ;;
+		esac
+	done
+	procs=${*:-"monado-service carbonian-vr-ho carbonian-shell"}
+	d=/var/tmp/vr-soak-$(date +%Y%m%d-%H%M%S); mkdir -p "$d"
+	printf 'serial=%s\napp=%s\ninterval=%s\nstart=%s\n' "$serial" "$app" "$interval" "$(date '+%F %T')" > "$d/meta.txt"
+	# shellcheck disable=SC2086
+	"$here/vr-monitor" --interval 10 --log "$d/machine.csv" $procs >/dev/null 2>&1 &
+	echo $! > "$d/monitor.pid"
+	(
+		A=${serial:+-s $serial}
+		echo "time,bat_pct,bat_status,bat_C,ap_C,pa_C,skin_C,usb_C,thermal_status,phone_cpu_busy_of_800,app_cpu_pct,app_pss_MB,cpu0_kHz,cpu4_kHz,cpu7_kHz,gpu_busy,gpu_clock,rx,dropped,decoded,shown,drawn,dell_enc_line,left_events,restarts" > "$d/phone.csv"
+		st=$(date '+%F %T')
+		while :; do
+			# shellcheck disable=SC2086
+			bat=$(adb $A shell dumpsys battery 2>/dev/null | tr -d '\r' | awk '/^Current Battery Service state/ {f=1; next} f && NF==0 {exit} f {print}')
+			lvl=$(echo "$bat" | awk '$1=="level:" {print $2}'); bs=$(echo "$bat" | awk '$1=="status:" {print $2}'); bt=$(echo "$bat" | awk '$1=="temperature:" {printf "%.1f", $2/10}')
+			th=$(adb $A shell dumpsys thermalservice 2>/dev/null | tr -d '\r')
+			ts=$(echo "$th" | awk '/Thermal Status:/ {print $3; exit}')
+			tv() { echo "$th" | grep "mName=$1," | head -1 | sed 's/.*mValue=\([0-9.]*\),.*/\1/'; }
+			f=$(adb $A shell 'for c in 0 4 7; do echo -n "$(cat /sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq 2>/dev/null) "; done' 2>/dev/null | tr -d '\r')
+			g=$(adb $A shell 'echo "$(cat /sys/kernel/gpu/gpu_busy 2>/dev/null) $(cat /sys/kernel/gpu/gpu_clock 2>/dev/null)"' 2>/dev/null | tr -d '\r')
+			tp=$(adb $A shell "top -b -n 2 -d 1 -p \$(pidof $app)" 2>/dev/null | tr -d '\r')
+			idle=$(echo "$tp" | awk '/%cpu/ {v=$0} END {n=split(v,a," "); for(i=1;i<=n;i++) if (a[i] ~ /idle/) {sub(/%idle/,"",a[i]); print a[i]}}')
+			busy=$(echo "$idle" | awk '{ if ($1!="") printf "%.0f", 800-$1 }')
+			acpu=$(echo "$tp" | awk -v a="$app" '$NF==a && $1 ~ /^[0-9]+$/ {v=$9} END {print v}')
+			pss=$(adb $A shell dumpsys meminfo $app 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {printf "%.0f", $3/1024; exit} /^ +TOTAL +[0-9]/ {printf "%.0f", $2/1024; exit}')
+			rx=$(adb $A logcat -d -t 600 2>/dev/null | grep 'hmd-native: rx' | tail -1 | sed 's/.*rx \([0-9]*\) dropped \([0-9]*\) decoded \([0-9]*\) shown \([0-9]*\) drawn \([0-9]*\).*/\1,\2,\3,\4,\5/')
+			enc=$(journalctl --user -u carbonian-vr-phone -n 40 --no-pager 2>/dev/null | grep 'frames/s' | tail -1 | sed 's/.*waiting for the GPU \([0-9.]*\) ms, writing to the encoder \([0-9.]*\) ms/gpu\1_enc\2/')
+			left=$(journalctl --user -u carbonian-vr-phone --since "$st" --no-pager 2>/dev/null | grep -c 'phone left')
+			rst=$(systemctl --user show carbonian-vr-phone.service -p NRestarts 2>/dev/null | cut -d= -f2)
+			echo "$(date +%T),$lvl,$bs,$bt,$(tv AP),$(tv PA),$(tv SKIN),$(tv USB),$ts,$busy,$acpu,$pss,$(echo $f | cut -d' ' -f1),$(echo $f | cut -d' ' -f2),$(echo $f | cut -d' ' -f3),$(echo $g | cut -d' ' -f1),$(echo $g | cut -d' ' -f2),$rx,$enc,$left,$rst" >> "$d/phone.csv"
+			sleep "$interval"
+		done
+	) >/dev/null 2>&1 &
+	echo $! > "$d/soak.pid"
+	echo "$d" ;;
+stop)
+	d=${1:-$(ls -dt /var/tmp/vr-soak-* 2>/dev/null | head -1)}
+	[ -d "${d:?no soak directory}" ] || exit 1
+	for p in soak.pid monitor.pid; do [ -f "$d/$p" ] && kill "$(cat "$d/$p")" 2>/dev/null; done
+	echo "stopped: $d" ;;
+report)
+	md=0; [ "${1:-}" = --md ] && { md=1; shift; }
+	d=${1:-$(ls -dt /var/tmp/vr-soak-* 2>/dev/null | head -1)}
+	[ -f "${d:?no soak directory}/phone.csv" ] || { echo "vr-soak: no phone.csv in $d" >&2; exit 1; }
+	python3 - "$d" "$md" <<'PY'
+import csv, statistics as st, sys
+d, md = sys.argv[1], sys.argv[2] == '1'
+def num(x):
+    try: return float(str(x).rstrip('%'))
+    except ValueError: return None
+def table(title, rows, cols):
+    print(('\n### %s\n' % title) if md else ('\n%s' % title))
+    if md:
+        print('| | start | end | min | max | mean |\n|---|---|---|---|---|---|')
+    for k, label in cols:
+        v = [num(r[k]) for r in rows if k in r and num(r[k]) is not None]
+        if not v: continue
+        f = (lambda *a: '| %s | %.1f | %.1f | %.1f | %.1f | %.1f |' % a) if md else (lambda *a: '  %-34s %9.1f %9.1f %9.1f %9.1f %9.1f' % a)
+        print(f(label, v[0], v[-1], min(v), max(v), st.mean(v)))
+ph = list(csv.DictReader(open(d + '/phone.csv')))
+mc = list(csv.DictReader(open(d + '/machine.csv'))) if __import__('os').path.exists(d + '/machine.csv') else []
+meta = dict(l.strip().split('=', 1) for l in open(d + '/meta.txt') if '=' in l) if __import__('os').path.exists(d + '/meta.txt') else {}
+print(('**%s**: %d phone samples %s to %s, %d machine samples' % (d, len(ph), ph[0]['time'], ph[-1]['time'], len(mc))) if md else ('%s: %d phone samples %s -> %s, %d machine samples' % (d, len(ph), ph[0]['time'], ph[-1]['time'], len(mc))))
+table('Device', ph, [('bat_C', 'battery C'), ('ap_C', 'processor C'), ('pa_C', 'amplifier C'), ('skin_C', 'skin C'), ('usb_C', 'USB C'), ('bat_pct', 'battery %'),
+                     ('app_cpu_pct', 'app CPU % of one core'), ('app_pss_MB', 'app PSS MB'), ('phone_cpu_busy_of_800', 'CPU busy (of 800)'), ('gpu_busy', 'GPU load %'),
+                     ('cpu0_kHz', 'little core kHz'), ('cpu4_kHz', 'mid core kHz'), ('cpu7_kHz', 'big core kHz'), ('drawn', 'frames drawn per second'), ('dropped', 'units dropped')])
+print('Thermal status values seen: %s; connection drops: %s; service restarts: %s' % (sorted(set(r['thermal_status'] for r in ph)), ph[-1]['left_events'], ph[-1]['restarts']))
+enc = [r['dell_enc_line'] for r in ph if r.get('dell_enc_line')]
+if enc: print('Dell wait for the GPU / encode ms: start %s, end %s' % (enc[0], enc[-1]))
+if mc:
+    table('Machine', mc, [('cpu_all_pct', 'CPU %'), ('mem_used_mb', 'memory used MB'), ('temp_c', 'CPU C'), ('pkg_w', 'package W'), ('ngpu_pct', 'NVIDIA load %'), ('ngpu_mem_mb', 'NVIDIA memory MB'),
+                         ('monado-service_cpu_pct', 'monado-service CPU %'), ('monado-service_pss_mb', 'monado-service PSS MB'), ('carbonian-vr-ho_cpu_pct', 'vr-home CPU %'),
+                         ('carbonian-vr-ho_pss_mb', 'vr-home PSS MB'), ('carbonian-shell_pss_mb', 'shell PSS MB')])
+PY
+	;;
+*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
