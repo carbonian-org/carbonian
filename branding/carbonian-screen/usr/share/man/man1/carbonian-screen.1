@@ -1,0 +1,31 @@
+.TH CARBONIAN-SCREEN 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-screen \- phones and tablets on a USB cable as more screens
+.SH SYNOPSIS
+.B carbonian-screen
+.BR up | down | status | list | log | install
+.SH DESCRIPTION
+An Android phone or tablet becomes one more screen of the desktop. Install the app once (\fBcarbonian-screen install\fR, with USB
+debugging on), turn on USB tethering on the device, open \fBCarbonian Screen\fR and run \fBcarbonian-screen up\fR. The daemon,
+.BR carbonian-screend (1),
+finds the device as the neighbour of its tethering interface, makes a virtual screen of the size of its window
+(\fBcarbonian-ctl screen add\fR, placed by
+.BR screens.conf (5)),
+sends the picture encoded with NVENC and takes the touches back as a pointer. Several devices at once: one screen each. Needs an NVIDIA GPU.
+.SH COMMANDS
+.TP
+.B up, down
+Start and stop the user service.
+.TP
+.B status, list
+The service, the devices on a cable and the virtual screens.
+.TP
+.B log
+The service's journal (extra arguments go to journalctl).
+.TP
+.B install
+Put the packaged app on the device with adb (a release key signs it: a debug-signed copy must be uninstalled first).
+.SH SEE ALSO
+.BR carbonian-screend (1),
+.BR screens.conf (5),
+.BR carbonian-ctl (1)

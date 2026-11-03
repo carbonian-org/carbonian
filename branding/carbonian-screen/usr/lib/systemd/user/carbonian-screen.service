@@ -1,0 +1,12 @@
+[Unit]
+Description=Phones and tablets on a USB cable as more screens (carbonian-screen)
+Documentation=man:carbonian-screen(1) man:carbonian-screend(1) man:screens.conf(5)
+# started by carbonian-screen up. It needs the shell's Wayland session
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/carbonian-screend
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=8s

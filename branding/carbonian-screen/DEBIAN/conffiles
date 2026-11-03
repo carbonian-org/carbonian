@@ -1,0 +1,2 @@
+/etc/carbonian/screens.conf
+/etc/NetworkManager/dispatcher.d/90-carbonian-screen

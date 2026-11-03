@@ -51,6 +51,19 @@ reports its new size and the output is made again.
 4. **Packaging**: the package `carbonian-screen` (the app's APK built by the factory, the daemon, the user unit, `screens.conf(5)`, the man pages), the same
    steps as carbonian-vr-phone. Several screens at once: one encoder session each (the GPU's session limit is to be measured; a GTX 1050 Ti allows 3 for GeForce).
 
+## Status (03/11/2026, built to the final shape in one go; the app and the cable not yet tried on a real device)
+
+- **Shell** (carbonian-shell 0.24.87): `screens.c`, `carbonian-ctl screen add|remove|list`, `screens.conf(5)`; a headless backend in the multi backend,
+  the output placed by screens.conf or `right-of`, never the main screen. Test: `case_screens`.
+- **Daemon** `carbonian-screend` (shell repo, `screen/`, amd64, built where ffnvcodec is; in the carbonian-shell package): watches the tethering
+  interfaces, one worker and one Wayland connection per device; hello, `carbonian-ctl screen add ID WxH`, ext-image-copy-capture (shared memory;
+  XRGB/ARGB direct, ABGR swapped, BGR888 widened: the formats a renderer reads), NVENC, the one-message mailbox, an IDR for a new viewer (the newest
+  picture again), touch through a virtual pointer tied to the output (the first finger; gestures are for later), the screen removed when the cable
+  goes or the window changes shape. Test with a stand-in app: `tests/run.sh screend` (hello, the screen, 11 pictures, an IDR, size and touch seen).
+- **App** `devtools/screen/android/screen-android` (Rust, NDK only), package **carbonian-screen** (`branding/carbonian-screen`: `up|down|status|list|log|install`,
+  user unit, screens.conf, the tether route hook, man page); the APK is built by the factory through `apk-build.sh` (`appdir`), the same key as the headset's.
+- Capture is in shared memory and costs a copy; a dmabuf path (to NVENC without the CPU) is the next gain. Encoder session limit and two devices at once: to measure.
+
 ## Open
 
 - The encoder on a machine without NVIDIA: VAAPI through the factory's ffmpeg without X11 (the fallback of the headset) or a Rust encoder later.

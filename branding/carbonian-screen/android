@@ -1,0 +1,4 @@
+# the Android app of this package (branding/apk-build.sh builds it into the staged tree)
+app screen-android
+apk usr/share/carbonian-screen/carbonian-screen.apk
+appdir devtools/screen/android

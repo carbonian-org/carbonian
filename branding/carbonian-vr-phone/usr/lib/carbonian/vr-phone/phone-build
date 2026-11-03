@@ -6,7 +6,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 app=${1:-xfer}; [ "$app" = install ] && app=xfer
 # the native app ships with the package; the Java ones (hmd, xfer) live in devtools/vr/android-java of a checkout
-src=$here/../../../share/carbonian-vr-phone/app/$app
+src=${XFER_APPDIR:+$XFER_APPDIR/$app}
+[ -d "${src:-/nonexistent}" ] || src=$here/../../../share/carbonian-vr-phone/app/$app
 [ -d "$src" ] || src=$here/../../../../../../devtools/vr/android-java/$app
 [ -d "$src" ] || { echo "phone-build: no app $app (hmd-native in the package; hmd and xfer in a checkout's devtools/vr/android-java)" >&2; exit 1; }
 src=$(cd "$src" && pwd)

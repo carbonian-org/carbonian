@@ -3,6 +3,8 @@
 #   branding/<package>/android      one "key value" per line:
 #     app <name>       the app, a directory phone-build finds (carbonian-vr-phone: hmd-native, Rust and the NDK only)
 #     apk <dest>       where its APK goes in the package, relative to / (usr/share/carbonian-vr-phone/hmd-native.apk)
+#     appdir <path>    optional: the directory holding the app's source, relative to the repository (carbonian-screen: devtools/screen/android);
+#                      without it the app ships in the package (carbonian-vr-phone), and is built with the package's own phone-build
 # The APK is arch-independent (the phone's arm64 is inside it), so the package is Architecture: all and is built once. Needs on the host: the
 # Android SDK and NDK of Debian's google-android-platform-34-installer, google-android-build-tools-34.0.0-installer and
 # google-android-ndk-r27c-installer (they download from Google), a JDK, rustup with the aarch64-linux-android target, and the release key:
@@ -19,7 +21,7 @@ P=$1 root=$2
 spec=$D/$P/android
 [ -f "$spec" ] && [ -n "$root" ] || { echo "usage: apk-build.sh <package> <staged dir> (the package needs a file android)" >&2; exit 2; }
 get() { sed -n "s/^[[:space:]]*$1[[:space:]][[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p" "$spec" | tail -n 1; }
-app=$(get app) dest=$(get apk)
+app=$(get app) dest=$(get apk) appdir=$(get appdir)
 [ -n "$app" ] && [ -n "$dest" ] || { echo "apk-build: $P/android needs app and apk" >&2; exit 2; }
 if [ -z "${APK_KEYSTORE:-}" ]; then
   [ -f "$D/../factory/host.sh" ] && . "$D/../factory/host.sh"
@@ -45,8 +47,10 @@ rev=${ver##*carbonian}
 case $rev in ''|*[!0-9]*) echo "apk-build: the version $ver has no carbonian revision to make a version code of" >&2; exit 1 ;; esac
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-XFER_OUT=$out XFER_RELEASE=1 XFER_KEYSTORE=$APK_KEYSTORE XFER_KS_PASS=file:$APK_KS_PASS_FILE XFER_VERSION_CODE=$rev XFER_VERSION_NAME=$ver \
-  sh "$root/usr/lib/carbonian/vr-phone/phone-build" "$app" >&2
+builder=$root/usr/lib/carbonian/vr-phone/phone-build
+[ -z "$appdir" ] || builder=$D/carbonian-vr-phone/usr/lib/carbonian/vr-phone/phone-build   # an app of another package: the builder of the repository
+XFER_APPDIR=${appdir:+$D/../$appdir} XFER_OUT=$out XFER_RELEASE=1 XFER_KEYSTORE=$APK_KEYSTORE XFER_KS_PASS=file:$APK_KS_PASS_FILE \
+  XFER_VERSION_CODE=$rev XFER_VERSION_NAME=$ver sh "$builder" "$app" >&2
 [ -f "$out/$app.apk" ] || { echo "apk-build: $app.apk was not built" >&2; exit 1; }
 install -D -m644 "$out/$app.apk" "$root/$dest"
 "$(ls -d "$sdk"/build-tools/*/apksigner | tail -1)" verify --print-certs "$root/$dest" | grep -E 'Signer #1 certificate (DN|SHA-256)' >&2
