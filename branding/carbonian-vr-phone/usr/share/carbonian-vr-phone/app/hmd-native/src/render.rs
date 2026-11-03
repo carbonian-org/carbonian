@@ -73,6 +73,8 @@ type GetNativeClientBuffer = unsafe extern "C" fn(*mut AHardwareBuffer) -> EGLCl
 type CreateImage = unsafe extern "C" fn(EGLDisplay, EGLContext, u32, EGLClientBuffer, *const i32) -> EGLImageKHR;
 type DestroyImage = unsafe extern "C" fn(EGLDisplay, EGLImageKHR) -> u32;
 type ImageTarget = unsafe extern "C" fn(u32, *mut c_void);
+type GetNextFrameId = unsafe extern "C" fn(EGLDisplay, EGLSurface, *mut u64) -> u32;
+type GetFrameTimestamps = unsafe extern "C" fn(EGLDisplay, EGLSurface, u64, i32, *const i32, *mut i64) -> u32;
 
 unsafe fn proc_addr<T: Copy>(name: &CStr) -> Option<T> {
     unsafe {
@@ -100,6 +102,56 @@ unsafe fn shader(kind: u32, src: &str) -> u32 {
     }
 }
 
+fn stat(v: &mut Vec<f64>) -> (f64, f64, f64, usize) {
+    if v.is_empty() {
+        return (0.0, 0.0, 0.0, 0);
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let n = v.len();
+    let mean = v.iter().sum::<f64>() / n as f64;
+    let out = (mean, v[n / 2], v[(n * 99 / 100).min(n - 1)], n);
+    v.clear();
+    out
+}
+
+/// One line: the gyroscope's age when the pose is read, the pose read to the display (the swap and the scan-out), their sum (head
+/// rotation to photon: what the timewarp gives), and the video's age on the display from the end of its encoding on the Dell.
+fn latency_report(gyro: &mut Vec<f64>, p2p: &mut Vec<f64>, video: &mut Vec<f64>) -> String {
+    let (ga, g50, g99, gn) = stat(gyro);
+    let (pa, p50, p99, pn) = stat(p2p);
+    let (va, v50, v99, vn) = stat(video);
+    format!(
+        "latency ms (mean/p50/p99): gyro age {:.2}/{:.2}/{:.2} (n {})  pose->display {:.2}/{:.2}/{:.2} (n {})  rotation->photon ~{:.2}  video age {:.1}/{:.1}/{:.1} (n {})",
+        ga, g50, g99, gn, pa, p50, p99, pn, ga + pa, va, v50, v99, vn
+    )
+}
+
+/// The frames the display has shown by now: how long each took from the swap, and the video's age on the display.
+unsafe fn resolve(dpy: EGLDisplay, surf: EGLSurface, frame_ts: Option<GetFrameTimestamps>, pending: &mut std::collections::VecDeque<(u64, i64, i64)>,
+                  p2p: &mut Vec<f64>, video_age: &mut Vec<f64>) {
+    unsafe {
+        let Some(ft) = frame_ts else { return };
+        let which = [EGL_DISPLAY_PRESENT_TIME_ANDROID];
+        while let Some(&(id, t_swap, t_dell)) = pending.front() {
+            let mut v = [0i64; 1];
+            let ok = ft(dpy, surf, id, 1, which.as_ptr(), v.as_mut_ptr());
+            if ok == 0 || v[0] == -1 || (v[0] == -2 && pending.len() > 8) {
+                pending.pop_front(); // not reported, or too old to wait for
+                continue;
+            }
+            if v[0] == -2 {
+                break; // not shown yet
+            }
+            pending.pop_front();
+            p2p.push((v[0] - t_swap) as f64 / 1e6);
+            if state::OFFSET_SET.load(Ordering::Relaxed) && t_dell > 0 {
+                let off = state::CLOCK_OFFSET.load(Ordering::Relaxed);
+                video_age.push((v[0] - (t_dell + off)) as f64 / 1e6);
+            }
+        }
+    }
+}
+
 pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
     unsafe {
         let win = win.0;
@@ -120,6 +172,10 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
         let surf = eglCreateWindowSurface(dpy, cfg, win, std::ptr::null());
         eglMakeCurrent(dpy, surf, surf, ctx);
         eglSwapInterval(dpy, 1);
+        // the display reports when each frame was really shown (EGL_ANDROID_get_frame_timestamps)
+        eglSurfaceAttrib(dpy, surf, EGL_TIMESTAMPS_ANDROID, 1);
+        let next_id = proc_addr::<GetNextFrameId>(c"eglGetNextFrameIdANDROID");
+        let frame_ts = proc_addr::<GetFrameTimestamps>(c"eglGetFrameTimestampsANDROID");
 
         let get_cb = proc_addr::<GetNativeClientBuffer>(c"eglGetNativeClientBufferANDROID");
         let create_img = proc_addr::<CreateImage>(c"eglCreateImageKHR");
@@ -160,8 +216,24 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
         let mut qf: Option<[f64; 4]> = None;
         let mut last_ts = 0i64;
         let mut t_log = std::time::Instant::now();
+        // the latency report: per second, gyroscope age when the pose is read, pose read -> on the display, the video's age on the display
+        let mut pending: std::collections::VecDeque<(u64, i64, i64)> = std::collections::VecDeque::new();   // frame id, pose time, the video frame's Dell time
+        let (mut gyro_age, mut p2p, mut video_age): (Vec<f64>, Vec<f64>, Vec<f64>) = (vec![], vec![], vec![]);
+        let mut cur_frame_t: i64 = 0;
 
         while !stop.load(Ordering::Relaxed) {
+            // at most MAX_INFLIGHT frames queued for the display: the pose is read as late as it can be, not three vsyncs before it is shown
+            if frame_ts.is_some() {
+                let max = state::MAX_INFLIGHT.load(Ordering::Relaxed).max(1) as usize;
+                let t_wait = std::time::Instant::now();
+                loop {
+                    resolve(dpy, surf, frame_ts, &mut pending, &mut p2p, &mut video_age);
+                    if pending.len() < max || t_wait.elapsed().as_millis() > 40 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+            }
             // the newest decoded picture, as a texture
             let reader = sh.reader.load(Ordering::Acquire);
             if !reader.is_null() {
@@ -193,6 +265,7 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
                         cur_egl = egl;
                         qf = Some(sh.poses.lock().unwrap()[((ts / 1000) & 255) as usize]);
                         last_ts = ts;
+                        cur_frame_t = state::FRAME_T.lock().unwrap()[((ts / 1000) & 255) as usize];
                     }
                 }
             }
@@ -208,6 +281,11 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
             glClear(GL_COLOR_BUFFER_BIT);
             if let Some(qf) = qf {
                 // the head now, in the runtime's frame (read right before drawing: the newest the sensors have)
+                let t_pose = boottime_ns();
+                let last_g = state::LAST_GYRO_NS.load(Ordering::Relaxed);
+                if last_g > 0 {
+                    gyro_age.push((t_pose - last_g) as f64 / 1e6);
+                }
                 let qa = *sh.qa.lock().unwrap();
                 let r = *sh.r.lock().unwrap();
                 let qc = mul(mul(mul(r, W), qa), DINV);
@@ -236,10 +314,21 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
                 }
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             }
+            let mut fid = 0u64;
+            if let Some(f) = next_id {
+                f(dpy, surf, &mut fid);
+            }
             eglSwapBuffers(dpy, surf);
             state::count(4);
+            if fid != 0 && qf.is_some() {
+                pending.push_back((fid, monotonic_ns(), cur_frame_t));   // the pose time is right before the draw; the swap is its end
+            }
+            resolve(dpy, surf, frame_ts, &mut pending, &mut p2p, &mut video_age);
             if t_log.elapsed().as_secs() >= 1 {
                 t_log = std::time::Instant::now();
+                let rep = latency_report(&mut gyro_age, &mut p2p, &mut video_age);
+                state::log(&rep);
+                *state::LAST_REPORT.lock().unwrap() = format!("{}\n", rep);
                 use std::sync::atomic::Ordering::Relaxed;
                 let c: Vec<u64> = state::STATS.iter().map(|a| a.swap(0, Relaxed)).collect();
                 state::log(&format!("rx {} dropped {} decoded {} shown {} drawn {} ts {} qf {:?} qa {:?} r {:?}", c[0], c[1], c[2], c[3], c[4], last_ts, qf, *sh.qa.lock().unwrap(), *sh.r.lock().unwrap()));

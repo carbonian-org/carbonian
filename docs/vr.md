@@ -257,7 +257,16 @@ An Android phone in a cardboard holder is a head-mounted display for the Home, n
   it 611 ms behind for good). Measured with the S21+ (native app): 60 frames/s, 1.5 ms waiting for the GPU, 5.0 ms to encode and hand over each
   frame (against ~41 ms through ffmpeg), 0 dropped on the phone, no ffmpeg process; a lost connection came back by itself in about a second.
   ffmpeg stays only as the fallback encoder (Intel/AMD GPUs): the factory's build without X11 (7:7.1.5-0+deb13u1+carbonian1).
-- **Not done**: end-to-end latency (movement to pixels) measured; the app is Java with a GLSurfaceView (the next step is native: Rust with
+- **Latency measured (03/11, S21+ at 60 Hz, native app; `carbonian-vr-phone latency`)**: the Dell's and the phone's clocks are synchronised (300
+  round trips, the shortest: error under 120 us) and the app reads the display's own presentation times (EGL_ANDROID_get_frame_timestamps).
+  Head rotation to photon = the gyroscope sample's age when the pose is read (3.4-3.7 ms mean, p99 ~10: the sensor events reach the app
+  that late) + the frame from the pose being read to being on the display. That second part was **59 ms** with the system's own buffer queue
+  (three frames queued for the display); with at most **2 frames in flight** (`inflight 2`, the default; `phone-ctl inflight N`) it is
+  **27.8 ms** (p99 31) at the same 60 frames/s: rotation to photon **31.6 ms** (was 62.7). One frame in flight halves the drawing (31 frames/s)
+  and is no better. The video's age on the display, counted from the end of its encoding on the Dell: 96 -> **50.9 ms** (p99 63). At 120 Hz
+  the display part would halve; the phone chose 60 Hz (its refresh setting). The age of the video saws up and down by one vsync (the video's
+  60 Hz and the display's drift apart): no growth.
+- **Not done**: the Dell's part before the end of encoding (the compositor's render, ~a frame) in the same report; the app is Java with a GLSurfaceView (the next step is native: Rust with
   the NDK, to take the garbage collector and the extra buffer out of the path); the IPD and the FOV are fixed in the Monado driver; chromatic
   aberration; the packaged Monado does not carry the driver yet (the pin in packaging's build-monado.sh).
 

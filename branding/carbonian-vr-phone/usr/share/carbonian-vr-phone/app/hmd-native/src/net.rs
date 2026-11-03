@@ -1,5 +1,5 @@
 //! The three ports (the phone listens, the Dell connects): 7701 head tracking (and the driver's 'RCTR'), 7702 the picture,
-//! 7703 the settings (a line each: set KEY VALUE, get, save, recenter, quit; every answer ends with a line 'end').
+//! 7703 the settings (a line each: set KEY VALUE, get, save, recenter, clock (CLOCK_MONOTONIC ns), offset NS, stats, inflight N, quit; every answer ends with a line 'end').
 use crate::params::KEYS;
 use crate::state::{self, Shared};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -71,6 +71,23 @@ fn control(sh: &'static Shared) {
                     sh.params.lock().unwrap().save(&format!("{}/params.txt", sh.data_path));
                     out.push_str("ok\n");
                 }
+                ["clock"] => out.push_str(&format!("clock {}\n", crate::ffi::monotonic_ns())),
+                ["offset", v] => match v.parse::<i64>() {
+                    Ok(v) => {
+                        state::CLOCK_OFFSET.store(v, std::sync::atomic::Ordering::Relaxed);
+                        state::OFFSET_SET.store(true, std::sync::atomic::Ordering::Relaxed);
+                        out.push_str("ok\n");
+                    }
+                    Err(_) => out.push_str("error not a number\n"),
+                },
+                ["inflight", v] => match v.parse::<i32>() {
+                    Ok(v) if (1..=6).contains(&v) => {
+                        state::MAX_INFLIGHT.store(v, std::sync::atomic::Ordering::Relaxed);
+                        out.push_str("ok\n");
+                    }
+                    _ => out.push_str("error 1 to 6\n"),
+                },
+                ["stats"] => out.push_str(&state::LAST_REPORT.lock().unwrap()),
                 ["recenter"] => {
                     // the Dell's driver takes the yaw off at the first packet of a connection: a new connection is a recentring
                     if let Some(s) = sh.tracking.lock().unwrap().take() {

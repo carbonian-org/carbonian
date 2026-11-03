@@ -81,6 +81,25 @@ pub const AIMAGE_FORMAT_PRIVATE: i32 = 0x22;
 pub const AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE: u64 = 1 << 8;
 pub const AMEDIA_OK: i32 = 0;
 
+#[repr(C)]
+pub struct Timespec {
+    pub tv_sec: i64,
+    pub tv_nsec: i64,
+}
+pub const CLOCK_BOOTTIME: i32 = 7;
+pub const CLOCK_MONOTONIC: i32 = 1;
+
+unsafe extern "C" {
+    pub fn clock_gettime(clk: i32, ts: *mut Timespec) -> i32;
+}
+
+/// The sensors' clock (and the display timestamps'): nanoseconds since boot, suspend included.
+pub fn boottime_ns() -> i64 {
+    let mut t = Timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { clock_gettime(CLOCK_BOOTTIME, &mut t) };
+    t.tv_sec * 1_000_000_000 + t.tv_nsec
+}
+
 #[link(name = "android")]
 unsafe extern "C" {
     pub fn ANativeActivity_setWindowFlags(a: *mut ANativeActivity, add: u32, remove: u32);
@@ -153,12 +172,15 @@ unsafe extern "C" {
     pub fn eglMakeCurrent(d: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> u32;
     pub fn eglSwapBuffers(d: EGLDisplay, s: EGLSurface) -> u32;
     pub fn eglSwapInterval(d: EGLDisplay, n: i32) -> u32;
+    pub fn eglSurfaceAttrib(d: EGLDisplay, s: EGLSurface, attr: i32, value: i32) -> u32;
     pub fn eglDestroySurface(d: EGLDisplay, s: EGLSurface) -> u32;
     pub fn eglDestroyContext(d: EGLDisplay, c: EGLContext) -> u32;
     pub fn eglGetProcAddress(name: *const c_char) -> *const c_void;
 }
 
 pub const EGL_NONE: i32 = 0x3038;
+pub const EGL_TIMESTAMPS_ANDROID: i32 = 0x3430;
+pub const EGL_DISPLAY_PRESENT_TIME_ANDROID: i32 = 0x343A;
 pub const EGL_NATIVE_BUFFER_ANDROID: u32 = 0x3140;
 pub const EGL_IMAGE_PRESERVED_KHR: i32 = 0x30D2;
 
@@ -206,3 +228,10 @@ pub const GL_CLAMP_TO_EDGE: i32 = 0x812F;
 pub const GL_FLOAT: u32 = 0x1406;
 pub const GL_TRIANGLE_STRIP: u32 = 5;
 pub const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+
+/// The display's presentation times and the Dell's clock (CLOCK_MONOTONIC there too) are this one: no suspend time in it.
+pub fn monotonic_ns() -> i64 {
+    let mut t = Timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec * 1_000_000_000 + t.tv_nsec
+}

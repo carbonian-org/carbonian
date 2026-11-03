@@ -37,6 +37,18 @@ The lens, centring and picture with the keyboard, live: up and down pick, left a
 .BR get ", " set " \fIKEY VALUE\fR..., " save ", " apply " [\fIFILE\fR]"
 The same settings, one at a time; \fBapply\fR sends \fIvr-phone.conf\fR and keeps it.
 .TP
+.BR latency " [" \fISECONDS\fR ]
+Measures the latency with the app running and the home drawing. The Dell's clock and the phone's are synchronised (the sample of
+300 round trips with the shortest one; the offset is right to within half of it, a few hundred microseconds). The app then reports,
+from the display's own presentation times (EGL_ANDROID_get_frame_timestamps): the age of the gyroscope sample the pose is read
+from, the time from the pose being read to the frame being on the display, their sum (head rotation to photon: what the timewarp
+gives) and the video's age on the display, counted from the end of its encoding on the Dell.
+.TP
+.BR record " [" \fISECONDS\fR "] [" \fIFILE\fR ]
+Records what is on the phone's screen, the lens's distortion and the timewarp included, to an mp4 on this machine (Android's
+\fBscreenrecord\fR over adb: 2400x1080, 24 Mbit/s, at most 180 seconds; default 30 seconds and
+\fI~/Videos/vr-phone-DATE.mp4\fR).
+.TP
 .B recenter
 The way the phone points now becomes straight ahead: the app drops its tracking connection, and the Dell's driver (which
 takes the yaw off at the first packet of a connection) reconnects and recentres. The home's panels are

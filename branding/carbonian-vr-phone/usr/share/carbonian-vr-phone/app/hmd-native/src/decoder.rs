@@ -92,6 +92,8 @@ pub fn run(sh: &'static Shared, mut s: TcpStream) {
                 let o = 12 + i * 4;
                 q[i] = f32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]) as f64;
             }
+            let t_dell = i64::from_le_bytes([buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11]]);
+            state::FRAME_T.lock().unwrap()[(frame & 255) as usize] = t_dell;
             sh.poses.lock().unwrap()[(frame & 255) as usize] = q;
             let i = AMediaCodec_dequeueInputBuffer(codec, 100_000);
             if i < 0 {

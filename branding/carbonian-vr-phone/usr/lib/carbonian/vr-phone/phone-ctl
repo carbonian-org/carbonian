@@ -6,6 +6,9 @@
     phone-ctl save                      keep the settings on the phone
     phone-ctl recenter                  the way the phone points now is straight ahead (the Dell's driver takes the yaw off at a new connection)
     phone-ctl apply [FILE]              send the settings of vr-phone.conf (/etc/carbonian, then ~/.config/carbonian, the user's winning) and keep them
+    phone-ctl latency [SECONDS]         the latency, measured: clocks synchronised with the phone, then what the app sees (gyroscope age, the display's own
+                                        presentation times, the video's age on the screen); needs the app running and the home drawing
+    phone-ctl inflight N                how many frames the app may have queued for the display (1 to 6; fewer: less latency)
     phone-ctl tune                      adjust with the keyboard: up/down pick, left/right change (shift: ten times), s save, r reset, q quit
 Global: --host ADDR (default: the USB tethering interface's neighbour), --port 7703.
 
@@ -130,11 +133,53 @@ def tune(ph):
         print()
 
 
+def latency(ph, seconds):
+    import re
+    import time
+    # the phone's clock against ours (NTP-like: the sample with the shortest round trip; its error is at most half of it)
+    best = None
+    for _ in range(300):
+        t0 = time.monotonic_ns()
+        r = ph.ask('clock')
+        t1 = time.monotonic_ns()
+        phone = int(r[0].split()[1])
+        if best is None or t1 - t0 < best[0]:
+            best = (t1 - t0, phone - (t0 + t1) // 2)
+    rtt, off = best
+    ph.ask('offset %d' % off)
+    print('clocks synchronised: shortest round trip %.0f us (the offset is right to within %.0f us)' % (rtt / 1e3, rtt / 2e3))
+    time.sleep(1.5)
+    rows = []
+    for _ in range(seconds):
+        time.sleep(1.0)
+        r = ph.ask('stats')
+        if r:
+            rows.append(r[0])
+            print(r[0].replace('latency ms (mean/p50/p99): ', ''))
+
+    def pick(name, i):
+        v = []
+        for l in rows:
+            m = re.search(name + r' ([\d.]+)/([\d.]+)/([\d.]+)', l)
+            if m:
+                v.append(float(m.group(i)))
+        return v
+    print()
+    for label, name in (('gyroscope age when the pose is read', 'gyro age'), ('pose read -> on the display', 'pose->display'),
+                        ('video frame age on the display (from the end of its encoding on the Dell)', 'video age')):
+        mean, p99 = pick(name, 1), pick(name, 3)
+        if mean:
+            print('%-78s mean %6.2f ms   worst p99 %6.2f ms' % (label, sum(mean) / len(mean), max(p99)))
+    g, p = pick('gyro age', 1), pick('pose->display', 1)
+    if g and p:
+        print('%-78s mean %6.2f ms' % ('head rotation -> photon (the timewarp: gyroscope age + pose to display)', sum(g) / len(g) + sum(p) / len(p)))
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument('--host', default='')
     ap.add_argument('--port', type=int, default=7703)
-    ap.add_argument('cmd', choices=['get', 'set', 'save', 'apply', 'tune', 'recenter'])
+    ap.add_argument('cmd', choices=['get', 'set', 'save', 'apply', 'tune', 'recenter', 'latency', 'inflight'])
     ap.add_argument('args', nargs='*')
     a = ap.parse_args()
     ph = Phone(a.host, a.port)
@@ -154,6 +199,10 @@ def main():
             ph.set(k, v)
         ph.ask('save')
         print('phone-ctl: %d settings sent and kept' % len(conf))
+    elif a.cmd == 'inflight':
+        print(' '.join(ph.ask('inflight %s' % a.args[0])))
+    elif a.cmd == 'latency':
+        latency(ph, int(a.args[0]) if a.args else 10)
     elif a.cmd == 'recenter':
         print(' '.join(ph.ask('recenter')))
     elif a.cmd == 'tune':

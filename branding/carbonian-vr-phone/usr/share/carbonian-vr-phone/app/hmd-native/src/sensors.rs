@@ -89,6 +89,7 @@ unsafe fn run(sh: &'static Shared) {
                             }
                         }
                         *sh.qa.lock().unwrap() = f;
+                        state::LAST_GYRO_NS.store(e.timestamp, std::sync::atomic::Ordering::Relaxed);
                         let mut p = [0u8; 32];
                         p[0..4].copy_from_slice(&0x51484d44u32.to_be_bytes());
                         p[4..12].copy_from_slice(&e.timestamp.to_be_bytes());
