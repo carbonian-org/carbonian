@@ -44,10 +44,15 @@ from the display's own presentation times (EGL_ANDROID_get_frame_timestamps): th
 from, the time from the pose being read to the frame being on the display, their sum (head rotation to photon: what the timewarp
 gives) and the video's age on the display, counted from the end of its encoding on the Dell.
 .TP
-.BR record " [" \fISECONDS\fR "] [" \fIFILE\fR ]
-Records what is on the phone's screen, the lens's distortion and the timewarp included, to an mp4 on this machine (Android's
-\fBscreenrecord\fR over adb: 2400x1080, 24 Mbit/s, at most 180 seconds; default 30 seconds and
-\fI~/Videos/vr-phone-DATE.mp4\fR).
+.BR record " [" \-\-eye " " left | right | both "] [" \fISECONDS\fR "] [" \fIFILE\fR ]
+Records to an mp4 on this machine. By default one eye of what the compositor draws (the picture the phone is sent: no lens distortion,
+1200x1080 per eye, the left unless \fB\-\-eye\fR says otherwise; \fBboth\fR keeps the two side by side without re-encoding):
+while it runs, Monado's phone target also writes its encoded stream to a file (it is told by
+\fI$XDG_RUNTIME_DIR/carbonian\-vr\-phone\-record\fR, and starts on a key frame), and the eye is cut out with ffmpeg. It needs the VR
+runtime running with that Monado, not the phone. Default 30 seconds and \fI~/Videos/vr\-phone\-EYE\-DATE.mp4\fR.
+.br
+\fB\-\-screen\fR records the phone's own screen instead, the lens's distortion and the timewarp included (Android's
+\fBscreenrecord\fR over adb: 2400x1080, 24 Mbit/s, at most 180 seconds).
 .TP
 .B recenter
 The way the phone points now becomes straight ahead: the app drops its tracking connection, and the Dell's driver (which

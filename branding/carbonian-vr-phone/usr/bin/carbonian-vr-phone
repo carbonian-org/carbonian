@@ -10,14 +10,55 @@ encode) shift; exec python3 "$lib/phone-encode" "$@" ;;
 xfer) shift; exec python3 "$lib/xfer-server" "$@" ;;
 install) shift; exec sh "$lib/phone-build" "${1:-hmd-native}" install ;;
 build) shift; exec sh "$lib/phone-build" "${1:-hmd-native}" ;;
-record)   # what is on the phone's screen (the lens's distortion and the timewarp included) to an mp4 on this machine
-	shift; secs=${1:-30}; out=${2:-$HOME/Videos/vr-phone-$(date +%Y%m%d-%H%M%S).mp4}
-	[ "$secs" -le 180 ] 2>/dev/null || { echo "carbonian-vr-phone record: Android's screenrecord stops at 180 s: $secs asked" >&2; exit 2; }
-	command -v adb >/dev/null || { echo "carbonian-vr-phone record: adb is needed (USB debugging)" >&2; exit 1; }
+record)   # one eye (or both) from the compositor's stream, or the phone's own screen
+	shift; eye=left; screen=0
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--eye) eye=${2:-}; shift 2 || exit 2 ;;
+		--screen) screen=1; shift ;;
+		-*) echo "carbonian-vr-phone record: unknown option $1" >&2; exit 2 ;;
+		*) break ;;
+		esac
+	done
+	case $eye in left|right|both) ;; *) echo "carbonian-vr-phone record: --eye left, right or both" >&2; exit 2 ;; esac
+	secs=${1:-30}
+	if [ "$screen" = 1 ]; then
+		# what is on the phone's screen (the lens's distortion and the timewarp included), by Android's screenrecord over adb
+		out=${2:-$HOME/Videos/vr-phone-screen-$(date +%Y%m%d-%H%M%S).mp4}
+		[ "$secs" -le 180 ] 2>/dev/null || { echo "carbonian-vr-phone record --screen: Android's screenrecord stops at 180 s: $secs asked" >&2; exit 2; }
+		command -v adb >/dev/null || { echo "carbonian-vr-phone record --screen: adb is needed (USB debugging)" >&2; exit 1; }
+		mkdir -p "$(dirname "$out")"
+		echo "recording $secs s from the phone's screen..." >&2
+		adb shell screenrecord --time-limit "$secs" --bit-rate 24000000 --size 2400x1080 /sdcard/vr-phone-rec.mp4 || exit 1
+		adb pull /sdcard/vr-phone-rec.mp4 "$out" >/dev/null && adb shell rm -f /sdcard/vr-phone-rec.mp4
+		echo "$out"
+		exit 0
+	fi
+	# the compositor's own picture: its encoded stream is tapped (comp_window_phone.c) while the control file names a target
+	out=${2:-$HOME/Videos/vr-phone-$eye-$(date +%Y%m%d-%H%M%S).mp4}
+	dir=${XDG_RUNTIME_DIR:-/tmp}
+	ctl=$dir/carbonian-vr-phone-record
+	raw=$dir/carbonian-vr-phone-rec-$$.h264
+	command -v ffmpeg >/dev/null || { echo "carbonian-vr-phone record: ffmpeg is needed" >&2; exit 1; }
+	pgrep -x monado-service >/dev/null || { echo "carbonian-vr-phone record: the VR runtime is not running (vr-sim run --phone)" >&2; exit 1; }
 	mkdir -p "$(dirname "$out")"
-	echo "recording $secs s from the phone's screen..." >&2
-	adb shell screenrecord --time-limit "$secs" --bit-rate 24000000 --size 2400x1080 /sdcard/vr-phone-rec.mp4 || exit 1
-	adb pull /sdcard/vr-phone-rec.mp4 "$out" >/dev/null && adb shell rm -f /sdcard/vr-phone-rec.mp4
+	trap 'rm -f "$ctl" "$raw"' EXIT INT TERM
+	echo "recording $secs s of the $eye eye..." >&2
+	printf '%s\n' "$raw" > "$ctl"
+	sleep "$secs"
+	rm -f "$ctl"
+	sleep 1.5   # the compositor closes the file within 30 frames
+	[ -s "$raw" ] || { echo "carbonian-vr-phone record: nothing was recorded (this Monado has no recording tap, or no frames came)" >&2; exit 1; }
+	case $eye in
+	left) vf="crop=iw/2:ih:0:0" ;;
+	right) vf="crop=iw/2:ih:iw/2:0" ;;
+	both) vf="" ;;
+	esac
+	if [ -n "$vf" ]; then
+		ffmpeg -v error -y -framerate 60 -i "$raw" -vf "$vf" -c:v libx264 -preset veryfast -crf 17 -pix_fmt yuv420p -movflags +faststart "$out"
+	else
+		ffmpeg -v error -y -framerate 60 -i "$raw" -c copy -movflags +faststart "$out"
+	fi || exit 1
 	echo "$out" ;;
 status)
 	echo "USB network interface:"; for d in /sys/class/net/*; do
@@ -32,7 +73,8 @@ carbonian-vr-phone COMMAND
   status               the USB tethering interface, the phone's address, adb
   tune                 the lens, centring and picture with the keyboard, live
   latency [SECONDS]    measure the latency: clocks synchronised with the phone, the display's own presentation times
-  record [SECONDS] [FILE]  the phone's screen to an mp4 (default 30 s, at most 180; ~/Videos/vr-phone-DATE.mp4)
+  record [--eye left|right|both] [SECONDS] [FILE]   one eye (or both) from the compositor's picture to an mp4 on this machine (default the
+                       left, 30 s; ~/Videos/vr-phone-EYE-DATE.mp4); --screen: the phone's own screen instead (adb, at most 180 s)
   recenter             the way the phone points now is straight ahead (no need to reopen the app)
   get | set KEY VALUE... | save | apply [FILE]    the same settings, one at a time (vr-phone.conf)
   track                the head tracking as the Dell reads it (rate, gaps, angles)
