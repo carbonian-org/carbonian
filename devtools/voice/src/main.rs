@@ -3,6 +3,7 @@
 // it called and the answer, which Piper also says. whisper-server and llama-server are started when they are not
 // running (their models stay loaded), carbonian-mcp gives the tools.
 //   carbonian-voice                 the box (and the core) in this terminal
+//   carbonian-voice open            the box in a window (the service's, in the tmux session voice, when it runs)
 //   carbonian-voice talk            push to talk: the next thing said is taken (a key of the shell can run it)
 //   carbonian-voice mute [on|off|toggle]   the agent deaf (a meeting): a file, held with the box closed too
 //   carbonian-voice auto|quit       auto listening on or off, the box closed
@@ -62,6 +63,19 @@ fn mute_command(arg: Option<&str>) -> i32 {
     }
     println!("ok {}", if muted() { "muted" } else { "listening" });
     0
+}
+
+// carbonian-voice open: the box in a window of its own; the service's (tmux session voice) when it runs, else a new one
+fn open() -> i32 {
+    let running = Command::new("tmux").args(["has-session", "-t", "voice"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    let mut cmd = Command::new("carbonian-foot");
+    cmd.args(["-a", "carbonian-voice", "-t", "Voz", "-s", "10", "--"]);
+    if running {
+        cmd.args(["tmux", "attach", "-t", "voice"]);
+    } else {
+        cmd.arg("carbonian-voice");
+    }
+    i32::from(!cmd.status().is_ok_and(|s| s.success()))
 }
 
 fn sock() -> String {
@@ -306,10 +320,11 @@ fn main() {
             return;
         }
         "mute" => std::process::exit(mute_command(std::env::args().nth(2).as_deref())),
+        "open" => std::process::exit(open()),
         "talk" | "auto" | "quit" | "state" => std::process::exit(control(&arg)),
         "" => {}
         _ => {
-            eprintln!("usage: carbonian-voice [talk|auto|mute [on|off|toggle]|quit|state]");
+            eprintln!("usage: carbonian-voice [open|talk|auto|mute [on|off|toggle]|quit|state]");
             std::process::exit(2);
         }
     }

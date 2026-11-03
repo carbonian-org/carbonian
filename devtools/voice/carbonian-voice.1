@@ -5,7 +5,7 @@ carbonian-voice \- Carbonian's local voice core, in a small box
 .B carbonian-voice
 .br
 .B carbonian-voice
-.BR talk | auto | quit | state
+.BR open | talk | auto | quit | state
 .br
 .B carbonian-voice mute
 .RB [ on | off | toggle ]
@@ -23,6 +23,9 @@ Everything runs on this machine; the servers are started when they do not answer
 It listens for one utterance at a time (push to talk), or for everything said in auto mode, and never while it
 thinks or speaks.
 .SH COMMANDS
+.TP
+.B open
+The box in a window of its own: the service's (the tmux session voice) when it runs, a new one otherwise.
 .TP
 .B talk
 Take the next thing said (what the space key does in the box).
@@ -46,6 +49,11 @@ ok ptt, ok auto or ok muted.
 .SH KEYS
 space talk, a auto, m mute, q quit.
 .SH FILES
+.TP
+.I /usr/lib/systemd/user/carbonian-voice.service
+The core with the session, its box in the tmux session voice; not enabled by default (the models take about
+6.5 GB of the GPU):
+.BR "systemctl \-\-user enable \-\-now carbonian-voice" .
 .TP
 .I ~/.config/carbonian/voice.conf
 key value lines: home, mic, mode ptt|auto, speak on|off, llm, whisper, llm-model, whisper-model, voice, piper.

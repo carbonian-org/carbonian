@@ -1,8 +1,8 @@
 Package: carbonian-voice
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
-Depends: carbonian-mcp (>= 13.0+carbonian3), pipewire-bin
+Depends: carbonian-mcp (>= 13.0+carbonian3), pipewire-bin, tmux
 Recommends: carbonian-deck (>= 13.0+carbonian3)
 Section: utils
 Priority: optional

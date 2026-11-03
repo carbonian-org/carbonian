@@ -1,0 +1,16 @@
+# The voice core with the session: its box in the tmux session "voice" (carbonian-voice open shows it in a
+# window). Not enabled by default (the models hold about 6.5 GB of the GPU): systemctl --user enable --now carbonian-voice
+[Unit]
+Description=Carbonian's voice (carbonian-voice, in the tmux session voice)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/tmux new-session -d -s voice -x 60 -y 12 /usr/bin/carbonian-voice
+ExecStop=-/usr/bin/carbonian-voice quit
+ExecStopPost=-/usr/bin/tmux kill-session -t voice
+
+[Install]
+WantedBy=graphical-session.target
