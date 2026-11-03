@@ -23,6 +23,8 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(a: *mut ANativeActivity, _save
     unsafe {
         let path = CStr::from_ptr((*a).internalDataPath).to_string_lossy().into_owned();
         state::init(path);
+        // a panic aborts the app (panic = abort): say where first, or the log shows nothing
+        std::panic::set_hook(Box::new(|info| state::log(&format!("PANIC: {info}"))));
         ANativeActivity_setWindowFlags(a, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
         let cb = &mut *(*a).callbacks;
         cb.onNativeWindowCreated = Some(window_created);

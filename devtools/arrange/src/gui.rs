@@ -1,7 +1,7 @@
 //! The window: the screens drawn into a Wayland shared-memory buffer, dragged with the mouse or a finger. The same picture and geometry as the terminal
 //! modes (main.rs); `carbonian-ctl display place` applies a drop. Keys (by evdev code, so any layout): q or Esc closes, p makes the selected screen the main
 //! one, d gives back its automatic place, r reads the layout again.
-use crate::{Canvas, Font, FONT_SMALL, Screen, View, ctl, fit, read_layout, render, settle};
+use crate::{Canvas, Font, FONT_SMALL, Screen, View, connected, ctl, fit, moved, read_layout, render, settle};
 use std::ffi::c_char;
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch};
@@ -86,7 +86,9 @@ impl State {
     }
     fn release(&mut self) {
         if let Some((i, _, _, x, y)) = self.drag.take() {
-            if (x, y) != (self.screens[i].x, self.screens[i].y) {
+            if (x, y) != (self.screens[i].x, self.screens[i].y) && !connected(&moved(&self.screens, i, x, y)) {
+                self.status = "not there: a screen would be left that the mouse cannot reach".into();
+            } else if (x, y) != (self.screens[i].x, self.screens[i].y) {
                 let name = self.screens[i].name.clone();
                 let r = ctl(&["display", "place", &name, &x.to_string(), &y.to_string()]);
                 self.status = if r == "ok" { format!("{name} placed at {x},{y}") } else { r };

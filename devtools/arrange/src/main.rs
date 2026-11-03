@@ -51,6 +51,35 @@ fn nearest(v: i32, cands: &[i32]) -> Option<i32> {
     cands.iter().copied().filter(|c| (c - v).abs() <= SNAP).min_by_key(|c| (c - v).abs())
 }
 
+/// Every screen touches another, edge to edge, all in one piece: the pointer reaches each of them.
+pub(crate) fn connected(screens: &[Screen]) -> bool {
+    if screens.len() <= 1 {
+        return true;
+    }
+    let mut seen = vec![false; screens.len()];
+    let mut stack = vec![0usize];
+    seen[0] = true;
+    let mut n = 0;
+    while let Some(i) = stack.pop() {
+        n += 1;
+        for j in 0..screens.len() {
+            if !seen[j] && touches(&screens[i], &screens[j]) {
+                seen[j] = true;
+                stack.push(j);
+            }
+        }
+    }
+    n == screens.len()
+}
+
+/// The layout with one screen moved
+pub(crate) fn moved(screens: &[Screen], i: usize, x: i32, y: i32) -> Vec<Screen> {
+    let mut v = screens.to_vec();
+    v[i].x = x;
+    v[i].y = y;
+    v
+}
+
 /// Where a screen dropped at (x, y) ends up among the others: pulled to their edges, pushed out of any it overlaps, joined to the nearest if it is alone.
 pub(crate) fn settle(dragged: &Screen, x: i32, y: i32, others: &[Screen]) -> (i32, i32) {
     let (mut x, mut y) = (x, y);
@@ -251,7 +280,7 @@ pub(crate) fn fit(screens: &[Screen], cols: usize, rows: usize, ys: f64, text_ro
         return View { ox: 0, oy: 0, s: 40.0, ys, cols, rows };
     }
     // room around them to drag a screen to any side
-    let (mx, my) = (big / 2, big / 2);
+    let (mx, my) = (big * 3 / 4, big * 3 / 4);
     let (w, h) = ((x1 - x0 + 2 * mx) as f64, (y1 - y0 + 2 * my) as f64);
     let area_rows = rows.saturating_sub(text_rows).max(4);
     let s = (w / cols as f64).max(h / (area_rows as f64 * ys)).max(1.0);
@@ -609,7 +638,9 @@ fn main() {
             }
             Ev::Release(..) => {
                 if let Some((i, _, _, x, y)) = drag.take() {
-                    if (x, y) != (screens[i].x, screens[i].y) {
+                    if (x, y) != (screens[i].x, screens[i].y) && !connected(&moved(&screens, i, x, y)) {
+                        status = "not there: a screen would be left that the mouse cannot reach".into();
+                    } else if (x, y) != (screens[i].x, screens[i].y) {
                         let r = ctl(&["display", "place", &screens[i].name.clone(), &x.to_string(), &y.to_string()]);
                         status = if r == "ok" { format!("{} placed at {},{}", screens[i].name, x, y) } else { r };
                         let name = screens[i].name.clone();
@@ -700,6 +731,17 @@ mod tests {
             let idx = carbonian_sixel::quantize(&c.buf, c.w, c.h, 64, 0.001);
             assert!(carbonian_sixel::encode(&idx).starts_with(b"\x1bP"));
         }
+    }
+
+    #[test]
+    fn a_bridge_cannot_leave() {
+        let a = s("a", 0, 0, 1920, 1080);
+        let b = s("b", 1920, 0, 1080, 2400);
+        let c = s("c", 3000, 0, 1000, 1000);
+        let v = vec![a, b, c];
+        assert!(connected(&v));
+        assert!(!connected(&moved(&v, 1, 1920, 5000)), "the bridge moved away");
+        assert!(connected(&moved(&v, 2, 3000, 1400)));
     }
 
     #[test]

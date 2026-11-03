@@ -7,8 +7,8 @@ use crate::ffi::ANativeActivity;
 use crate::state::{self, Shared};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io::Write;
-use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::Arc;
 
 type Env = *mut *const *const c_void;
 type Obj = *mut c_void;
@@ -16,6 +16,8 @@ type Obj = *mut c_void;
 unsafe extern "C" {
     fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
     fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
+    fn dup(fd: c_int) -> c_int;
+    fn poll(fds: *mut PollFd, n: u64, timeout: c_int) -> c_int;
     fn close(fd: c_int) -> c_int;
 }
 
@@ -33,6 +35,13 @@ const NEW_STRING_UTF: usize = 167;
 const GET_ARRAY_LENGTH: usize = 171;
 const GET_OBJECT_ARRAY_ELEMENT: usize = 173;
 const EXCEPTION_CHECK: usize = 228;
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
 
 const PKG: &CStr = c"org.carbonian.screen";
 const PERMISSION_ACTION: &CStr = c"org.carbonian.screen.PERMISSION";
@@ -142,27 +151,41 @@ unsafe fn open_fd(j: &Jni, usb: Obj, acc: Obj) -> c_int {
 
 // ---- the stream ----
 
-/// The accessory's fd, written from several threads: a frame goes out in one piece.
+/// What goes out to the Dell. Nothing that calls this may ever wait for the USB: the touches are written on the thread that takes the system's input,
+/// and Android kills an app whose input thread stays still for 10 s (a Dell that stopped reading made a write block for ever). So a frame goes into a
+/// short queue, dropped when it is full, and a writer thread of its own does the writing, on a copy of the fd (a blocked write must never end up on
+/// another accessory's descriptor of the same number).
 struct Out {
-    fd: c_int,
-    lock: Mutex<()>,
+    tx: SyncSender<Vec<u8>>,
 }
 
 impl Out {
+    fn new(fd: c_int) -> Arc<Out> {
+        let (tx, rx) = sync_channel::<Vec<u8>>(64);
+        let wfd = unsafe { dup(fd) };
+        let _ = std::thread::Builder::new().name("scr-aoa-out".into()).spawn(move || {
+            while let Ok(m) = rx.recv() {
+                let mut off = 0;
+                while off < m.len() {
+                    let w = unsafe { write(wfd, m.as_ptr().add(off).cast(), m.len() - off) };
+                    if w <= 0 {
+                        unsafe { close(wfd) };
+                        return;
+                    }
+                    off += w as usize;
+                }
+            }
+            unsafe { close(wfd) };
+        });
+        Arc::new(Out { tx })
+    }
+
     fn frame(&self, ch: u8, payload: &[u8]) -> bool {
-        let _g = self.lock.lock().unwrap();
         let mut m = Vec::with_capacity(5 + payload.len());
         m.push(ch);
         m.extend_from_slice(&(payload.len() as u32).to_be_bytes());
         m.extend_from_slice(payload);
-        let mut off = 0;
-        while off < m.len() {
-            let w = unsafe { write(self.fd, m.as_ptr().add(off).cast(), m.len() - off) };
-            if w <= 0 {
-                return false;
-            }
-            off += w as usize;
-        }
+        let _ = self.tx.try_send(m);   // full: the Dell is not reading, and what is lost is a touch or an answer it no longer waits for
         true
     }
 }
@@ -179,8 +202,9 @@ impl Write for Ch0 {
     }
 }
 
-fn serve(sh: &'static Shared, fd: c_int) {
-    let out = Arc::new(Out { fd, lock: Mutex::new(()) });
+/// `alive`: is the accessory still plugged in (asked every second: a cable pulled out leaves a stream that never says so)
+fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
+    let out = Out::new(fd);
     let (tx, rx) = sync_channel::<Vec<u8>>(8);
     // the decoder: it waits for the first picture, then lives as long as this stream
     let dec = std::thread::Builder::new().name("scr-decode".into()).spawn(move || {
@@ -197,6 +221,18 @@ fn serve(sh: &'static Shared, fd: c_int) {
     let o2 = out.clone();
     let make = move || Some(Box::new(Ch0(o2.clone())) as Box<dyn Write + Send>);
     'stream: loop {
+        let mut pf = PollFd { fd, events: 1, revents: 0 };
+        let ready = unsafe { poll(&mut pf, 1, 1000) };
+        if ready == 0 {
+            if !alive() {
+                state::log("accessory: unplugged");
+                break;
+            }
+            continue;
+        }
+        if ready < 0 || pf.revents & 0x18 != 0 && pf.revents & 1 == 0 {
+            break; // an error or a hang up with nothing left to read
+        }
         let n = unsafe { read(fd, rb.as_mut_ptr().cast(), rb.len()) };
         if n <= 0 {
             break;
@@ -291,7 +327,7 @@ fn worker(c: Ctx) {
                 continue;
             }
             state::log(&format!("accessory: open, fd {fd}"));
-            serve(sh, fd);
+            serve(sh, fd, &|| unsafe { !accessory(&j, usb).is_null() });
             close(fd);
             state::log("accessory: closed");
             asked = false;
