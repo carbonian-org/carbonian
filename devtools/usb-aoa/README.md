@@ -33,4 +33,14 @@ So the link speed matters: USB 3 lifts phone to host about five times and host t
 (the accessory driver, not the cable). The first run after a `tx` can show 0 MB/s: the phone's previous send thread is still writing; wait a second.
 The accessory must be opened by the app (running on the phone) before the switch is tried again after a replug.
 
+A second device, USB 2 cable (link 480M), 03/11/2026: Galaxy Tab S6 Lite (SM-P615), Android 13, normal mode 04e8:686c / 6860:
+
+| | |
+|---|---|
+| round trip, 64-byte packets, 300 | min 0.30 ms, p50 0.71, p90 0.99, p99 1.28, max 1.74; none lost |
+| host to phone | 19-20 MB/s (about 160 Mbit/s), again 16 KB per read |
+| phone to host | 43-45 MB/s (344-357 Mbit/s) |
+
+The tablet behaves like the S21+ on the same link speed (a little slower host to device). On a replug the app has to be running before the switch.
+
 The video of carbonian-screen and carbonian-vr-phone needs 25 to 50 Mbit/s: an order of magnitude below any of these.
