@@ -1,5 +1,5 @@
 //! The three ports (the phone listens, the Dell connects): 7701 head tracking (and the driver's 'RCTR'), 7702 the picture,
-//! 7703 the settings (a line each: set KEY VALUE, get, save, quit; every answer ends with a line 'end').
+//! 7703 the settings (a line each: set KEY VALUE, get, save, recenter, quit; every answer ends with a line 'end').
 use crate::params::KEYS;
 use crate::state::{self, Shared};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +21,7 @@ fn tracking(sh: &'static Shared) {
         if let Ok(rc) = c.try_clone() {
             std::thread::spawn(move || read_driver(sh, rc));
         }
+        state::log("tracking: the Dell connected");
         *sh.tracking.lock().unwrap() = Some(c);
     }
 }
@@ -68,6 +69,14 @@ fn control(sh: &'static Shared) {
                 }
                 ["save"] => {
                     sh.params.lock().unwrap().save(&format!("{}/params.txt", sh.data_path));
+                    out.push_str("ok\n");
+                }
+                ["recenter"] => {
+                    // the Dell's driver takes the yaw off at the first packet of a connection: a new connection is a recentring
+                    if let Some(s) = sh.tracking.lock().unwrap().take() {
+                        let _ = s.shutdown(std::net::Shutdown::Both);
+                    }
+                    state::log("recenter: the tracking connection dropped");
                     out.push_str("ok\n");
                 }
                 ["quit"] => break,

@@ -2,7 +2,7 @@
 # carbonian-vr-phone: a phone in a cardboard holder as a VR headset (man carbonian-vr-phone).
 lib=${CARBONIAN_VR_PHONE_LIB:-/usr/lib/carbonian/vr-phone}
 case ${1:-} in
-get|set|save|apply|tune) exec python3 "$lib/phone-ctl" "$@" ;;
+get|set|save|apply|tune|recenter) exec python3 "$lib/phone-ctl" "$@" ;;
 ctl) shift; exec python3 "$lib/phone-ctl" "$@" ;;
 track) shift; exec python3 "$lib/phone-track" "$@" ;;
 view) shift; exec python3 "$lib/phone-view" "$@" ;;
@@ -21,6 +21,7 @@ carbonian-vr-phone COMMAND
   build [hmd|xfer]     only build it (/var/tmp/phone-build/APP.apk)
   status               the USB tethering interface, the phone's address, adb
   tune                 the lens, centring and picture with the keyboard, live
+  recenter             the way the phone points now is straight ahead (no need to reopen the app)
   get | set KEY VALUE... | save | apply [FILE]    the same settings, one at a time (vr-phone.conf)
   track                the head tracking as the Dell reads it (rate, gaps, angles)
   xfer                 the transfer test's server (the app xfer)

@@ -35,6 +35,11 @@ The lens, centring and picture with the keyboard, live: up and down pick, left a
 .BR get ", " set " \fIKEY VALUE\fR..., " save ", " apply " [\fIFILE\fR]"
 The same settings, one at a time; \fBapply\fR sends \fIvr-phone.conf\fR and keeps it.
 .TP
+.B recenter
+The way the phone points now becomes straight ahead: the app drops its tracking connection, and the Dell's driver (which
+takes the yaw off at the first packet of a connection) reconnects and recentres. The home's panels are
+\fBcarbonian\-ctl vr home recenter\fR's.
+.TP
 .B track
 The head tracking as the Dell reads it: rate, lost packets, angles.
 .TP

@@ -4,6 +4,7 @@
     phone-ctl get                       every setting
     phone-ctl set KEY VALUE [KEY VALUE ...]
     phone-ctl save                      keep the settings on the phone
+    phone-ctl recenter                  the way the phone points now is straight ahead (the Dell's driver takes the yaw off at a new connection)
     phone-ctl apply [FILE]              send the settings of vr-phone.conf (/etc/carbonian, then ~/.config/carbonian, the user's winning) and keep them
     phone-ctl tune                      adjust with the keyboard: up/down pick, left/right change (shift: ten times), s save, r reset, q quit
 Global: --host ADDR (default: the USB tethering interface's neighbour), --port 7703.
@@ -133,7 +134,7 @@ def main():
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument('--host', default='')
     ap.add_argument('--port', type=int, default=7703)
-    ap.add_argument('cmd', choices=['get', 'set', 'save', 'apply', 'tune'])
+    ap.add_argument('cmd', choices=['get', 'set', 'save', 'apply', 'tune', 'recenter'])
     ap.add_argument('args', nargs='*')
     a = ap.parse_args()
     ph = Phone(a.host, a.port)
@@ -153,6 +154,8 @@ def main():
             ph.set(k, v)
         ph.ask('save')
         print('phone-ctl: %d settings sent and kept' % len(conf))
+    elif a.cmd == 'recenter':
+        print(' '.join(ph.ask('recenter')))
     elif a.cmd == 'tune':
         tune(ph)
 
