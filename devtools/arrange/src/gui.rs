@@ -42,6 +42,7 @@ struct State {
     view: Option<View>,
     status: String,
     dirty: bool,
+    waiting: bool, // a frame was wanted when both buffers were still the compositor's: draw it at the next release (and only then)
     touch_id: Option<i32>,
 }
 
@@ -173,7 +174,10 @@ impl State {
         if self.bufs.is_empty() && !self.make_buffers(qh) {
             return;
         }
-        let Some(idx) = self.bufs.iter().position(|b| !b.busy) else { return }; // both held by the compositor: after its release
+        let Some(idx) = self.bufs.iter().position(|b| !b.busy) else {
+            self.waiting = true; // both held by the compositor: when it lets one go
+            return;
+        };
         if self.view.is_none() {
             self.refit();
         }
@@ -259,7 +263,11 @@ impl Dispatch<wl_buffer::WlBuffer, usize> for State {
             if let Some(b) = s.bufs.get_mut(*i) {
                 b.busy = false;
             }
-            s.dirty = true; // a frame that had to wait
+            // a release is no reason to draw: only a frame that had to wait is drawn now (drawing at every release is a loop with the compositor: 87% of a CPU)
+            if s.waiting {
+                s.waiting = false;
+                s.dirty = true;
+            }
         }
     }
 }
@@ -366,6 +374,7 @@ pub fn run() -> i32 {
         view: None,
         status: "drag a screen to where it is on your desk".into(),
         dirty: true,
+        waiting: false,
         touch_id: None,
     };
     conn.display().get_registry(&qh, ());
