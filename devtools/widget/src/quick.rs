@@ -365,13 +365,20 @@ fn palette() -> Option<St> {
 fn display() -> Option<St> {
     let out = ctl("display")?;
     let words: Vec<&str> = out.split_whitespace().collect();
-    let count = words.iter().find_map(|w| w.strip_prefix("screens=").and_then(|n| n.parse::<i64>().ok())).unwrap_or(1);
-    if count < 2 {
-        return st(false, "one screen");
+    let num = |key: &str| words.iter().find_map(|w| w.strip_prefix(key).and_then(|n| n.parse::<i64>().ok()));
+    // the modes (extend, mirror, ...) are for the monitors: a phone or a tablet used as a screen (virtual) is counted apart and keeps its place in every mode
+    let (total, virt) = (num("screens=").unwrap_or(1), num("virtual=").unwrap_or(0));
+    let devices = match virt {
+        0 => String::new(),
+        1 => " + 1 device".to_string(),
+        n => format!(" + {n} devices"),
+    };
+    if total - virt < 2 {
+        return st(virt > 0, format!("one screen{devices}"));
     }
     let mode = words.get(1).copied().unwrap_or("");
     let label = match mode { "extend" => "extended", "mirror" => "mirrored", "internal" => "laptop only", "external" => "external only", m => m };
-    st(true, label)
+    st(true, format!("{label}{devices}"))
 }
 
 fn word(out: &str, n: usize) -> String {
@@ -510,6 +517,7 @@ fn more_of(key: &str) -> &'static [&'static str] {
         "wifi" => &["carbonian-net", "nmtui-connect", "nmtui"],
         "bluetooth" => &["bluetuith", "bluetoothctl"],
         "volume" => &["wiremix", "pulsemixer", "alsamixer"],
+        "display" => &["carbonian-arrange"], // the screens by drag and drop: the monitors and the devices on a cable
         _ => &[],
     }
 }
