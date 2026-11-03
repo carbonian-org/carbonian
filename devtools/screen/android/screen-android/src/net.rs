@@ -5,6 +5,9 @@
 //!   codec h264|hevc        what the picture will be (the Dell chose among the codecs above and its encoders)
 //!   size WxH               the picture's size (the next picture decodes that)
 //!   fit contain|cover|stretch
+//!   keys on|off            the buttons (volume, back...): `k NAME down|up`
+//!   battery on|off         `b LEVEL STATUS TEMP PLUGGED` now and when it changes
+//!   sensor NAME on HZ      `s NAME TIMESTAMP_NS V...` until `sensor NAME off` or the end of the session
 //!   touch on|off           the touches come back on this connection: `t ACTION ID X Y` (down|move|up|cancel, 0..1 of the window)
 //!   get                    fit, size
 //! Every answer ends with a line `end`.
@@ -19,14 +22,14 @@ pub fn spawn() {
 }
 
 /// One line of the control protocol: the answer (ending with `end`), and whether the Dell asked to close. `touch` makes the writer the touches go to.
-pub fn handle_line(sh: &Shared, line: &str, touch: &dyn Fn() -> Option<Box<dyn Write + Send>>) -> (String, bool) {
+pub fn handle_line(sh: &Shared, line: &str) -> (String, bool) {
     let t: Vec<&str> = line.split_whitespace().collect();
     let (ww, wh) = (sh.win_w.load(Ordering::Relaxed), sh.win_h.load(Ordering::Relaxed));
     let mut out = String::new();
     match t.as_slice() {
         [] => return (String::new(), false),
         ["hello"] => out.push_str(&format!(
-            "hello {} {} {}x{} 0 {} codecs={} caps=screen,info\n",
+            "hello {} {} {}x{} 0 {} codecs={} caps=screen,info,sensors,keys,battery\n",
             sh.id,
             state::model(),
             ww,
@@ -68,12 +71,28 @@ pub fn handle_line(sh: &Shared, line: &str, touch: &dyn Fn() -> Option<Box<dyn W
                 out.push_str("error fit contain|cover|stretch\n");
             }
         }
-        ["touch", "on"] => {
-            *sh.touch.lock().unwrap() = touch();
+        ["touch", v @ ("on" | "off")] => {
+            sh.touch_on.store(*v == "on", Ordering::Relaxed);
             out.push_str("ok\n");
         }
-        ["touch", "off"] => {
-            *sh.touch.lock().unwrap() = None;
+        ["keys", v @ ("on" | "off")] => {
+            sh.keys_on.store(*v == "on", Ordering::Relaxed);
+            out.push_str("ok\n");
+        }
+        ["battery", v @ ("on" | "off")] => {
+            sh.battery_on.store(*v == "on", Ordering::Relaxed);
+            if *v == "on" {
+                crate::aoa::battery_event(true);
+            }
+            out.push_str("ok\n");
+        }
+        ["sensor", name, "on", hz] => match hz.parse::<f32>() {
+            Ok(hz) if hz > 0.0 && hz <= 1000.0 && crate::sensors::on(name, hz) => out.push_str("ok\n"),
+            Ok(_) => out.push_str("error no such sensor, or a rate from 0.1 to 1000 Hz\n"),
+            Err(_) => out.push_str("error sensor NAME on HZ\n"),
+        },
+        ["sensor", name, "off"] => {
+            crate::sensors::off(name);
             out.push_str("ok\n");
         }
         ["get"] => out.push_str(&format!(
@@ -97,15 +116,15 @@ fn control(sh: &'static Shared) {
     for c in l.incoming().flatten() {
         let _ = c.set_nodelay(true);
         let Ok(mut w) = c.try_clone() else { continue };
-        let tw = c.try_clone().ok();
-        let make = move || tw.as_ref().and_then(|s| s.try_clone().ok()).map(|s| Box::new(s) as Box<dyn Write + Send>);
+        *sh.out.lock().unwrap() = c.try_clone().ok().map(|s| Box::new(s) as Box<dyn Write + Send>);
         for line in BufReader::new(c).lines().map_while(Result::ok) {
-            let (out, quit) = handle_line(sh, &line, &make);
+            let (out, quit) = handle_line(sh, &line);
             if quit || w.write_all(out.as_bytes()).is_err() {
                 break;
             }
         }
-        *sh.touch.lock().unwrap() = None;
+        *sh.out.lock().unwrap() = None;
+        session_over(sh);
     }
 }
 
@@ -120,12 +139,27 @@ fn video(sh: &'static Shared) {
     }
 }
 
-/// A touch to the Dell, if it asked for them.
-pub fn send_touch(sh: &Shared, action: &str, id: i32, x: f32, y: f32) {
-    let mut g = sh.touch.lock().unwrap();
+/// One line the device says on its own, to the Dell (if there is a session).
+pub fn send_event(sh: &Shared, line: &str) {
+    let mut g = sh.out.lock().unwrap();
     if let Some(s) = g.as_mut() {
-        if s.write_all(format!("t {} {} {:.4} {:.4}\n", action, id, x, y).as_bytes()).is_err() {
+        if s.write_all(format!("{line}\n").as_bytes()).is_err() {
             *g = None;
         }
     }
+}
+
+/// A touch to the Dell, if it asked for them.
+pub fn send_touch(sh: &Shared, action: &str, id: i32, x: f32, y: f32) {
+    if sh.touch_on.load(Ordering::Relaxed) {
+        send_event(sh, &format!("t {} {} {:.4} {:.4}", action, id, x, y));
+    }
+}
+
+/// The session ended: nothing the Dell asked for goes on without it.
+pub fn session_over(sh: &Shared) {
+    sh.touch_on.store(false, Ordering::Relaxed);
+    sh.keys_on.store(false, Ordering::Relaxed);
+    sh.battery_on.store(false, Ordering::Relaxed);
+    crate::sensors::off_all();
 }

@@ -80,6 +80,7 @@ pub struct AMediaCodecBufferInfo {
 pub const AIMAGE_FORMAT_PRIVATE: i32 = 0x22;
 pub const AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE: u64 = 1 << 8;
 pub const AMEDIA_OK: i32 = 0;
+pub const AINPUT_EVENT_TYPE_KEY: i32 = 1;
 pub const AINPUT_EVENT_TYPE_MOTION: i32 = 2;
 
 unsafe extern "C" {
@@ -116,6 +117,8 @@ unsafe extern "C" {
     pub fn ALooper_prepare(opts: c_int) -> *mut ALooper;
     pub fn ALooper_pollOnce(timeout: c_int, fd: *mut c_int, events: *mut c_int, data: *mut *mut c_void) -> c_int;
     pub fn AInputEvent_getType(e: *const AInputEvent) -> i32;
+    pub fn AKeyEvent_getKeyCode(e: *const AInputEvent) -> i32;
+    pub fn AKeyEvent_getAction(e: *const AInputEvent) -> i32;
     pub fn AMotionEvent_getAction(e: *const AInputEvent) -> i32;
     pub fn AMotionEvent_getPointerCount(e: *const AInputEvent) -> usize;
     pub fn AMotionEvent_getPointerId(e: *const AInputEvent, idx: usize) -> i32;

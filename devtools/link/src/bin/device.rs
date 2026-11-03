@@ -5,6 +5,10 @@
 //!   carbonian-device watch               a line when a device comes (up) or goes (down)
 //!   carbonian-device ctl ID LINE...      one line of the control protocol, the answer printed
 //!   carbonian-device events ID [WORD...] the lines the device says on its own (t touch, k key, s sensor, b battery)
+//!   carbonian-device sensors ID          the names of its sensors
+//!   carbonian-device sensor ID NAME [HZ] a sensor's samples (10 Hz by default), switched on for as long as this runs
+//!   carbonian-device keys ID             its buttons, as they are pressed
+//!   carbonian-device battery ID          its battery now and when it changes
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
@@ -26,9 +30,32 @@ fn talk(request: &str, until_end: bool) -> i32 {
         if line.starts_with("error ") {
             code = 1;
         }
-        println!("{line}");
+        if writeln!(std::io::stdout(), "{line}").is_err() {
+            break; // the reader of our output is gone (head): not an error
+        }
     }
     code
+}
+
+/// The sensors' names, from `info`.
+fn sensors(id: &str) -> i32 {
+    let Ok(mut s) = UnixStream::connect(socket()) else {
+        eprintln!("carbonian-device: carbonian-linkd is not running");
+        return 1;
+    };
+    let _ = s.write_all(format!("ctl {id} info\n").as_bytes());
+    for line in BufReader::new(s).lines().map_while(Result::ok) {
+        if line == "end" {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("sensor ") {
+            println!("{}", rest.split_whitespace().next().unwrap_or(""));
+        } else if line.starts_with("error ") {
+            println!("{line}");
+            return 1;
+        }
+    }
+    0
 }
 
 fn main() {
@@ -38,9 +65,13 @@ fn main() {
         Some("watch") => talk("watch", false),
         Some("info") if a.len() == 2 => talk(&format!("ctl {} info", a[1]), true),
         Some("ctl") if a.len() >= 3 => talk(&format!("ctl {} {}", a[1], a[2..].join(" ")), true),
+        Some("sensors") if a.len() == 2 => sensors(&a[1]),
+        Some("sensor") if a.len() >= 3 => talk(&format!("stream {} sensor {} {}", a[1], a[2], a.get(3).map(String::as_str).unwrap_or("10")), false),
+        Some("keys") if a.len() == 2 => talk(&format!("stream {} keys", a[1]), false),
+        Some("battery") if a.len() == 2 => talk(&format!("stream {} battery", a[1]), false),
         Some("events") if a.len() >= 2 => talk(&format!("events {}", a[1..].join(" ")), false),
         _ => {
-            eprintln!("usage: carbonian-device list | info ID | watch | ctl ID LINE... | events ID [WORD...]");
+            eprintln!("usage: carbonian-device list | info ID | watch | ctl ID LINE... | events ID [WORD...] | sensors ID | sensor ID NAME [HZ] | keys ID | battery ID");
             2
         }
     };

@@ -7,6 +7,7 @@ mod ffi;
 mod jni;
 mod net;
 mod render;
+mod sensors;
 mod state;
 
 use ffi::*;
@@ -93,7 +94,25 @@ unsafe extern "C" fn input_created(_a: *mut ANativeActivity, q: *mut AInputQueue
                         _ => {}
                     }
                 }
-                AInputQueue_finishEvent(q.0, e, 1);
+                // a button: told to the Dell if it asked (`keys on`), and left to the system too (not handled): the volume still changes the volume
+                let mut handled = 1;
+                if AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY {
+                    handled = 0;
+                    if sh.keys_on.load(Ordering::Relaxed) {
+                        let name = match AKeyEvent_getKeyCode(e) {
+                            24 => "volume_up".to_string(),
+                            25 => "volume_down".to_string(),
+                            4 => "back".to_string(),
+                            3 => "home".to_string(),
+                            82 => "menu".to_string(),
+                            187 => "app_switch".to_string(),
+                            26 => "power".to_string(),
+                            c => format!("code{c}"),
+                        };
+                        net::send_event(sh, &format!("k {} {}", name, if AKeyEvent_getAction(e) == 0 { "down" } else { "up" }));
+                    }
+                }
+                AInputQueue_finishEvent(q.0, e, handled);
             }
         }
         AInputQueue_detachLooper(q.0);

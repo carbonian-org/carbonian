@@ -1,5 +1,5 @@
 //! The socket of the daemon: one line protocol, and a connection is one thing (docs/link.md):
-//!   list | watch | ctl ID LINE | video ID | events ID [FIRSTWORD ...]
+//!   list | watch | ctl ID LINE | video ID | events ID [FIRSTWORD ...] | stream ID sensor NAME HZ | stream ID keys | stream ID battery
 use crate::reg::Registry;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -114,8 +114,62 @@ fn handle(reg: Arc<Registry>, stream: UnixStream) {
                 }
             }
         }
+        "stream" => {
+            // a thing switched on on the device for as long as this connection lives (reference counted: dev.lease), its lines coming back
+            let w: Vec<&str> = rest.split_whitespace().collect();
+            let (kind, first, filter_name) = match w.as_slice() {
+                [id, "sensor", name, hz] => (format!("sensor {name}"), (*id, hz.parse::<f32>().unwrap_or(0.0)), Some(name.to_string())),
+                [id, "keys"] => ("keys".to_string(), (*id, 1.0), None),
+                [id, "battery"] => ("battery".to_string(), (*id, 1.0), None),
+                _ => {
+                    say(&mut out, "error stream ID sensor NAME HZ | stream ID keys | stream ID battery\n");
+                    return;
+                }
+            };
+            let Some(dev) = reg.get(first.0) else {
+                say(&mut out, "error no such device\n");
+                return;
+            };
+            if first.1 <= 0.0 || first.1 > 1000.0 {
+                say(&mut out, "error a rate from 0.1 to 1000 Hz\n");
+                return;
+            }
+            let prefix = match kind.split_whitespace().next() { Some("sensor") => "s", Some("keys") => "k", _ => "b" };
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            dev.subscribe_to(vec![prefix.to_string()], tx.clone());
+            let lease = match dev.lease(&kind, first.1) {
+                Ok(l) => l,
+                Err(e) => {
+                    say(&mut out, &format!("{e}\n"));
+                    return;
+                }
+            };
+            if !say(&mut out, "ok\n") {
+                dev.release(&kind, lease);
+                return;
+            }
+            // the client leaving is heard on its own thread (a sensor that says nothing would never show it by a failed write)
+            let mut eof = reader.into_inner();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 64];
+                while eof.read(&mut b).unwrap_or(0) > 0 {}
+                let _ = tx.send("\u{0}eof".to_string());
+            });
+            while let Ok(l) = rx.recv() {
+                if l == "\u{0}eof" {
+                    break;
+                }
+                if filter_name.as_deref().is_some_and(|n| l.split_whitespace().nth(1) != Some(n)) {
+                    continue;
+                }
+                if !say(&mut out, &format!("{l}\n")) {
+                    break;
+                }
+            }
+            dev.release(&kind, lease);
+        }
         _ => {
-            say(&mut out, "error list | watch | ctl ID LINE | video ID | events ID [FIRSTWORD ...]\n");
+            say(&mut out, "error list | watch | ctl ID LINE | video ID | events ID [FIRSTWORD ...] | stream ID sensor NAME HZ | keys | battery\n");
         }
     }
 }

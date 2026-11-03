@@ -41,6 +41,8 @@ a growing wait. Its socket: `$XDG_RUNTIME_DIR/carbonian/link.sock` (mode 600). O
 - `ctl ID LINE`: sends LINE on channel 0 and returns the answer (to its `end`), or `error ...`. Requests to one device are taken in turn.
 - `video ID`: answers `ok`, then the client writes picture messages and they go out on channel 1; the end of the connection ends it.
 - `events ID [FIRSTWORD ...]`: answers `ok`, then the lines the device says on its own (`t`, `k`, `s`, `b`), only those whose first word is listed (all when none).
+- `stream ID sensor NAME HZ` | `stream ID keys` | `stream ID battery`: switches the thing on on the device for as long as the connection lives and sends its lines. Reference counted
+  in the daemon (`Dev::lease`): on for the first client (the highest rate asked), the rate follows who is left, off when the last lets go; a refusal (no such sensor) comes back as `error ...`.
 
 ## The clients
 
@@ -49,6 +51,13 @@ a growing wait. Its socket: `$XDG_RUNTIME_DIR/carbonian/link.sock` (mode 600). O
 - `carbonian-device` (new): `list`, `info ID`, `watch`, `sensors ID`, `torch ID on|off`: the family of devices at a glance.
 - Later: the device's microphone as a PipeWire source, its camera as a PipeWire video node (any program uses them), tools for carbonian-mcp (read a phone's sensor, the
   battery, flash), widgets (battery, light).
+
+## Done (03/11/2026, on a Galaxy Tab S6 Lite)
+
+The daemon, `carbonian-device list|info|watch|ctl|events|sensors|sensor|keys|battery`, `info` (identity, memory, display, battery, 27 sensors, 2 cameras), sensors live (an accelerometer at 20 Hz: lines
+`s ICM42605M_Accelerometer TIMESTAMP_NS X Y Z`, off on the device when the last client leaves), buttons (`k volume_up down`), the battery by the sticky broadcast through JNI
+(`b 74 2 289 2`: level, status, tenths of a degree, plugged), screend as a client. The device's JNI references are kept in frames (an attached thread never returns to Java).
+At rest: the daemon 0 ticks, 1 wake-up a second.
 
 ## Order
 

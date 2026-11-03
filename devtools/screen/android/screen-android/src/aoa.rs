@@ -4,6 +4,7 @@
 //! length, the payload. Channel 0 is the control protocol (lines, both ways, touches included), channel 1 the picture (from the Dell: the message of
 //! the TCP transport, 4-byte length first). The manifest's accessory filter (Carbonian / Screen / 1) opens the app by itself when the cable is plugged.
 use crate::ffi::ANativeActivity;
+use crate::net;
 use crate::state::{self, Shared};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io::Write;
@@ -23,6 +24,8 @@ unsafe extern "C" {
 
 const FIND_CLASS: usize = 6;
 const EXCEPTION_CLEAR: usize = 17;
+const PUSH_LOCAL_FRAME: usize = 19;
+const POP_LOCAL_FRAME: usize = 20;
 const NEW_OBJECT: usize = 28;
 const GET_OBJECT_CLASS: usize = 31;
 const GET_METHOD_ID: usize = 33;
@@ -80,6 +83,69 @@ impl Jni {
                 return true;
             }
             false
+        }
+    }
+}
+
+/// A frame of JNI local references: an attached native thread never returns to Java, so what a call makes (strings, classes, arrays) stays until the frame
+/// is popped; without one, a call every second runs into the 512 references a thread may hold.
+struct Frame<'a>(&'a Jni);
+
+impl<'a> Frame<'a> {
+    fn new(j: &'a Jni) -> Frame<'a> {
+        unsafe { jfn!(j, PUSH_LOCAL_FRAME, unsafe extern "C" fn(Env, i32) -> i32)(j.env, 64) };
+        Frame(j)
+    }
+}
+
+impl Drop for Frame<'_> {
+    fn drop(&mut self) {
+        unsafe { jfn!(self.0, POP_LOCAL_FRAME, unsafe extern "C" fn(Env, Obj) -> Obj)(self.0.env, std::ptr::null_mut()) };
+    }
+}
+
+thread_local! {
+    /// The JNI environment and the activity of the worker thread (attached to the JVM): what the battery is read with.
+    static JENV: std::cell::Cell<(Env, Obj)> = const { std::cell::Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };
+}
+
+/// The battery as `[level %, status, temperature in tenths of a degree, plugged]` (BatteryManager's codes), from the sticky broadcast: no receiver needed.
+/// Only on the worker thread (the one attached).
+pub fn battery() -> Option<[i32; 4]> {
+    let (env, activity) = JENV.with(|c| c.get());
+    if env.is_null() || activity.is_null() {
+        return None;
+    }
+    let j = Jni { env, activity };
+    let _f = Frame::new(&j);
+    unsafe {
+        let fc = j.find_class(c"android/content/IntentFilter");
+        let init = j.method(fc, c"<init>", c"(Ljava/lang/String;)V");
+        let filter = jfn!(j, NEW_OBJECT, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, fc, init, j.string(c"android.intent.action.BATTERY_CHANGED"));
+        let reg = j.method(j.class_of(j.activity), c"registerReceiver", c"(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;");
+        let intent = jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, j.activity, reg, std::ptr::null_mut::<c_void>(), filter);
+        if j.failed("registerReceiver") || intent.is_null() {
+            return None;
+        }
+        let get = j.method(j.class_of(intent), c"getIntExtra", c"(Ljava/lang/String;I)I");
+        let ex = |k: &CStr| jfn!(j, CALL_INT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> i32)(j.env, intent, get, j.string(k), -1i32);
+        let (level, scale) = (ex(c"level"), ex(c"scale"));
+        if j.failed("getIntExtra") || level < 0 || scale <= 0 {
+            return None;
+        }
+        Some([level * 100 / scale, ex(c"status"), ex(c"temperature"), ex(c"plugged")])
+    }
+}
+
+static LAST_BATTERY: std::sync::Mutex<[i32; 4]> = std::sync::Mutex::new([-1; 4]);
+
+/// `b LEVEL STATUS TEMP PLUGGED` to the Dell when it changed (or `force`d).
+pub fn battery_event(force: bool) {
+    if let Some(b) = battery() {
+        let mut last = LAST_BATTERY.lock().unwrap();
+        if force || *last != b {
+            *last = b;
+            net::send_event(state::get(), &format!("b {} {} {} {}", b[0], b[1], b[2], b[3]));
         }
     }
 }
@@ -218,8 +284,8 @@ fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
     let mut acc: Vec<u8> = Vec::with_capacity(1 << 20);
     let mut rb = vec![0u8; 1 << 18];
     let mut lines: Vec<u8> = Vec::new();
-    let o2 = out.clone();
-    let make = move || Some(Box::new(Ch0(o2.clone())) as Box<dyn Write + Send>);
+    *sh.out.lock().unwrap() = Some(Box::new(Ch0(out.clone())) as Box<dyn Write + Send>);
+    let mut last_battery = std::time::Instant::now();
     'stream: loop {
         let mut pf = PollFd { fd, events: 1, revents: 0 };
         let ready = unsafe { poll(&mut pf, 1, 1000) };
@@ -227,6 +293,10 @@ fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
             if !alive() {
                 state::log("accessory: unplugged");
                 break;
+            }
+            if sh.battery_on.load(std::sync::atomic::Ordering::Relaxed) && last_battery.elapsed() >= std::time::Duration::from_secs(20) {
+                last_battery = std::time::Instant::now();
+                battery_event(false);
             }
             continue;
         }
@@ -256,7 +326,7 @@ fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
                     while let Some(nl) = lines.iter().position(|&b| b == b'\n') {
                         let line = String::from_utf8_lossy(&lines[..nl]).trim().to_string();
                         lines.drain(..=nl);
-                        let (reply, quit) = crate::net::handle_line(sh, &line, &make);
+                        let (reply, quit) = crate::net::handle_line(sh, &line);
                         if quit {
                             break 'stream;
                         }
@@ -275,7 +345,8 @@ fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
         }
         acc.drain(..pos);
     }
-    *sh.touch.lock().unwrap() = None;
+    *sh.out.lock().unwrap() = None;
+    net::session_over(sh);
     drop(tx);
     if let Ok(d) = dec {
         let _ = d.join();
@@ -297,6 +368,7 @@ fn worker(c: Ctx) {
             return;
         }
         let j = Jni { env: envp as Env, activity: (*a).clazz };
+        JENV.with(|c| c.set((j.env, j.activity)));
         let get_service = j.method(j.class_of(j.activity), c"getSystemService", c"(Ljava/lang/String;)Ljava/lang/Object;");
         let usb = jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, j.activity, get_service, j.string(c"usb"));
         if usb.is_null() {
@@ -306,6 +378,7 @@ fn worker(c: Ctx) {
         state::log("accessory: waiting for the Dell");
         let mut asked = false;
         loop {
+            let _frame = Frame::new(&j);   // popped at the end of each turn, `continue` included
             let acc = accessory(&j, usb);
             if acc.is_null() {
                 asked = false;
@@ -327,7 +400,10 @@ fn worker(c: Ctx) {
                 continue;
             }
             state::log(&format!("accessory: open, fd {fd}"));
-            serve(sh, fd, &|| !accessory(&j, usb).is_null());
+            serve(sh, fd, &|| {
+                let _f = Frame::new(&j);
+                !accessory(&j, usb).is_null()
+            });
             close(fd);
             state::log("accessory: closed");
             asked = false;

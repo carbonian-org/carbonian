@@ -1,15 +1,19 @@
 //! What the threads share.
 use crate::ffi::*;
 use std::io::Write;
-use std::sync::atomic::{AtomicI32, AtomicPtr};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr};
 use std::sync::{Mutex, OnceLock};
 
 pub struct Shared {
     pub data_path: String,
     /// This device's id: made at the first run, kept (the Dell names the screen by it: the address of a cable says nothing).
     pub id: String,
-    /// Where the touches go: the control connection that said `touch on`.
-    pub touch: Mutex<Option<Box<dyn Write + Send>>>,
+    /// Where the lines the device says on its own go (touches, keys, sensors, battery): the session with the Dell, while there is one.
+    pub out: Mutex<Option<Box<dyn Write + Send>>>,
+    /// What the Dell asked for: touches (`touch on`), buttons (`keys on`), the battery (`battery on`).
+    pub touch_on: AtomicBool,
+    pub keys_on: AtomicBool,
+    pub battery_on: AtomicBool,
     pub reader: AtomicPtr<AImageReader>,
     pub win_w: AtomicI32,
     pub win_h: AtomicI32,
@@ -48,7 +52,10 @@ pub fn init(data_path: String) -> &'static Shared {
     SHARED.get_or_init(|| Shared {
         id: make_id(&data_path),
         data_path,
-        touch: Mutex::new(None),
+        out: Mutex::new(None),
+        touch_on: AtomicBool::new(false),
+        keys_on: AtomicBool::new(false),
+        battery_on: AtomicBool::new(false),
         reader: AtomicPtr::new(std::ptr::null_mut()),
         win_w: AtomicI32::new(0),
         win_h: AtomicI32::new(0),

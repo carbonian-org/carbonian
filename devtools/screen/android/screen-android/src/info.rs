@@ -90,7 +90,9 @@ pub fn lines(sh: &Shared) -> String {
     let dpi = prop(c"ro.sf.lcd_density");
     let _ = writeln!(o, "display {w}x{h} {}", if dpi.is_empty() { "0" } else { &dpi });
     // the battery: level %, status, temperature in tenths of a degree
-    if let Some(level) = sys("/sys/class/power_supply/battery/capacity") {
+    if let Some(b) = crate::aoa::battery() {
+        let _ = writeln!(o, "battery {} {} {} {}", b[0], b[1], b[2], b[3]); // level %, status (2 charging, 3 discharging, 4 not charging, 5 full), tenths of a degree, plugged (0 none, 1 AC, 2 USB, 4 wireless)
+    } else if let Some(level) = sys("/sys/class/power_supply/battery/capacity") {
         let status = sys("/sys/class/power_supply/battery/status").unwrap_or_else(|| "unknown".into()).replace(' ', "_");
         let temp = sys("/sys/class/power_supply/battery/temp").unwrap_or_else(|| "0".into());
         let _ = writeln!(o, "battery {level} {status} {temp}");
