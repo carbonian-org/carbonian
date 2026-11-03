@@ -1,0 +1,17 @@
+Package: carbonian-link
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: libusb-1.0-0, libudev1
+Section: utils
+Priority: optional
+Description: Android devices on a USB cable: the daemon and its command line
+ carbonian-linkd owns the USB cable to the Android phones and tablets that run the
+ Carbonian app: a device plugged in is switched into accessory mode (no adb, no USB
+ debugging, no tethering, no network) and, when the app answers, is up on a socket in
+ $XDG_RUNTIME_DIR/carbonian. carbonian-device lists the devices and reads what they
+ have: identity, display, battery, every sensor and camera, sensors live, the buttons.
+ The screen (carbonian-screen), the microphone and the camera are clients of it.
+ The bus tells when a device comes or goes: nothing is polled, and at rest the daemon
+ sleeps. Nothing on a device is switched on unless a client asks, and it is switched
+ off when the last client leaves.

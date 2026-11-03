@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
     <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
-    <application android:label="Carbonian Screen" android:hasCode="false" android:usesCleartextTraffic="true">
+    <application android:label="Carbonian Link" android:hasCode="false" android:usesCleartextTraffic="true">
         <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
                   android:screenOrientation="fullSensor" android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density|smallestScreenSize"
                   android:theme="@android:style/Theme.NoTitleBar.Fullscreen">

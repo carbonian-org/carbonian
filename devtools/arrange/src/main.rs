@@ -505,6 +505,10 @@ fn main() {
         stty(&["sane"]);
         default_hook(info);
     }));
+    if std::env::args().any(|a| a == "--version") {
+        println!("carbonian-arrange {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let text_only = std::env::args().any(|a| a == "--text" || a == "--tui");
     if !text_only && !std::env::args().any(|a| a == "--preview") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::process::exit(gui::run());

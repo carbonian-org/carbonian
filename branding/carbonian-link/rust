@@ -1,0 +1,11 @@
+# carbonian-link is built from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust"): the daemon of the USB cable to Android devices and its
+# command line, both from devtools/link. The daemon catches a panic of a client's thread and goes on (release-unwind). It needs libusb-1.0-0-dev and libudev-dev
+# for the port's architecture in the Rust build environment (rusb: libusb1-sys through pkg-config).
+source devtools/link
+profile release-unwind
+bin carbonian-linkd
+bin carbonian-device
+install devtools/link/carbonian-link.service usr/lib/systemd/user/carbonian-link.service 644
+install devtools/link/man/carbonian-linkd.1 usr/share/man/man1/carbonian-linkd.1.gz 644
+install devtools/link/man/carbonian-device.1 usr/share/man/man1/carbonian-device.1.gz 644
+test {} --version

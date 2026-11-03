@@ -60,6 +60,10 @@ fn sensors(id: &str) -> i32 {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.first().map(String::as_str) == Some("--version") {
+        println!("carbonian-device {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let code = match a.first().map(String::as_str) {
         Some("list") => talk("list", true),
         Some("watch") => talk("watch", false),

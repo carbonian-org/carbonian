@@ -1,0 +1,14 @@
+Package: carbonian-arrange
+Version: 13.0+carbonian1
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: carbonian-shell (>= 0.24.88)
+Section: utils
+Priority: optional
+Description: arrange the screens by dragging them
+ carbonian-arrange is a window that draws every screen, the monitors and the phones and
+ tablets used as screens (carbonian-screen), as a rectangle in the proportions of its
+ pixels. Drag one with the mouse or a finger to where it is on your desk: it snaps to the
+ edges of the others, never overlaps one, and is applied when you let go. A drop that
+ would leave a screen the pointer cannot reach is refused. The quick settings' Screens
+ tile opens it with more. Rust, a shared-memory Wayland window, no GPU; at rest it uses no CPU.

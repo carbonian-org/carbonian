@@ -1,7 +1,7 @@
 [Unit]
 Description=Phones and tablets on a USB cable as more screens (carbonian-screen)
 Documentation=man:carbonian-screen(1) man:carbonian-screend(1) man:screens.conf(5)
-# started by carbonian-screen up. It needs the shell's Wayland session
+# started by carbonian-screen up. It needs the shell's Wayland session and carbonian-linkd (carbonian-link), which holds the USB cable
 PartOf=graphical-session.target
 After=graphical-session.target carbonian-link.service
 Wants=carbonian-link.service

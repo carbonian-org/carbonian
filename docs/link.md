@@ -66,3 +66,11 @@ At rest: the daemon 0 ticks, 1 wake-up a second.
 3. Camera and torch. 4. Microphone.
 
 Open: the app's name is **Carbonian Link** (the package stays org.carbonian.screen so the permissions given stay); a device used for the screen only needs no permission at all.
+
+## Packaging (03/11/2026)
+
+`carbonian-link` (carbonian-linkd, carbonian-device, the unit `carbonian-link.service`, the udev rule `70-carbonian-link.rules`, man pages) and `carbonian-arrange` are Rust packages of
+rust-deb.sh, members of the root workspace (one Cargo.lock; rusb 0.9 and wayland-client 0.31 are new in it). The daemon is built with the `release-unwind` profile (a panic in a client's
+thread must not end the cable's owner). rusb needs `libusb-1.0-0-dev` and `libudev-dev` of the port's architecture in the Rust build environment (libusb1-sys, pkg-config; a
+sysroot with the armhf libraries, `-Wl,-rpath-link`, as the Pi session found); at run time libusb-1.0-0 and libudev1. `carbonian-screen` (arch all, the app's APK and the screen unit)
+depends on carbonian-link and on carbonian-shell >= 0.24.88 (screend, `screen add ... replace`, `display place`). Tethering is gone: the NetworkManager hook went with it.

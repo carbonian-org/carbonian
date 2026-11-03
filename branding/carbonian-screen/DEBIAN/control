@@ -1,15 +1,19 @@
 Package: carbonian-screen
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
-Depends: carbonian-shell (>= 0.24.87), iproute2, network-manager
-Recommends: adb
+Depends: carbonian-shell (>= 0.24.88), carbonian-link
+Recommends: adb, carbonian-arrange
 Section: utils
 Priority: optional
 Description: phones and tablets on a USB cable as more screens
- carbonian-screen makes an Android phone or tablet one more screen of the desktop. Plug it in, turn on USB
- tethering, open the app (Carbonian Screen): carbonian-screend (in carbonian-shell) finds it, the shell makes a
- virtual screen of its size, the picture goes back as H.264 (NVENC on the NVIDIA GPU) and the touches come
- back as a pointer on that screen. Several devices work at once, one screen each.
+ carbonian-screen makes an Android phone or tablet one more screen of the desktop. Plug it
+ in and open the app (Carbonian Link): carbonian-linkd (carbonian-link) holds the cable,
+ carbonian-screend (in carbonian-shell) makes a virtual screen of its size in the shell,
+ sends the picture as H.264 (NVENC on an NVIDIA GPU, the VideoCore's encoder on a Pi) and
+ takes the touches back as a pointer on that screen. Several devices work at once, one
+ screen each; carbonian-arrange places them by dragging. No adb, no USB debugging, no
+ tethering, no network.
  .
- The Android app is built by the factory and packaged here (carbonian-screen install puts it on the device with adb).
+ The Android app is built by the factory and packaged here (carbonian-screen install puts
+ it on the device with adb, once).

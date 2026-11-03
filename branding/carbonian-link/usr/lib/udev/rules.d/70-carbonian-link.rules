@@ -1,4 +1,4 @@
-# carbonian-screen: the logged-in user may talk to an Android phone or tablet on the cable, to switch it into accessory mode and to use the accessory.
+# carbonian-link: the logged-in user may talk to an Android phone or tablet on the cable, to switch it into accessory mode and to use the accessory.
 # Android makers (Samsung, Google, Motorola, Xiaomi, Huawei, HTC, LG, Sony, OnePlus, Oppo, Vivo, Qualcomm, MediaTek, ZTE, Asus, Acer), and the
 # accessory mode's own ids (Google 18d1:2d00 to 2d05) whoever made the device.
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04e8|18d1|22b8|2717|12d1|0bb4|1004|0fce|2a70|22d9|2d95|05c6|0e8d|19d2|0489|1949", TAG+="uaccess"

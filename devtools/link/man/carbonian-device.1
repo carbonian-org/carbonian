@@ -1,0 +1,46 @@
+.TH CARBONIAN-DEVICE 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-device \- the Android devices on the cable
+.SH SYNOPSIS
+.B carbonian-device
+.I command
+.RI [ arguments ]
+.SH DESCRIPTION
+Talks to
+.BR carbonian\-linkd (1).
+Each device is named by the id its app made at its first run (\fBlist\fR shows it).
+.SH COMMANDS
+.TP
+.B list
+The devices that are up: id, model, window size, capabilities, codecs, where plugged.
+.TP
+.BI info " ID"
+What the device says about itself: manufacturer, model, Android version, ABI, RAM, display, battery, every sensor (name, vendor, type, minimum delay, resolution) and every camera.
+.TP
+.B watch
+A line when a device comes (\fBup\fR) or goes (\fBdown\fR).
+.TP
+.BI sensors " ID"
+The names of its sensors.
+.TP
+.BI sensor " ID NAME " [ HZ ]
+A sensor's samples (10 Hz by default), \fBs NAME TIMESTAMP_NS V...\fR, switched on for as long as this runs and off after.
+.TP
+.BI keys " ID"
+Its buttons (volume, back, ...), as \fBk NAME down|up\fR.
+.TP
+.BI battery " ID"
+Its battery now and when it changes: \fBb LEVEL STATUS TEMP PLUGGED\fR.
+.TP
+.BI ctl " ID LINE..."
+One line of the control protocol, the answer printed.
+.TP
+.BI events " ID [WORD...]"
+The lines the device says on its own, filtered by their first word.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_LINK_SOCK
+The socket (default $XDG_RUNTIME_DIR/carbonian/link.sock).
+.SH SEE ALSO
+.BR carbonian\-linkd (1),
+.BR carbonian\-screen (1)

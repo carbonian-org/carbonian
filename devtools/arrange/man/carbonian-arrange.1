@@ -1,0 +1,31 @@
+.TH CARBONIAN-ARRANGE 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-arrange \- arrange the screens by dragging them
+.SH SYNOPSIS
+.B carbonian-arrange
+[\fB\-\-text\fR]
+.SH DESCRIPTION
+A window that draws every screen, the monitors and the phones and tablets used as screens, as a rectangle in the proportions of its pixels. Drag one with the mouse (or a
+finger) to where it is on your desk: it snaps to the edges of the others, never overlaps one, and is applied when you let go (\fBcarbonian\-ctl display place\fR; the shell keeps
+it in ~/.config/carbonian/positions). A drop that would leave a screen the pointer cannot reach is refused.
+.PP
+With \fB\-\-text\fR (or with no Wayland display, over ssh) the same in the terminal, with the mouse in SGR mode.
+.SH KEYS
+.TP
+click
+Select a screen.
+.TP
+.B p
+Make the selected screen the main one.
+.TP
+.B d
+Give back the selected screen's automatic place.
+.TP
+.B r
+Read the layout again.
+.TP
+.B q, Esc
+Close.
+.SH SEE ALSO
+.BR carbonian\-ctl (1),
+.BR carbonian\-screen (1)

@@ -41,6 +41,10 @@ fn socket_path(args: &[String]) -> std::path::PathBuf {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("carbonian-linkd {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let path = socket_path(&args);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

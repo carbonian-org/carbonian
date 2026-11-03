@@ -38,6 +38,7 @@ read all the others, they follow one convention. A new setting follows it too.
 | `rules.conf` | what happens to an app's window when it opens | `rule PATTERN space|fullscreen|console|keys` (`carbonian-ctl rules reload`) |
 | `animations.conf` | the curve of every animation | `curve ease-out|ease-in-out|snappy|soft|linear|bezier X1 Y1 X2 Y2` (read at start) |
 | `filters.conf` | colour filters (grey, e-ink...), your own too | `filter NAME m11 .. m33 [s1 s2 s3]` (`carbonian-ctl filter reload`; docs/filters.md) |
+| `screens.conf` | where a phone or tablet used as one more screen goes (virtual screens; docs/screen.md) | `screen NAME ID right-of OUTPUT scale S` (read by `carbonian-ctl screen add`) |
 | `style.conf` | a look over the screens: scanlines, a tube's colour mask, darker corners (`carbonian-ctl style`) | `style crt  scan 35%  period 3  mask 25%  vignette 45%` |
 | `terminal.conf` | the session terminal's own font size, the panels keep theirs | `font-size 12` (points) |
 | `power.conf` | which apps run on a laptop's dedicated GPU | `dgpu auto|always|never` (the quick settings' GPU tile writes `~/.config/carbonian/dgpu`) |

@@ -1,0 +1,35 @@
+.TH CARBONIAN-LINKD 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-linkd \- the USB cable to Android devices
+.SH SYNOPSIS
+.B carbonian-linkd
+[\fB\-\-socket\fR \fIPATH\fR] [\fB\-\-no\-usb\fR]
+.SH DESCRIPTION
+Owns the USB cable to the Android phones and tablets that run the Carbonian app (Carbonian Link, package org.carbonian.screen). A device plugged in is switched into
+accessory mode (the Android Open Accessory protocol: no adb, no USB debugging, no tethering, no network); when the app on it answers it is up, and clients talk to
+it on a Unix socket. The bus tells when a device comes or goes (libusb hotplug): nothing is polled, and at rest the daemon sleeps.
+.PP
+A device whose app does not answer is tried again after a wait that grows. The user needs access to the USB device (the udev rule 70\-carbonian\-link.rules).
+.SH SOCKET
+\fI$XDG_RUNTIME_DIR/carbonian/link.sock\fR (mode 600), one line protocol; a connection is one thing:
+.TP
+.B list
+The devices up: \fBdevice ID MODEL WxH caps=... codecs=... key=...\fR, then \fBend\fR.
+.TP
+.B watch
+The devices now as \fBup ...\fR, then \fBup ...\fR and \fBdown ID\fR as they come and go.
+.TP
+.BI "ctl " "ID LINE"
+Send LINE on the control channel and return the device's answer, to \fBend\fR (hello, info, size, codec, touch, ...).
+.TP
+.BI "video " ID
+Answers \fBok\fR, then the picture messages the client writes go to the device.
+.TP
+.BI "events " "ID [FIRSTWORD ...]"
+The lines the device says on its own: \fBt\fR (touch), \fBk\fR (a button), \fBs\fR (a sensor), \fBb\fR (battery).
+.TP
+.BI "stream " "ID sensor NAME HZ" ", stream " "ID keys" ", stream " "ID battery"
+Switches the thing on on the device for as long as the connection lives and sends its lines. Reference counted: on for the first client, the rate follows who is left, off when the last leaves.
+.SH SEE ALSO
+.BR carbonian\-device (1),
+.BR carbonian\-screen (1)
