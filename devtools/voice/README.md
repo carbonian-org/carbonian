@@ -15,6 +15,9 @@ tool it called and the answer, which Piper also says.
 - **Servers.** whisper-server (8092) and llama-server (8091) are started when they do not answer, and stopped
   with the box; running ones are used as they are. Their builds and models live in `~/.cache/carbonian-voice`
   (devtools/voice-lab/README.md: how to make them).
+- **Its own mode by voice.** "Fica sempre ouvindo", "só quando eu apertar", "fica mudo": the tool voz_modo,
+  answered by the core itself (the model took "deixar sempre ativo" for the screens' idle before it had one).
+- **A log.** `~/.cache/carbonian-voice/voice.log`: every event, and the level and state once a second.
 - **Confirm.** A tool of the confirm tier is asked about, in the model's words, and run only on a spoken yes.
 - **No memory yet.** Each utterance stands alone: with the last answers in its history Qwen3 8B stops calling
   tools and says it did what it did not. Known: "Desliga, não perturbe" (with the comma) can be taken as on.

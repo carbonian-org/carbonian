@@ -1,5 +1,5 @@
 Package: carbonian-voice
-Version: 13.0+carbonian2
+Version: 13.0+carbonian3
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-mcp (>= 13.0+carbonian3), pipewire-bin, tmux

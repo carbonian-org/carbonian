@@ -71,10 +71,11 @@ impl Detector {
 
     // a frame in; an utterance out when one ended
     fn feed(&mut self, frame: &[i16], db: f32, listening: bool) -> Option<Vec<i16>> {
-        let start = (self.floor + 12.0).max(-45.0);
-        let stay = (self.floor + 6.0).max(-50.0);
+        // over the room's noise; low floors, for a microphone with little gain (the Scarlett here peaks at -37 dB)
+        let start = (self.floor + 10.0).max(-58.0);
+        let stay = (self.floor + 5.0).max(-63.0);
         if !self.on {
-            self.floor = (self.floor * 0.98 + db * 0.02).clamp(-80.0, -30.0);   // the room's noise, slowly
+            self.floor = (self.floor * 0.98 + db * 0.02).clamp(-90.0, -30.0);   // the room's noise, slowly
             self.pre.push_back(frame.to_vec());
             if self.pre.len() > PRE_ROLL {
                 self.pre.pop_front();

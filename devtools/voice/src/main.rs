@@ -224,7 +224,7 @@ fn frame(v: &View, sh: &Shared, cols: usize, rows: usize) -> Vec<String> {
     };
     let state = if muted { "mudo".to_string() } else if listening { if speech { "ouvindo…".into() } else { "ouvindo".into() } } else { v.state.clone() };
     let bar_w = inner.saturating_sub(state.chars().count() + 4).min(24);
-    let level = ((sh.level_db() + 60.0) / 60.0).clamp(0.0, 1.0);
+    let level = ((sh.level_db() + 70.0) / 60.0).clamp(0.0, 1.0);   // -70 to -10 dB
     let lit = (level * bar_w as f32).round() as usize;
     let bar = format!("{}{}{R}{D}{}{R}", if listening { A } else { D }, "▮".repeat(lit), "▯".repeat(bar_w - lit));
     out.push(row(format!("{colour}{glyph}{R} {state}  {bar}"), 2 + state.chars().count() + 2 + bar_w));
@@ -312,6 +312,7 @@ fn readable(ms: i32) -> bool {
     unsafe { libc::poll(&raw mut p, 1, ms) > 0 }
 }
 
+#[allow(clippy::too_many_lines)]   // the box's setup and loop, in order
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_default();
     match arg.as_str() {
@@ -364,7 +365,7 @@ fn main() {
                 Ok(m) => {
                     let _ = ui.send(Event::State("pronto"));
                     sh.busy.store(false, Ordering::Relaxed);
-                    core::Core::new(cfg, m, sh, ui).run(&heard_rx);
+                    core::Core::new(cfg, m, sh, ui, set_muted).run(&heard_rx);
                 }
                 Err(e) => {
                     let _ = ui.send(Event::Error(e));
@@ -377,9 +378,24 @@ fn main() {
     let mut painter = common::Painter::default();
     let mut view = View { state: "começando".into(), ..View::default() };
     let mut last = (0, 0);
+    // a log of what happened (home/voice.log): the events, and the level and state once a second
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(format!("{}/voice.log", conf.home())).ok();
+    let mut note = |line: &str| {
+        if let Some(f) = log.as_mut() {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let _ = writeln!(f, "{t} {line}");
+        }
+    };
+    let mut tick = Instant::now();
     while !quit.load(Ordering::Relaxed) {
+        if tick.elapsed() >= Duration::from_secs(1) {
+            tick = Instant::now();
+            note(&format!("level {:.0} dB listening={} speech={} armed={} muted={} busy={}", shared.level_db(), shared.listening(),
+                shared.speech.load(Ordering::Relaxed), shared.armed.load(Ordering::Relaxed), shared.muted.load(Ordering::Relaxed), shared.busy.load(Ordering::Relaxed)));
+        }
         shared.muted.store(muted(), Ordering::Relaxed);   // the file, as carbonian-voice mute or the deck left it
         while let Ok(e) = ui_rx.try_recv() {
+            note(&format!("{e:?}"));
             match e {
                 Event::State(s) => view.state = s.into(),
                 Event::Heard(h) => {

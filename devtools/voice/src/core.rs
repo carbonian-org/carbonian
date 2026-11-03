@@ -39,7 +39,8 @@ precisam do sim da pessoa: o sistema pergunta antes. Se o pedido não estiver cl
 pergunte o que a pessoa quer em vez de agir. Os nomes que a pessoa usa: não perturbe (ou \"não incomode\") = ctl_dnd; luz \
 noturna = ctl_night; configurações rápidas = ctl_quick; gaveta de apps = ctl_drawer; widgets = ctl_widgets; visão geral = \
 ctl_overview; filtro de cor = ctl_filter; estilo da tela (CRT, scanlines) = ctl_style; bloquear ou travar a tela = \
-ctl_lock; desligar as telas = ctl_power; casa, ar-condicionado, TV = house_*; óculos, VR = vr_* e ctl_vr_home.";
+ctl_lock; desligar as telas = ctl_power; casa, ar-condicionado, TV = house_*; óculos, VR = vr_* e ctl_vr_home; como você mesma escuta (sempre, \
+só apertando, mudo) = voz_modo; ctl_idle é o descanso da tela, não você.";
 
 // the system's words, for mended hearing ("não petube" → "não perturbe", "Steam Deck" → "Stream Deck")
 const TERMS: [&str; 10] = ["não perturbe", "luz noturna", "configurações rápidas", "Stream Deck", "paleta", "lançador",
@@ -136,12 +137,17 @@ pub struct Core {
     pending: Option<Pending>,
     shared: Arc<Shared>,
     ui: Sender<Event>,
+    mute: fn(bool),
 }
 
 impl Core {
-    pub fn new(cfg: Config, mcp: Mcp, shared: Arc<Shared>, ui: Sender<Event>) -> Core {
-        let tools = mcp.tools.iter().map(|t| t.openai.clone()).collect();
-        Core { cfg, mcp, tools, pending: None, shared, ui }
+    pub fn new(cfg: Config, mcp: Mcp, shared: Arc<Shared>, ui: Sender<Event>, mute: fn(bool)) -> Core {
+        let mut tools: Vec<Value> = mcp.tools.iter().map(|t| t.openai.clone()).collect();
+        // the voice's own setting, answered here (not an MCP tool): "fica sempre ouvindo", "fica mudo"
+        tools.push(json!({"type": "function", "function": {"name": "voz_modo",
+            "description": "How this voice listens: always (escutar sempre, sem apertar), push (só quando a pessoa aperta para falar), mute (surda: numa reunião). Only for the voice itself, not for the screen or idle.",
+            "parameters": {"type": "object", "properties": {"modo": {"type": "string", "enum": ["always", "push", "mute"]}}, "required": ["modo"]}}}));
+        Core { cfg, mcp, tools, pending: None, shared, ui, mute }
     }
 
     fn tell(&self, e: Event) {
@@ -200,12 +206,30 @@ impl Core {
                         .unwrap_or_else(|| format!("Confirma ({title})? Diga sim ou não."));
                     return Ok(q);
                 }
-                let (result, err) = self.mcp.call(&name, &args);
+                let (result, err) = if name == "voz_modo" { (self.voice_mode(&args), false) } else { self.mcp.call(&name, &args) };
                 self.tell(Event::Tool(format!("{name} {args} → {}{}", if err { "erro: " } else { "" }, result.chars().take(80).collect::<String>())));
                 messages.push(json!({"role": "tool", "tool_call_id": id, "content": result}));
             }
         }
         Err("the model went on calling tools".into())
+    }
+
+    fn voice_mode(&self, args: &Value) -> String {
+        match args["modo"].as_str() {
+            Some("always") => {
+                self.shared.auto.store(true, Ordering::Relaxed);
+                "ok: escutando sempre".into()
+            }
+            Some("push") => {
+                self.shared.auto.store(false, Ordering::Relaxed);
+                "ok: só quando apertar para falar".into()
+            }
+            Some("mute") => {
+                (self.mute)(true);
+                "ok: mudo (carbonian-voice mute off, ou a tecla do Stream Deck, para voltar)".into()
+            }
+            _ => "modo: always, push ou mute".into(),
+        }
     }
 
     fn understand(&mut self, heard: &str) -> Result<String, String> {
