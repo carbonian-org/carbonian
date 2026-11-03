@@ -11,6 +11,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 struct SendPtr<T>(*mut T);
 unsafe impl<T> Send for SendPtr<T> {}
 
+/// The mime type of a codec as the Dell names it.
+pub fn mime(codec: i32) -> &'static std::ffi::CStr {
+    if codec == 1 { c"video/hevc" } else { c"video/avc" }
+}
+
+/// What this device decodes, as the Dell names the codecs (found by making a decoder of each: the NDK has no list).
+pub fn probe() -> String {
+    let mut out = Vec::new();
+    for (name, m) in [("h264", c"video/avc"), ("hevc", c"video/hevc")] {
+        unsafe {
+            let c = AMediaCodec_createDecoderByType(m.as_ptr());
+            if !c.is_null() {
+                AMediaCodec_delete(c);
+                out.push(name);
+            }
+        }
+    }
+    if out.is_empty() { "h264".into() } else { out.join(",") }
+}
+
 /// The picture from a TCP connection: messages of a 4-byte big endian length, then the 40-byte header and the unit.
 pub fn run(sh: &'static Shared, mut s: TcpStream) {
     run_with(sh, move |buf: &mut [u8]| {
@@ -48,13 +68,14 @@ pub fn run_with(sh: &'static Shared, mut next: impl FnMut(&mut [u8]) -> Option<u
         }
         let mut win = std::ptr::null_mut();
         AImageReader_getWindow(r, &mut win);
-        let codec = AMediaCodec_createDecoderByType(c"video/avc".as_ptr());
+        let m = mime(sh.codec.load(Ordering::Relaxed));
+        let codec = AMediaCodec_createDecoderByType(m.as_ptr());
         if codec.is_null() {
             state::log("no H.264 decoder");
             return;
         }
         let fmt = AMediaFormat_new();
-        AMediaFormat_setString(fmt, c"mime".as_ptr(), c"video/avc".as_ptr());
+        AMediaFormat_setString(fmt, c"mime".as_ptr(), m.as_ptr());
         AMediaFormat_setInt32(fmt, c"width".as_ptr(), w);
         AMediaFormat_setInt32(fmt, c"height".as_ptr(), h);
         AMediaFormat_setInt32(fmt, c"low-latency".as_ptr(), 1);

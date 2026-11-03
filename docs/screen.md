@@ -64,6 +64,22 @@ reports its new size and the output is made again.
   user unit, screens.conf, the tether route hook, man page); the APK is built by the factory through `apk-build.sh` (`appdir`), the same key as the headset's.
 - Capture is in shared memory and costs a copy; a dmabuf path (to NVENC without the CPU) is the next gain. Encoder session limit and two devices at once: to measure.
 
+## Codecs and encoders (03/11/2026)
+
+The app lists what its hardware decodes in its hello (`hello ID MODEL WxH DPI ORIENTATION codecs=h264,hevc`: found by making a decoder of each); the daemon
+(carbonian-screend, `screen/enc.h` in the shell repo) holds its encoders behind one interface (`struct enc_ops`: name, the codec it makes, create, encode, destroy),
+tries them in order (`encoder auto|nvenc|v4l2` in screen.conf), keeps the first that opens and whose codec the app decodes, and says `codec h264` before the
+picture. An app that does not say decodes H.264. HEVC is in the protocol and the app's decoder; no backend makes it yet (NVENC could, on cards that have it).
+
+## On a Pi (the Pi 2 is the floor)
+
+Today the daemon builds there (it needs wayland-client and libusb, no NVIDIA headers) but has no encoder: `screen/enc_v4l2.c` is a stub that says why. The Pi
+session does it: the VideoCore's H.264 encoder through V4L2 (`/dev/video11`, bcm2835-codec; the stub's comment lists what it has to do), tested with
+`shell/tests/fake-screen-app.py` over TCP (`carbonian-screend --host 127.0.0.1`, no phone needed; `tests/run.sh screend`) and under qemu-user if the real
+device is not at hand; then with a phone on the Pi's USB 2 port (the AOA transport is the same). What to measure there: the cost of the capture, of the
+conversion to the encoder's pixel format and of the encode, at 1280x720 and 30 frames/s (screen.conf `fps 30`; the virtual screen's size is the device's
+window: `screens.conf` scale or a smaller `size` is the lever). The principle is the Pi's: if it is not smooth on a Cortex-A7 it is not done.
+
 ## Open
 
 - The encoder on a machine without NVIDIA: VAAPI through the factory's ffmpeg without X11 (the fallback of the headset) or a Rust encoder later.

@@ -18,6 +18,10 @@ pub struct Shared {
     pub vid_h: AtomicI32,
     /// 0 contain (the whole picture, bars if the shapes differ), 1 cover (fills, cuts), 2 stretch.
     pub fit: AtomicI32,
+    /// The codec the Dell says it sends (`codec NAME`): 0 h264, 1 hevc.
+    pub codec: AtomicI32,
+    /// What this device decodes, found once: `h264,hevc`.
+    pub codecs: OnceLock<String>,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -51,6 +55,8 @@ pub fn init(data_path: String) -> &'static Shared {
         vid_w: AtomicI32::new(0),
         vid_h: AtomicI32::new(0),
         fit: AtomicI32::new(0),
+        codec: AtomicI32::new(0),
+        codecs: OnceLock::new(),
     })
 }
 

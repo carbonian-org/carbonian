@@ -1,6 +1,7 @@
 //! The Dell talks to this app in lines, over either transport: TCP (the device listens: 7710 the picture, 7711 control and touch; for development) or
 //! the USB accessory (aoa.rs: one stream of channel frames, no network):
-//!   hello                  -> hello ID MODEL WxH DPI ORIENTATION   (the window's size now)
+//!   hello                  -> hello ID MODEL WxH DPI ORIENTATION codecs=h264,hevc   (the window's size now; what it decodes)
+//!   codec h264|hevc        what the picture will be (the Dell chose among the codecs above and its encoders)
 //!   size WxH               the picture's size (the next picture decodes that)
 //!   fit contain|cover|stretch
 //!   touch on|off           the touches come back on this connection: `t ACTION ID X Y` (down|move|up|cancel, 0..1 of the window)
@@ -24,13 +25,25 @@ pub fn handle_line(sh: &Shared, line: &str, touch: &dyn Fn() -> Option<Box<dyn W
     match t.as_slice() {
         [] => return (String::new(), false),
         ["hello"] => out.push_str(&format!(
-            "hello {} {} {}x{} 0 {}\n",
+            "hello {} {} {}x{} 0 {} codecs={}\n",
             sh.id,
             state::model(),
             ww,
             wh,
-            if ww >= wh { "landscape" } else { "portrait" }
+            if ww >= wh { "landscape" } else { "portrait" },
+            sh.codecs.get_or_init(crate::decoder::probe)
         )),
+        ["codec", v] => match *v {
+            "h264" => {
+                sh.codec.store(0, Ordering::Relaxed);
+                out.push_str("ok\n");
+            }
+            "hevc" => {
+                sh.codec.store(1, Ordering::Relaxed);
+                out.push_str("ok\n");
+            }
+            _ => out.push_str("error codec h264|hevc\n"),
+        },
         ["size", v] => match v.split_once('x').and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?))) {
             Some((a, b)) if a > 15 && b > 15 && a <= 8192 && b <= 8192 => {
                 sh.vid_w.store(a, Ordering::Relaxed);
