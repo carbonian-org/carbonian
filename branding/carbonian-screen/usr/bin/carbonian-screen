@@ -1,7 +1,7 @@
 #!/bin/sh
 # carbonian-screen: phones and tablets on a USB cable as more screens (man carbonian-screen).
 case ${1:-} in
-up) systemctl --user start carbonian-screen.service   # and carbonian-link.service with it && echo "carbonian-screen: up (carbonian-screen status)" ;;
+up) systemctl --user start carbonian-screen.service && echo "carbonian-screen: up (carbonian-screen status)" ;;   # the unit wants carbonian-link.service
 down) systemctl --user stop carbonian-screen.service && echo "carbonian-screen: down" ;;
 status)
 	systemctl --user is-active carbonian-screen.service
@@ -14,6 +14,9 @@ install)   # the packaged APK, by adb
 	[ -f "$apk" ] || { echo "carbonian-screen install: no packaged APK ($apk): the factory builds it with its release key" >&2; exit 1; }
 	command -v adb >/dev/null || { echo "carbonian-screen install: adb is needed (apt install adb; USB debugging on the device)" >&2; exit 1; }
 	echo "installing $apk" >&2
-	exec adb install -r "$apk" ;;
+	out=$(adb install -r "$apk" 2>&1); r=$?
+	echo "$out"
+	case $out in *UPDATE_INCOMPATIBLE*|*signatures*) echo "carbonian-screen install: the app on the device is signed with another key (a build from a checkout): remove it once, adb uninstall org.carbonian.screen, and install again" >&2 ;; esac
+	exit $r ;;
 *) echo "usage: carbonian-screen up|down|status|list|log|install" >&2; exit 2 ;;
 esac
