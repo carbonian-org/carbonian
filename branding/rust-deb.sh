@@ -91,6 +91,9 @@ TV=$(echo $T | tr 'a-z-' 'A-Z_')
 # the linker, and the C compiler of crates with C in them (cc-rs: mimalloc in skim)
 [ "$CROSS" = - ] || eval "export CARGO_TARGET_${TV}_LINKER=$CROSS-gcc CC_$(echo $T | tr - _)=$CROSS-gcc"
 FLAGS=$(rust_flags $A); [ -z "$FLAGS" ] || eval "export CARGO_TARGET_${TV}_RUSTFLAGS=\"\$FLAGS\""
+# a crate that finds a C library through pkg-config (carbonian-link's libusb1-sys) looks in the port's multiarch directory when
+# cross-compiling: the factory host carries the -dev packages of the ports' architectures (multiarch; host/packages.txt)
+[ "$CROSS" = - ] || export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_LIBDIR=/usr/lib/$CROSS/pkgconfig:/usr/share/pkgconfig
 W=$BUILD_ROOT/work-rust/$P; mkdir -p $W $BUILD_ROOT/logs
 LOG=$BUILD_ROOT/logs/rust-$P-$PORT.log
 NAMES=$(sed -n 's/^bin[[:space:]]\{1,\}//p' $D/$P/rust)
@@ -116,13 +119,18 @@ for NAME in $NAMES; do
 	(cd $SRC && eval "$cmd") >> $LOG 2>&1 || die "$P: the test failed for $PORT ($LOG)"
 done
 
-# the runtime dependencies, from the binaries themselves (the newest glibc any of them asks for)
+# the runtime dependencies, from the binaries themselves (the newest glibc any of them asks for). A library beyond libc and
+# libgcc is accepted when its package (dpkg -S on this host: the name is the same on every architecture) is one the control's
+# Depends names (carbonian-link: libusb-1.0-0, libudev1); any other stops the build
+named=" $(sed -n 's/^Depends:[[:space:]]*//p' $D/$P/DEBIAN/control | tr ',|' '\n\n' | sed 's/^[[:space:]]*//; s/[[:space:](].*//' | tr '\n' ' ') "
 glibc=; gcc=
 for NAME in $NAMES; do
 	BIN=$W/$T/$PROF/$NAME
 	for l in $(readelf -d $BIN | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
 		case $l in libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*|libgcc_s.so.*) ;;
-		*) die "$P: $BIN needs $l: add its package to rust-deb.sh's dependencies" ;; esac
+		*) lp=$(dpkg -S "*/$l" 2>/dev/null | head -1 | cut -d: -f1)
+		   case $named in *" ${lp:-?} "*) ;; *) die "$P: $BIN needs $l (${lp:-no package on this host}): name its package in DEBIAN/control's Depends" ;; esac ;;
+		esac
 	done
 	glibc=$( (echo $glibc; readelf -V $BIN | grep -o 'GLIBC_[0-9.]*[0-9]' | sed 's/GLIBC_//') | sort -uV | tail -1)
 	readelf -d $BIN | grep -q 'NEEDED.*\[libgcc_s' && gcc=yes

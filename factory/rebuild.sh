@@ -96,6 +96,11 @@ packages() {
 	section "packages (host/packages.txt)"
 	local want missing p
 	want=$(sed 's/#.*//' "$R/host/packages.txt" | tr -s ' \t' '\n' | grep -v '^$')
+	# a :<arch> package needs that foreign architecture (the ports' -dev libraries for the Rust programs)
+	for p in $(echo "$want" | sed -n 's/.*:\([a-z0-9]*\)$/\1/p' | sort -u); do
+		dpkg --print-foreign-architectures | grep -qx "$p" && continue
+		miss "foreign architecture $p"; fix "dpkg --add-architecture $p" sh -c "sudo dpkg --add-architecture $p && sudo apt-get update -q >/dev/null"
+	done
 	missing=$(for p in $want; do dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null | grep -q '^ii' || echo "$p"; done)
 	if [ -z "$missing" ]; then ok "$(echo $want | wc -w) packages installed"
 	else miss "packages: $(echo $missing)"

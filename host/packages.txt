@@ -56,3 +56,12 @@ shellcheck
 # the live ISO (live/build.sh)
 live-build
 xorriso
+
+# C libraries the Rust programs link (branding/rust-deb.sh, carbonian-link's libusb1-sys through pkg-config): the host's,
+# and the ports' through multiarch (rebuild.sh adds the architecture a :<arch> name needs)
+libusb-1.0-0-dev libudev-dev
+libusb-1.0-0-dev:armhf libudev-dev:armhf
+
+# Android apps of branding packages (branding/apk-build.sh; the debconf mirror question: factory/README.md)
+google-android-platform-34-installer google-android-build-tools-34.0.0-installer google-android-ndk-r27c-installer
+default-jdk-headless zip

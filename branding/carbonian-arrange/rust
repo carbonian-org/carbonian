@@ -1,5 +1,5 @@
 # carbonian-arrange is built from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust"): devtools/arrange, a Wayland window drawn in shared memory
 # (wayland-client's pure Rust backend: no libwayland link, no GPU).
 source devtools/arrange
-install devtools/arrange/man/carbonian-arrange.1 usr/share/man/man1/carbonian-arrange.1.gz 644
+install man/carbonian-arrange.1 usr/share/man/man1/carbonian-arrange.1.gz 644
 test {} --version

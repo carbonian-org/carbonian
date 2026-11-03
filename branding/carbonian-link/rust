@@ -5,7 +5,7 @@ source devtools/link
 profile release-unwind
 bin carbonian-linkd
 bin carbonian-device
-install devtools/link/carbonian-link.service usr/lib/systemd/user/carbonian-link.service 644
-install devtools/link/man/carbonian-linkd.1 usr/share/man/man1/carbonian-linkd.1.gz 644
-install devtools/link/man/carbonian-device.1 usr/share/man/man1/carbonian-device.1.gz 644
+install carbonian-link.service usr/lib/systemd/user/carbonian-link.service 644
+install man/carbonian-linkd.1 usr/share/man/man1/carbonian-linkd.1.gz 644
+install man/carbonian-device.1 usr/share/man/man1/carbonian-device.1.gz 644
 test {} --version
