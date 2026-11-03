@@ -368,11 +368,7 @@ fn display() -> Option<St> {
     let num = |key: &str| words.iter().find_map(|w| w.strip_prefix(key).and_then(|n| n.parse::<i64>().ok()));
     // the modes (extend, mirror, ...) are for the monitors: a phone or a tablet used as a screen (virtual) is counted apart and keeps its place in every mode
     let (total, virt) = (num("screens=").unwrap_or(1), num("virtual=").unwrap_or(0));
-    let devices = match virt {
-        0 => String::new(),
-        1 => " + 1 device".to_string(),
-        n => format!(" + {n} devices"),
-    };
+    let devices = if virt > 0 { format!(" +{virt}") } else { String::new() }; // devices on a cable, short: the tile is narrow
     if total - virt < 2 {
         return st(virt > 0, format!("one screen{devices}"));
     }
