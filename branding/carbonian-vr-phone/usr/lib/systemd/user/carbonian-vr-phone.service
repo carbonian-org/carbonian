@@ -1,0 +1,17 @@
+[Unit]
+Description=Carbonian's VR runtime with a phone as the headset (carbonian-vr-phone)
+Documentation=man:carbonian-vr-phone(1) man:vr-phone.conf(5)
+# started by carbonian-vr-phone up. A phone in a holder and a headset on the lease are two ways of being the headset: one runtime at a time
+Conflicts=carbonian-vr.service
+
+[Service]
+ExecStart=/usr/lib/carbonian/vr-phone/vr-phone-run
+# Monado: no terminal under systemd, it keeps running when the last app leaves. The head is the simulated HMD of Carbonian's Monado
+# following the phone's sensors (SIMULATED_PHONE), and the picture goes to the phone through the compositor's phone target (no window,
+# nothing presented: it runs on the NVIDIA GPU's graphics queue, and NVENC encodes it). The desktop slows while a session runs
+# (vr.conf desktop_rate): Monado runs this hook with on/off at the first session and the last.
+Environment=XRT_NO_STDIN=1 IPC_EXIT_ON_DISCONNECT=OFF SIMULATED_ENABLE=1 SIMULATED_PHONE=1 SIMULATED_ROTATE=0 XRT_COMPOSITOR_FORCE_PHONE=1
+Environment="XRT_SESSION_HOOK=carbonian-ctl vr"
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s

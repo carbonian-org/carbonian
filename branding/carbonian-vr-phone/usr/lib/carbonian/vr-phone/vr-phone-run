@@ -1,0 +1,56 @@
+#!/bin/sh
+# vr-phone-run: what carbonian-vr-phone.service executes: the XR runtime (vr.conf program, Monado) with the phone as the headset.
+# vr-phone.conf gives the GPU, the bitrate and the phone's address; the unit gives the rest (SIMULATED_PHONE, XRT_COMPOSITOR_FORCE_PHONE).
+set -e
+conf() {   # conf FILE-NAME KEY DEFAULT: the last "KEY value" line of /etc/carbonian/FILE, then of the user's
+	v=$3
+	for f in "/etc/carbonian/$1" "${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/$1"; do
+		[ -r "$f" ] || continue
+		w=$(sed -n "s/^[[:space:]]*$2[[:space:]][[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p" "$f" | tail -n 1)
+		[ -n "$w" ] && v=$w
+	done
+	printf '%s\n' "$v"
+}
+program=$(conf vr.conf program monado-service)
+command -v "${program%% *}" >/dev/null 2>&1 || { echo "carbonian-vr-phone: no runtime: $program (vr.conf program)" >&2; exit 1; }
+
+# the GPU the runtime renders on (a Vulkan device index): auto takes the NVIDIA one when there is one (NVENC lives there), else the runtime's choice
+gpu=$(conf vr-phone.conf gpu auto)
+index=''
+case $gpu in
+[0-9]*) index=$gpu ;;
+*)
+	if command -v vulkaninfo >/dev/null 2>&1; then
+		case $gpu in intel) pat=Intel ;; nvidia|auto) pat=NVIDIA ;; amd) pat='AMD|Radeon' ;; *) echo "carbonian-vr-phone: gpu $gpu: auto, intel, nvidia, amd or an index; auto then" >&2; pat=NVIDIA ;; esac
+		index=$(vulkaninfo --summary 2>/dev/null | awk -v pat="$pat" 'BEGIN {n=0} /deviceName/ {sub(/.*= /,""); if ($0 ~ pat) {print n; exit} n++}' | head -1)
+	elif [ "$gpu" != auto ]; then
+		echo "carbonian-vr-phone: gpu $gpu needs vulkaninfo (vulkan-tools); the runtime's choice then" >&2
+	fi ;;
+esac
+if [ -n "$index" ]; then
+	XRT_COMPOSITOR_FORCE_GPU_INDEX=$index; export XRT_COMPOSITOR_FORCE_GPU_INDEX
+fi
+# an NVIDIA GPU: the compositor's compute queue (family 2) cannot present, and the phone target presents nothing: compute off all the same
+nv=0
+case $gpu in nvidia) nv=1 ;; auto) [ -n "$index" ] && nv=1 ;; esac
+if [ $nv = 1 ]; then
+	XRT_COMPOSITOR_COMPUTE=0; export XRT_COMPOSITOR_COMPUTE
+fi
+
+# the encoder's bitrate: 25M, 800k or bits a second
+br=$(conf vr-phone.conf bitrate 25M)
+case $br in
+*[Mm]) n=${br%[Mm]}; XRT_PHONE_BITRATE=$((n * 1000000)) ;;
+*[Kk]) n=${br%[Kk]}; XRT_PHONE_BITRATE=$((n * 1000)) ;;
+[0-9]*) XRT_PHONE_BITRATE=$br ;;
+*) echo "carbonian-vr-phone: bitrate $br: 25M, 800k or bits a second; 25M then" >&2; XRT_PHONE_BITRATE=25000000 ;;
+esac
+export XRT_PHONE_BITRATE
+
+# the phone's address: auto is the USB tethering interface's neighbour
+host=$(conf vr-phone.conf host auto)
+if [ "$host" != auto ]; then
+	XRT_PHONE_HOST=$host; SIMULATED_PHONE_HOST=$host; export XRT_PHONE_HOST SIMULATED_PHONE_HOST
+fi
+
+exec $program

@@ -1,6 +1,24 @@
 #!/bin/sh
 # carbonian-vr-phone: a phone in a cardboard holder as a VR headset (man carbonian-vr-phone).
 lib=${CARBONIAN_VR_PHONE_LIB:-/usr/lib/carbonian/vr-phone}
+conf() {   # conf KEY DEFAULT: the last "KEY value" line of /etc/carbonian/vr-phone.conf, then of the user's
+	v=$2
+	for f in /etc/carbonian/vr-phone.conf "${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/vr-phone.conf"; do
+		[ -r "$f" ] || continue
+		w=$(sed -n "s/^[[:space:]]*$1[[:space:]][[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p" "$f" | tail -n 1)
+		[ -n "$w" ] && v=$w
+	done
+	printf '%s\n' "$v"
+}
+phone_addr() {   # the phone: the USB tethering interface's neighbour
+	for d in /sys/class/net/*; do
+		case $(basename "$(readlink "$d/device/driver" 2>/dev/null)") in rndis_host|cdc_ncm|cdc_ether)
+			ip -4 neigh show dev "$(basename "$d")" 2>/dev/null | awk '$NF!="FAILED" && $NF!="INCOMPLETE" {print $1; exit}' ;;
+		esac
+	done | head -1
+}
+rt=${XDG_RUNTIME_DIR:-/tmp}
+rift_was=$rt/carbonian-vr-phone.rift-was-active
 case ${1:-} in
 get|set|save|apply|tune|recenter|latency) exec python3 "$lib/phone-ctl" "$@" ;;
 ctl) shift; exec python3 "$lib/phone-ctl" "$@" ;;
@@ -40,7 +58,7 @@ record)   # one eye (or both) from the compositor's stream, or the phone's own s
 	ctl=$dir/carbonian-vr-phone-record
 	raw=$dir/carbonian-vr-phone-rec-$$.h264
 	command -v ffmpeg >/dev/null || { echo "carbonian-vr-phone record: ffmpeg is needed" >&2; exit 1; }
-	pgrep -x monado-service >/dev/null || { echo "carbonian-vr-phone record: the VR runtime is not running (vr-sim run --phone)" >&2; exit 1; }
+	pgrep -x monado-service >/dev/null || { echo "carbonian-vr-phone record: the VR runtime is not running (carbonian-vr-phone up)" >&2; exit 1; }
 	mkdir -p "$(dirname "$out")"
 	trap 'rm -f "$ctl" "$raw"' EXIT INT TERM
 	echo "recording $secs s of the $eye eye..." >&2
@@ -60,13 +78,43 @@ record)   # one eye (or both) from the compositor's stream, or the phone's own s
 		ffmpeg -v error -y -framerate 60 -i "$raw" -c copy -movflags +faststart "$out"
 	fi || exit 1
 	echo "$out" ;;
+up)   # the runtime with the phone as the headset (a headset's runtime makes room), then the home
+	if systemctl --user -q is-active carbonian-vr.service 2>/dev/null; then : > "$rift_was"; fi
+	systemctl --user start carbonian-vr-phone.service || { echo "carbonian-vr-phone: the runtime did not start (journalctl --user -u carbonian-vr-phone)" >&2; exit 1; }
+	# its socket answers: the file alone proves nothing (a runtime that was killed leaves it behind)
+	python3 -c 'import socket, sys, time
+t = time.time() + 15
+while time.time() < t:
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(sys.argv[1]); s.close(); sys.exit(0)
+    except OSError:
+        s.close(); time.sleep(0.25)
+sys.exit(1)' "$rt/monado_comp_ipc" || { echo "carbonian-vr-phone: the runtime does not answer on its socket (journalctl --user -u carbonian-vr-phone)" >&2; exit 1; }
+	if [ "$(conf home on)" != off ]; then carbonian-ctl vr home on >/dev/null 2>&1 || echo "carbonian-vr-phone: the home did not open (carbonian-ctl vr home on)" >&2; fi
+	"$0" status ;;
+down)   # the home away, the runtime stopped, a headset's runtime back if it was running
+	carbonian-ctl vr home off >/dev/null 2>&1 || true
+	systemctl --user stop carbonian-vr-phone.service
+	if [ -e "$rift_was" ]; then rm -f "$rift_was"; systemctl --user start carbonian-vr.service; fi
+	echo "carbonian-vr-phone: stopped" ;;
 status)
+	echo "runtime: $(systemctl --user is-active carbonian-vr-phone.service 2>/dev/null || true) (carbonian-vr-phone.service)"
+	echo "home: $(cat "$rt/carbonian-vr-mode" 2>/dev/null || echo off)"
+	a=$(phone_addr)
+	if [ -n "$a" ]; then
+		if python3 -c 'import socket,sys; socket.create_connection((sys.argv[1], 7703), 1).close()' "$a" 2>/dev/null; then echo "app: answering on $a"; else echo "app: not open on $a (open Carbonian HMD on the phone)"; fi
+	else
+		echo "app: no phone on USB tethering"
+	fi
 	echo "USB network interface:"; for d in /sys/class/net/*; do
 		case $(basename "$(readlink "$d/device/driver" 2>/dev/null)") in rndis_host|cdc_ncm|cdc_ether) echo "  $(basename "$d") $(ip -br -4 addr show dev "$(basename "$d")" | awk '{print $3}')  phone: $(ip -4 neigh show dev "$(basename "$d")" | awk '{print $1; exit}')" ;; esac
 	done
 	command -v adb >/dev/null && { echo "adb:"; adb devices | sed 1d | sed 's/^/  /'; } ;;
 *) cat <<'H'
 carbonian-vr-phone COMMAND
+  up                   start the runtime with the phone as the headset (carbonian-vr-phone.service) and open the VR home
+  down                 close the home, stop the runtime (a headset's runtime comes back if it was running)
   install [APP]        build the Android app on this machine and install it on the phone (adb, USB debugging);
                        APP is hmd-native (Rust, NDK; the default), hmd (Java) or xfer (the transfer test)
   build [APP]          only build it (/var/tmp/phone-build/APP.apk)
@@ -80,7 +128,7 @@ carbonian-vr-phone COMMAND
   track                the head tracking as the Dell reads it (rate, gaps, angles)
   xfer                 the transfer test's server (the app xfer)
   encode | view        the encoder Monado starts, and a plain screen-to-phone stream
-The picture: XRT_COMPOSITOR_FORCE_PHONE=1 SIMULATED_PHONE=1 monado-service (devtools/vr/vr-sim run --phone).
+Open Carbonian HMD on the phone (USB tethering on). Settings: vr-phone.conf; vr-sim (devtools/vr) is the development and measuring tool.
 H
 	[ -z "${1:-}" ] || exit 2 ;;
 esac

@@ -18,6 +18,14 @@ and open the app, \fBCarbonian HMD\fR. The Dell finds the phone as that interfac
 Ports on the phone: 7701 head tracking, 7702 picture, 7703 settings.
 .SH COMMANDS
 .TP
+.B up
+Starts \fBcarbonian\-vr\-phone.service\fR (the user unit: the XR runtime of \fIvr.conf\fR with the phone as the headset, on the GPU and at the bitrate of
+\fIvr\-phone.conf\fR; a headset's \fBcarbonian\-vr.service\fR, if running, makes room and is remembered) and opens the VR home
+(\fBcarbonian\-ctl vr home on\fR; not with \fBhome off\fR). Then the app on the phone connects by itself.
+.TP
+.B down
+Closes the home, stops the unit, and starts \fBcarbonian\-vr.service\fR again if it was running before \fBup\fR.
+.TP
 .BR install " [" hmd\-native | hmd | xfer ]
 Build the Android app on this machine and install it (adb, USB debugging on). \fBhmd\-native\fR (the default) is Rust
 against the NDK only, a NativeActivity with no Java and no crates: it needs rustup's \fBaarch64\-linux\-android\fR target and
@@ -28,7 +36,7 @@ google\-android\-platform\-34\-installer and google\-android\-build\-tools\-34.0
 Only build it: /var/tmp/phone-build/APP.apk. \fBxfer\fR is the transfer test (throughput and latency).
 .TP
 .B status
-The USB network interface, the phone's address and adb's devices.
+The runtime's unit, the home, whether the app answers on the phone, the USB network interface, the phone's address and adb's devices.
 .TP
 .B tune
 The lens, centring and picture with the keyboard, live: up and down pick, left and right change (shift: ten times),

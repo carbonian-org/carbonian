@@ -266,6 +266,11 @@ An Android phone in a cardboard holder is a head-mounted display for the Home, n
   and is no better. The video's age on the display, counted from the end of its encoding on the Dell: 96 -> **50.9 ms** (p99 63). At 120 Hz
   the display part would halve; the phone chose 60 Hz (its refresh setting). The age of the video saws up and down by one vsync (the video's
   60 Hz and the display's drift apart): no growth.
+- **Packaged (03/11)**: `carbonian-vr-phone up|down|status`. The phone is a kind of headset of carbonian-vr: the user unit `carbonian-vr-phone.service`
+  (Conflicts=carbonian-vr.service; the runtime of vr.conf `program` through `vr-phone-run`, which reads vr-phone.conf: `gpu`, `bitrate`, `host`, `home`) and
+  the packaged Monado, no environment typed and no local build; `up` waits until the runtime's socket answers (a file left by a killed runtime proves
+  nothing), opens the home, and `down` gives a headset's runtime back if it was running. `devtools/vr/vr-sim` stays as the development and
+  measuring tool (local Monado builds, runs with a duration and a summary). Tried 03/11 on the Dell with the factory's Monado 0440765cf.
 - **Recording (03/11)**: `carbonian-vr-phone record --eye left|right|both [SECONDS] [FILE]` on the Dell: Monado's phone target taps its encoded stream
   while a control file names a target (comp_window_phone.c), and one eye is cut out with ffmpeg: 1200x1080, 60 frames/s, no lens distortion, no
   phone needed (`both` is a remux); `--screen` records the phone's own screen instead (adb screenrecord, distortion and timewarp included).

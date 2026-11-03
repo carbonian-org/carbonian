@@ -5,6 +5,21 @@ vr-phone.conf \- the phone HMD's lens and picture
 One \fIkey value\fR per line, # for comments, in \fI/etc/carbonian/vr-phone.conf\fR and
 \fI~/.config/carbonian/vr-phone.conf\fR (the user's wins key by key). \fBcarbonian-vr-phone apply\fR sends it to the
 phone's app, which keeps it. Every setting can also be changed live (\fBcarbonian-vr-phone tune\fR).
+.SS How the runtime starts
+Read by \fBcarbonian\-vr\-phone up\fR when it starts the runtime.
+.TP
+.B home on
+Open the VR home with \fBup\fR; \fBoff\fR leaves it to \fBcarbonian\-ctl vr home on\fR.
+.TP
+.B gpu auto
+The GPU the runtime renders on: \fBauto\fR (the NVIDIA one when there is one: NVENC, which encodes the picture, lives there),
+\fBintel\fR, \fBnvidia\fR, \fBamd\fR or a Vulkan device index. Needs \fBvulkaninfo\fR (vulkan\-tools) to find it by name.
+.TP
+.B bitrate 25M
+The encoder's bitrate to the phone: \fB25M\fR, \fB800k\fR or bits a second.
+.TP
+.B host auto
+The phone's address; \fBauto\fR is the neighbour of the USB tethering interface.
 .SS The lens
 .TP
 .B k1, k2
