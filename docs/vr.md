@@ -252,6 +252,11 @@ An Android phone in a cardboard holder is a head-mounted display for the Home, n
 - **Measured (02/11)**: on the HD 630 the compositor waits 36-49 ms for the GPU for 2400x1080 in stereo (15-20 frames/s); on the GTX
   60 frames/s, 1.5 ms of waiting, 3.6 ms to write the frame, GPU 18%, NVENC 12%, 20-28 Mbit/s. Tethering over a USB 2 cable: latency
   p50 0.26 ms (adb reverse 1.26 ms), 270-320 Mbit/s of throughput; over USB 3 (adb) 1.4-1.6 Gbit/s. Head tracking 493 Hz, no losses.
+- **NVENC in the compositor (03/11)**: with ffnvcodec's headers at build time (libffmpeg-nvenc-dev, optional) the target calls NVENC itself (CUDA and
+  NVENC opened at run time): one unit per frame, so a frame's pose is paired with it exactly (the ffmpeg encoder paired by order and a stall left
+  it 611 ms behind for good). Measured with the S21+ (native app): 60 frames/s, 1.5 ms waiting for the GPU, 5.0 ms to encode and hand over each
+  frame (against ~41 ms through ffmpeg), 0 dropped on the phone, no ffmpeg process; a lost connection came back by itself in about a second.
+  ffmpeg stays only as the fallback encoder (Intel/AMD GPUs): the factory's build without X11 (7:7.1.5-0+deb13u1+carbonian1).
 - **Not done**: end-to-end latency (movement to pixels) measured; the app is Java with a GLSurfaceView (the next step is native: Rust with
   the NDK, to take the garbage collector and the extra buffer out of the path); the IPD and the FOV are fixed in the Monado driver; chromatic
   aberration; the packaged Monado does not carry the driver yet (the pin in packaging's build-monado.sh).
