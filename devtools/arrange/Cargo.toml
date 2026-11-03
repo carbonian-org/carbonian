@@ -1,0 +1,21 @@
+[package]
+name = "carbonian-arrange"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Arrange the screens by dragging them: a terminal tool that draws every screen as a rectangle and places it with carbonian-ctl display place"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+carbonian-sixel = { path = "../../notebook/sixel" }   # the pixel mode: the picture goes to the terminal as sixel
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace]
