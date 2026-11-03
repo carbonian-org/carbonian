@@ -2,6 +2,7 @@
 //! no crates): the Dell's picture (H.264 on :7710) decoded in hardware and shown over the whole window, the touches sent back on :7711.
 mod aoa;
 mod decoder;
+mod info;
 mod ffi;
 mod jni;
 mod net;

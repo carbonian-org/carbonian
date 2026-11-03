@@ -1,0 +1,27 @@
+[package]
+name = "carbonian-link"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Carbonian Link: carbonian-linkd, the daemon that owns the USB cable to Android devices (AOA), and carbonian-device, its command line"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "carbonian-linkd"
+path = "src/main.rs"
+
+[[bin]]
+name = "carbonian-device"
+path = "src/bin/device.rs"
+
+[dependencies]
+rusb = "0.9"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace]

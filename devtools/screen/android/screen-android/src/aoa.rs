@@ -327,7 +327,7 @@ fn worker(c: Ctx) {
                 continue;
             }
             state::log(&format!("accessory: open, fd {fd}"));
-            serve(sh, fd, &|| unsafe { !accessory(&j, usb).is_null() });
+            serve(sh, fd, &|| !accessory(&j, usb).is_null());
             close(fd);
             state::log("accessory: closed");
             asked = false;

@@ -1,6 +1,7 @@
 //! The Dell talks to this app in lines, over either transport: TCP (the device listens: 7710 the picture, 7711 control and touch; for development) or
 //! the USB accessory (aoa.rs: one stream of channel frames, no network):
-//!   hello                  -> hello ID MODEL WxH DPI ORIENTATION codecs=h264,hevc   (the window's size now; what it decodes)
+//!   hello                  -> hello ID MODEL WxH DPI ORIENTATION codecs=h264,hevc caps=screen,info   (the window's size now; what it decodes; what it can do)
+//!   info                   -> key value lines: manufacturer, model, android, abi, ram_mb, display, battery, one sensor and one camera per line
 //!   codec h264|hevc        what the picture will be (the Dell chose among the codecs above and its encoders)
 //!   size WxH               the picture's size (the next picture decodes that)
 //!   fit contain|cover|stretch
@@ -25,7 +26,7 @@ pub fn handle_line(sh: &Shared, line: &str, touch: &dyn Fn() -> Option<Box<dyn W
     match t.as_slice() {
         [] => return (String::new(), false),
         ["hello"] => out.push_str(&format!(
-            "hello {} {} {}x{} 0 {} codecs={}\n",
+            "hello {} {} {}x{} 0 {} codecs={} caps=screen,info\n",
             sh.id,
             state::model(),
             ww,
@@ -33,6 +34,7 @@ pub fn handle_line(sh: &Shared, line: &str, touch: &dyn Fn() -> Option<Box<dyn W
             if ww >= wh { "landscape" } else { "portrait" },
             sh.codecs.get_or_init(crate::decoder::probe)
         )),
+        ["info"] => out.push_str(&crate::info::lines(sh)),
         ["codec", v] => match *v {
             "h264" => {
                 sh.codec.store(0, Ordering::Relaxed);
