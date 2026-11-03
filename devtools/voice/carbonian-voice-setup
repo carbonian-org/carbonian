@@ -1,0 +1,85 @@
+#!/bin/sh
+# carbonian-voice-setup: what carbonian-voice(1) needs and its package does not carry yet, made in
+# ~/.cache/carbonian-voice (or $CARBONIAN_VOICE_HOME): whisper.cpp and llama.cpp built with Vulkan at pinned
+# commits, Piper in a venv, and the models checked against their sha256. Run again, it does only what is missing.
+#   carbonian-voice-setup [--check]     --check: say what is there and what is not, change nothing
+# Needs: the network (git, the Hugging Face downloads, pip), about 7 GB of disk, sudo for the build packages.
+set -eu
+
+HOME_V=${CARBONIAN_VOICE_HOME:-$HOME/.cache/carbonian-voice}
+WHISPER_COMMIT=482279b8a18855ba741d7b88c30fcb3874691f59
+LLAMA_COMMIT=29c720eaf72fcf8e4e61a56a88b994d92668261d
+PIPER_VERSION=1.8.0
+HF=https://huggingface.co
+# file  sha256  url
+MODELS="ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 $HF/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+Qwen3-8B-Q4_K_M.gguf d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785 $HF/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf
+pt_BR-faber-medium.onnx 858555e3a064209c57088fe6bd70c4c3dc54d03eaa00c45d5ecaf43a33f95aa7 $HF/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx
+pt_BR-faber-medium.onnx.json 7e694de195ae3fc36dd732c445eb04fb49b649854893cb5506b978f0d50a1d6f $HF/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json"
+APT="git cmake g++ glslc libvulkan-dev spirv-headers python3-venv curl"
+
+CHECK=false
+[ "${1:-}" = "--check" ] && CHECK=true
+missing=0
+say() { printf '%s\n' "$*"; }
+need() { say "  missing: $*"; missing=$((missing + 1)); }
+
+say "carbonian-voice-setup: $HOME_V"
+mkdir -p "$HOME_V/src" "$HOME_V/models"
+
+# the build packages
+absent=""
+for p in $APT; do dpkg-query -W -f '${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || absent="$absent $p"; done
+if [ -n "$absent" ]; then
+	# shellcheck disable=SC2086   # the list, a word per package
+	if $CHECK; then need "packages:$absent"; else say "packages:$absent"; sudo apt-get install -y $absent; fi
+fi
+
+# whisper.cpp and llama.cpp at their commits, built with Vulkan (the GPU without CUDA)
+build() {   # name repo commit target cmake-options...
+	name=$1 repo=$2 commit=$3 target=$4; shift 4
+	dir="$HOME_V/src/$name" bin="$HOME_V/src/$name/build/bin/$target"
+	if [ -x "$bin" ] && [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$commit" ]; then say "  $target: ok"; return; fi
+	if $CHECK; then need "$target ($name at ${commit%"${commit#????????}"})"; return; fi
+	say "$name at $commit"
+	if [ ! -d "$dir/.git" ]; then git clone -q "$repo" "$dir"; fi
+	git -C "$dir" fetch -q --depth 1 origin "$commit" 2>/dev/null || git -C "$dir" fetch -q origin
+	git -C "$dir" checkout -q "$commit"
+	cmake -S "$dir" -B "$dir/build" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release "$@" >"$HOME_V/$name-cmake.log"
+	cmake --build "$dir/build" -j "$(nproc)" --target "$target" >"$HOME_V/$name-build.log"
+	say "  $target: built"
+}
+build whisper.cpp https://github.com/ggml-org/whisper.cpp "$WHISPER_COMMIT" whisper-server -DWHISPER_BUILD_TESTS=OFF
+build llama.cpp https://github.com/ggml-org/llama.cpp "$LLAMA_COMMIT" llama-server -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF
+
+# Piper (pt-BR speech) in its own venv
+if [ -x "$HOME_V/venv/bin/piper" ]; then say "  piper: ok"
+elif $CHECK; then need "piper"
+else
+	say "piper $PIPER_VERSION"
+	python3 -m venv "$HOME_V/venv"
+	"$HOME_V/venv/bin/pip" install -q "piper-tts==$PIPER_VERSION"
+	say "  piper: installed"
+fi
+
+# the models, checked
+while read -r file sum url; do
+	f="$HOME_V/models/$file"
+	if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$sum" ]; then say "  $file: ok"; continue; fi
+	if $CHECK; then need "$file"; continue; fi
+	say "$file"
+	curl -fL --progress-bar -o "$f.part" "$url"
+	got=$(sha256sum "$f.part" | cut -d' ' -f1)
+	[ "$got" = "$sum" ] || { rm -f "$f.part"; say "  $file: sha256 $got, not $sum: removed"; exit 1; }
+	mv "$f.part" "$f"
+	say "  $file: ok"
+done <<MODELS_END
+$MODELS
+MODELS_END
+
+if $CHECK; then
+	if [ "$missing" -eq 0 ]; then say "all there"; exit 0; fi
+	say "run carbonian-voice-setup to make what is missing"
+	exit 1
+fi
+say "ready: carbonian-voice open (or systemctl --user enable --now carbonian-voice)"

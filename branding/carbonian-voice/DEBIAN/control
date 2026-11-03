@@ -1,9 +1,9 @@
 Package: carbonian-voice
-Version: 13.0+carbonian3
+Version: 13.0+carbonian4
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: carbonian-mcp (>= 13.0+carbonian3), pipewire-bin, tmux
-Recommends: carbonian-deck (>= 13.0+carbonian3)
+Recommends: carbonian-deck (>= 13.0+carbonian3), git, cmake, g++, glslc, libvulkan-dev, python3-venv, curl
 Section: utils
 Priority: optional
 Description: Carbonian's local voice core, in a small box
@@ -14,4 +14,5 @@ Description: Carbonian's local voice core, in a small box
  the answer, which Piper says. Everything stays on the machine. "carbonian-voice
  mute" makes the agent deaf for a meeting, shown on the Stream Deck.
  The servers (whisper-server, llama-server), Piper and the models are not part of
- this package yet: see /usr/share/doc/carbonian-voice/README.md.
+ this package yet: carbonian-voice-setup makes them in ~/.cache/carbonian-voice
+ (pinned commits, models checked by sha256; --check says what is missing).

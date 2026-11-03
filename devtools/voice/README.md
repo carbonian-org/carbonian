@@ -13,8 +13,9 @@ tool it called and the answer, which Piper also says.
   it holds with the box closed or restarted, and the Stream Deck's key 29 shows it (red while muted). For a
   meeting.
 - **Servers.** whisper-server (8092) and llama-server (8091) are started when they do not answer, and stopped
-  with the box; running ones are used as they are. Their builds and models live in `~/.cache/carbonian-voice`
-  (devtools/voice-lab/README.md: how to make them).
+  with the box; running ones are used as they are. Their builds and models live in `~/.cache/carbonian-voice`, made by
+  `carbonian-voice-setup` (whisper.cpp and llama.cpp with Vulkan at pinned commits, Piper in a venv, the models
+  checked by sha256; run again it does only what is missing; `--check` changes nothing).
 - **Its own mode by voice.** "Fica sempre ouvindo", "só quando eu apertar", "fica mudo": the tool voz_modo,
   answered by the core itself (the model took "deixar sempre ativo" for the screens' idle before it had one).
 - **A log.** `~/.cache/carbonian-voice/voice.log`: every event, and the level and state once a second.
