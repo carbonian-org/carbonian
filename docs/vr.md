@@ -279,6 +279,11 @@ An Android phone in a cardboard holder is a head-mounted display for the Home, n
   (`$BUILD_ROOT/carbonian/apk/carbonian-release.keystore` + `keystore.pass`); until it has them the package is built without the APK and says so
   (`APK_REQUIRED=1` makes that an error). Android only updates an app signed with the same key: the debug-signed app of the tests must be
   uninstalled once when the release one goes on. The Java apps (`hmd`, `xfer`) are in `devtools/vr/android-java`, not in the package.
+- **A flat view (03/11)**: `carbonian-vr-phone view flat|stereo`: one view over all 2400x1080 pixels of the phone, no lenses (the phone in the hand, its movement
+  still turns the view through the timewarp). The home takes only OpenXR's PRIMARY_STEREO, so the runtime keeps rendering two eyes, each the size of
+  the screen with the flat field of view (`flat_fov`, 90 deg), and the compositor target encodes the left one (Monado 'phone target: a flat view'); the
+  app's shader has a flat branch (`view`, `flatfov`). Costs twice the pixels (waiting for the GPU 1.5 -> 3.1 ms on the GTX, encode unchanged at 5.1 ms, 60 frames/s).
+  A real single view needs the home to take PRIMARY_MONO (main.rs asks for PRIMARY_STEREO in four places and loops over two eyes).
 - **Recording (03/11)**: `carbonian-vr-phone record --eye left|right|both [SECONDS] [FILE]` on the Dell: Monado's phone target taps its encoded stream
   while a control file names a target (comp_window_phone.c), and one eye is cut out with ffmpeg: 1200x1080, 60 frames/s, no lens distortion, no
   phone needed (`both` is a remux); `--screen` records the phone's own screen instead (adb screenrecord, distortion and timewarp included).

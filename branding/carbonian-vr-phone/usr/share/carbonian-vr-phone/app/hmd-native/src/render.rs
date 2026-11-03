@@ -16,10 +16,30 @@ const VS: &str = "attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0
 const FS: &str = "#extension GL_OES_EGL_image_external : require
 precision highp float;
 uniform samplerExternalOES tex; uniform mat3 rd; uniform vec2 res;
-uniform float k1, k2, fs, warp, lens, voff, aspect, bright, gamma, shiftx, shifty, lensl, lensr, voffl, voffr, rot, crop, maskr, soft, wrap;
+uniform float k1, k2, fs, warp, lens, voff, aspect, bright, gamma, shiftx, shifty, lensl, lensr, voffl, voffr, rot, crop, maskr, soft, wrap, view, flatfov;
 uniform vec4 fovL, fovR;
 void main() {
   vec2 fc = gl_FragCoord.xy;
+  if (view > 0.5) {
+    // one flat view over the whole screen: the Dell drew a single view of the whole picture (a field of view flatfov wide, the screen's shape)
+    float tr = tan(radians(flatfov * 0.5));
+    float tu = tr * 0.4516;
+    vec2 t = vec2(mix(-tr, tr, fc.x / res.x), mix(-tu, tu, fc.y / res.y));
+    vec3 d = vec3(t, -1.0);
+    vec3 df = warp > 0.5 ? rd * d : d;
+    if (df.z > -0.01) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    vec2 t2 = df.xy / -df.z;
+    float u = (t2.x + tr) / (2.0 * tr);
+    float v = (t2.y + tu) / (2.0 * tu);
+    if (wrap < 0.5) {
+      if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    } else if (wrap < 1.5) { u = clamp(u, 0.0, 1.0); v = clamp(v, 0.0, 1.0); }
+    else if (wrap < 2.5) { u = 1.0 - abs(1.0 - mod(u, 2.0)); v = 1.0 - abs(1.0 - mod(v, 2.0)); }
+    else { u = fract(u); v = fract(v); }
+    vec3 colf = texture2D(tex, vec2(u, 1.0 - v)).rgb * bright;
+    gl_FragColor = vec4(pow(colf, vec3(1.0 / gamma)), 1.0);
+    return;
+  }
   float eye = step(res.x * 0.5, fc.x);
   vec2 c = vec2(res.x * (0.5 + (eye < 0.5 ? -lens + lensl : lens + lensr) + shiftx), res.y * (0.5 + voff + shifty + (eye < 0.5 ? voffl : voffr)));
   vec2 vc = vec2(res.x * (eye < 0.5 ? 0.25 : 0.75), res.y * 0.5);
@@ -194,8 +214,8 @@ pub fn run(sh: &'static Shared, win: Win, stop: Arc<AtomicBool>) {
         glUseProgram(prog);
         let loc = |name: &CStr| glGetUniformLocation(prog, name.as_ptr());
         let (u_tex, u_rd, u_res, u_fovl, u_fovr) = (loc(c"tex"), loc(c"rd"), loc(c"res"), loc(c"fovL"), loc(c"fovR"));
-        let names: [&CStr; 20] = [c"k1", c"k2", c"fs", c"lens", c"voff", c"aspect", c"bright", c"gamma", c"warp", c"shiftx", c"shifty",
-            c"lensl", c"lensr", c"voffl", c"voffr", c"rot", c"crop", c"maskr", c"soft", c"wrap"];
+        let names: [&CStr; 22] = [c"k1", c"k2", c"fs", c"lens", c"voff", c"aspect", c"bright", c"gamma", c"warp", c"shiftx", c"shifty",
+            c"lensl", c"lensr", c"voffl", c"voffr", c"rot", c"crop", c"maskr", c"soft", c"wrap", c"view", c"flatfov"];
         let ulocs: Vec<i32> = names.iter().map(|n| loc(n)).collect();
 
         let mut tex = 0u32;

@@ -23,7 +23,7 @@ case ${1:-} in
 get|set|save|apply|tune|recenter|latency) exec python3 "$lib/phone-ctl" "$@" ;;
 ctl) shift; exec python3 "$lib/phone-ctl" "$@" ;;
 track) shift; exec python3 "$lib/phone-track" "$@" ;;
-view) shift; exec python3 "$lib/phone-view" "$@" ;;
+stream) shift; exec python3 "$lib/phone-view" "$@" ;;
 encode) shift; exec python3 "$lib/phone-encode" "$@" ;;
 xfer) shift; exec python3 "$lib/xfer-server" "$@" ;;
 install)   # the packaged APK by adb; --build makes it from the sources instead (the Android SDK and NDK, a Rust toolchain)
@@ -78,6 +78,8 @@ record)   # one eye (or both) from the compositor's stream, or the phone's own s
 	rm -f "$ctl"
 	sleep 1.5   # the compositor closes the file within 30 frames
 	[ -s "$raw" ] || { echo "carbonian-vr-phone record: nothing was recorded (this Monado has no recording tap, or no frames came)" >&2; exit 1; }
+	# a flat view is one picture over the whole frame: nothing to cut
+	if [ "$(conf view stereo)" = flat ]; then eye=both; echo "(the view is flat: the whole picture)" >&2; fi
 	case $eye in
 	left) vf="crop=iw/2:ih:0:0" ;;
 	right) vf="crop=iw/2:ih:iw/2:0" ;;
@@ -89,6 +91,18 @@ record)   # one eye (or both) from the compositor's stream, or the phone's own s
 		ffmpeg -v error -y -framerate 60 -i "$raw" -c copy -movflags +faststart "$out"
 	fi || exit 1
 	echo "$out" ;;
+view)   # the phone as a headset with lenses (stereo) or one flat view over the whole screen: the runtime renders one view or two, so it restarts
+	shift; want=${1:-toggle}; cur=$(conf view stereo)
+	case $want in
+	flat|stereo) ;;
+	toggle) if [ "$cur" = flat ]; then want=stereo; else want=flat; fi ;;
+	*) echo "carbonian-vr-phone view [flat|stereo|toggle]" >&2; exit 2 ;;
+	esac
+	f=${XDG_CONFIG_HOME:-$HOME/.config}/carbonian/vr-phone.conf
+	mkdir -p "$(dirname "$f")"; touch "$f"
+	if grep -q '^[[:space:]]*view[[:space:]]' "$f"; then sed -i "s/^[[:space:]]*view[[:space:]].*/view $want/" "$f"; else printf 'view %s\n' "$want" >> "$f"; fi
+	echo "view $want"
+	if systemctl --user -q is-active carbonian-vr-phone.service 2>/dev/null; then "$0" down >/dev/null && "$0" up; else echo "(takes effect with carbonian-vr-phone up)"; fi ;;
 up)   # the runtime with the phone as the headset (a headset's runtime makes room), then the home
 	if systemctl --user -q is-active carbonian-vr.service 2>/dev/null; then : > "$rift_was"; fi
 	systemctl --user start carbonian-vr-phone.service || { echo "carbonian-vr-phone: the runtime did not start (journalctl --user -u carbonian-vr-phone)" >&2; exit 1; }
@@ -102,6 +116,10 @@ while time.time() < t:
     except OSError:
         s.close(); time.sleep(0.25)
 sys.exit(1)' "$rt/monado_comp_ipc" || { echo "carbonian-vr-phone: the runtime does not answer on its socket (journalctl --user -u carbonian-vr-phone)" >&2; exit 1; }
+	# the app is told how the picture is drawn (it keeps the last): best effort, it may not be open yet
+	if [ "$(conf view stereo)" = flat ]; then fv=1; else fv=0; fi
+	ff=$(conf flat_fov 90deg); ff=${ff%deg}
+	python3 "$lib/phone-ctl" set view "$fv" flatfov "$ff" >/dev/null 2>&1 || true
 	if [ "$(conf home on)" != off ]; then carbonian-ctl vr home on >/dev/null 2>&1 || echo "carbonian-vr-phone: the home did not open (carbonian-ctl vr home on)" >&2; fi
 	"$0" status ;;
 down)   # the home away, the runtime stopped, a headset's runtime back if it was running
@@ -134,11 +152,12 @@ carbonian-vr-phone COMMAND
   latency [SECONDS]    measure the latency: clocks synchronised with the phone, the display's own presentation times
   record [--eye left|right|both] [SECONDS] [FILE]   one eye (or both) from the compositor's picture to an mp4 on this machine (default the
                        left, 30 s; ~/Videos/vr-phone-EYE-DATE.mp4); --screen: the phone's own screen instead (adb, at most 180 s)
+  view [flat|stereo]   the phone with lenses (stereo, two eyes) or one flat view over the whole screen; restarts the runtime
   recenter             the way the phone points now is straight ahead (no need to reopen the app)
   get | set KEY VALUE... | save | apply [FILE]    the same settings, one at a time (vr-phone.conf)
   track                the head tracking as the Dell reads it (rate, gaps, angles)
   xfer                 the transfer test's server (the app xfer)
-  encode | view        the encoder Monado starts, and a plain screen-to-phone stream
+  encode | stream      the encoder Monado starts (the fallback one, ffmpeg), and a plain screen-to-phone stream
 Open Carbonian HMD on the phone (USB tethering on). Settings: vr-phone.conf; vr-sim (devtools/vr) is the development and measuring tool.
 H
 	[ -z "${1:-}" ] || exit 2 ;;

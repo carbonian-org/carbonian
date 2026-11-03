@@ -27,6 +27,8 @@ Settings (the lens and the picture, as the app draws them):
     crop      cut this share off each eye's edges (an eye must not see the other's picture)
     maskr soft      a round mask round each eye: radius in half-heights (0: off), and how soft its edge is
     wrap      beyond the picture: 0 black, 1 stretch the edge, 2 mirror, 3 repeat
+    view      0: the two eyes with the lens's distortion; 1: one flat view over the whole screen (the runtime must render one view: carbonian-vr-phone view flat)
+    flatfov   the flat view's horizontal field of view, degrees (the runtime's: vr-phone.conf flat_fov)
 vr-phone.conf is `KEY VALUE` per line, # for comments.
 """
 import argparse
@@ -40,10 +42,10 @@ import tty
 
 DEFAULT = {'k1': 0.20, 'k2': 0.10, 'fs': 0.75, 'lens': 0.225, 'voff': 0.0, 'aspect': 1.0, 'bright': 1.0, 'gamma': 1.0, 'warp': 1.0,
            'shiftx': 0.0, 'shifty': 0.0, 'lensl': 0.0, 'lensr': 0.0, 'voffl': 0.0, 'voffr': 0.0, 'rot': 0.0,
-           'crop': 0.0, 'maskr': 0.0, 'soft': 0.1, 'wrap': 0.0}
+           'crop': 0.0, 'maskr': 0.0, 'soft': 0.1, 'wrap': 0.0, 'view': 0.0, 'flatfov': 90.0}
 STEP = {'k1': 0.01, 'k2': 0.01, 'fs': 0.01, 'lens': 0.005, 'voff': 0.005, 'aspect': 0.01, 'bright': 0.02, 'gamma': 0.02, 'warp': 1.0,
         'shiftx': 0.002, 'shifty': 0.002, 'lensl': 0.002, 'lensr': 0.002, 'voffl': 0.002, 'voffr': 0.002, 'rot': 0.1,
-        'crop': 0.005, 'maskr': 0.02, 'soft': 0.02, 'wrap': 1.0}
+        'crop': 0.005, 'maskr': 0.02, 'soft': 0.02, 'wrap': 1.0, 'view': 1.0, 'flatfov': 5.0}
 
 
 def find_phone():
@@ -80,6 +82,17 @@ class Phone:
             sys.exit('phone-ctl: %s' % ' '.join(r))
 
 
+def conf_pair(k, v):
+    """One vr-phone.conf line as the app's setting, or None for a key that is not the app's (gpu, bitrate, host, home: the runtime's)."""
+    if k == 'view':
+        return 'view', 1.0 if v == 'flat' else 0.0
+    if k == 'flat_fov':
+        return 'flatfov', float(v.rstrip('deg'))
+    if k in DEFAULT:
+        return k, float(v)
+    return None
+
+
 def read_conf(path=None):
     out = {}
     paths = [path] if path else ['/etc/carbonian/vr-phone.conf', os.path.expanduser('~/.config/carbonian/vr-phone.conf')]
@@ -88,7 +101,12 @@ def read_conf(path=None):
             for l in open(p):
                 l = l.split('#')[0].split()
                 if len(l) == 2:
-                    out[l[0]] = float(l[1])
+                    try:
+                        kv = conf_pair(l[0], l[1])
+                    except ValueError:
+                        kv = None
+                    if kv:
+                        out[kv[0]] = kv[1]
         except OSError:
             pass
     return out

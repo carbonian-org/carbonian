@@ -20,6 +20,13 @@ The encoder's bitrate to the phone: \fB25M\fR, \fB800k\fR or bits a second.
 .TP
 .B host auto
 The phone's address; \fBauto\fR is the neighbour of the USB tethering interface.
+.TP
+.B view stereo
+\fBstereo\fR: two eyes with the lens's distortion (a cardboard holder). \fBflat\fR: one view over the whole screen, no lenses: the runtime renders two eyes the size of the whole screen (the home knows no
+single view) with the flat field of view and the left one is sent, so twice the pixels are drawn (\fBcarbonian\-vr\-phone view flat\fR changes it and restarts the runtime).
+.TP
+.B flat_fov 90deg
+The flat view's horizontal field of view; the runtime (\fBSIMULATED_PHONE_FOV\fR) and the app both follow it (\fBup\fR tells the app, or \fBapply\fR).
 .SS The lens
 .TP
 .B k1, k2

@@ -53,4 +53,13 @@ if [ "$host" != auto ]; then
 	XRT_PHONE_HOST=$host; SIMULATED_PHONE_HOST=$host; export XRT_PHONE_HOST SIMULATED_PHONE_HOST
 fi
 
+# the picture: two eyes with the lens's distortion (stereo), or one flat view over the whole screen. The runtime still renders two eyes (the home knows
+# no other), each the size of the screen with the flat view's field of view, and the compositor target encodes the left one: the phone shows it over all
+# its pixels. (Needs a Monado with SIMULATED_PHONE_FLAT and XRT_PHONE_VIEW; one without them renders stereo as usual and the phone shows the left half stretched.)
+if [ "$(conf vr-phone.conf view stereo)" = flat ]; then
+	ff=$(conf vr-phone.conf flat_fov 90deg); ff=${ff%deg}
+	SIMULATED_PHONE_FLAT=1; SIMULATED_PHONE_FOV=$ff; XRT_PHONE_VIEW=flat
+	export SIMULATED_PHONE_FLAT SIMULATED_PHONE_FOV XRT_PHONE_VIEW
+fi
+
 exec $program

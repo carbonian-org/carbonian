@@ -63,6 +63,11 @@ runtime running with that Monado, not the phone. Default 30 seconds and \fI~/Vid
 \fB\-\-screen\fR records the phone's own screen instead, the lens's distortion and the timewarp included (Android's
 \fBscreenrecord\fR over adb: 2400x1080, 24 Mbit/s, at most 180 seconds).
 .TP
+.BR view " [" flat | stereo | toggle ]
+The phone as a headset with lenses (\fBstereo\fR: two eyes, the lens's distortion; a cardboard holder) or as \fBflat\fR: one view over the whole
+screen, no lenses, all 2400x1080 pixels for one picture (the phone in the hand, its movement still turns the view). The runtime renders one view or two,
+so this writes \fBview\fR in \fI~/.config/carbonian/vr\-phone.conf\fR and, if the runtime is up, restarts it (\fBdown\fR, \fBup\fR).
+.TP
 .B recenter
 The way the phone points now becomes straight ahead: the app drops its tracking connection, and the Dell's driver (which
 takes the yaw off at the first packet of a connection) reconnects and recentres. The home's panels are
@@ -74,7 +79,7 @@ The head tracking as the Dell reads it: rate, lost packets, angles.
 .B xfer
 The transfer test's server.
 .TP
-.BR encode ", " view
+.BR encode ", " stream
 The encoder Monado starts (\fBcarbonian-vr-phone-encode\fR), and a plain screen-to-phone stream.
 .SH FILES
 .I /etc/carbonian/vr-phone.conf
