@@ -53,7 +53,7 @@ pub fn run_lines(
     // One script per run: an install and a refresh may run at once.
     let path = dir.join(format!("script-{}-{}.txt", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     fs::write(&path, script).map_err(|e| format!("{}: {e}", path.display()))?;
-    let child = Command::new(&conf.steamcmd)
+    let child = command(conf)?
         .arg("+runscript")
         .arg(&path)
         .stdin(Stdio::null())
@@ -64,7 +64,7 @@ pub fn run_lines(
         Ok(c) => c,
         Err(e) => {
             let _ = fs::remove_file(&path);
-            return Err(format!("{}: {e} (apt install steamcmd)", conf.steamcmd.display()));
+            return Err(format!("SteamCMD: {e} (carbonian-games setup)"));
         }
     };
     started(child.id());
@@ -119,6 +119,30 @@ pub fn run_lines(
 }
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
+
+/// How SteamCMD runs: games.conf's `steamcmd` on the system, as given; else Valve's steamcmd.sh in the Steam
+/// Linux Runtime (a container with its own 32-bit libraries: the system needs no i386); else
+/// /usr/games/steamcmd (Debian's package).
+///
+/// # Errors
+/// None of them there: `carbonian-games setup` brings SteamCMD and the runtime.
+pub fn command(conf: &Conf) -> Result<Command, String> {
+    if let Some(p) = &conf.steamcmd {
+        return Ok(Command::new(p));
+    }
+    let run = conf.runtime_dir().join("run");
+    let sh = conf::steam_home().join("steamcmd/steamcmd.sh");
+    if run.is_file() && sh.is_file() {
+        let mut c = Command::new(run);
+        c.arg("--").arg(sh).current_dir(conf::steam_home());
+        return Ok(c);
+    }
+    let debian = std::path::Path::new("/usr/games/steamcmd");
+    if debian.is_file() {
+        return Ok(Command::new(debian));
+    }
+    Err("no SteamCMD (nor the runtime it runs in): carbonian-games setup".into())
+}
 
 /// Removes terminal escapes (`ESC [ ... letter`).
 #[must_use]

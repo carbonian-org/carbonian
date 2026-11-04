@@ -6,6 +6,7 @@
 mod conf;
 mod install;
 mod launch;
+mod setup;
 mod library;
 mod steamcmd;
 mod sys;
@@ -21,7 +22,9 @@ const USAGE: &str = "\
 usage: carbonian-games [COMMAND [ARGS]]
 
   (no command)       the screen: the games, what is installed, installing one
-  refresh            ask SteamCMD for the account's games (its cached login)
+  setup              fetch what is missing: SteamCMD and the runtime it runs in (Valve's downloads)
+  login [ACCOUNT]    log SteamCMD in, once (it asks for the password itself, and keeps the login)
+  refresh            ask SteamCMD for the account's games (its saved login)
   list [--all]       the native Linux games (--all: every game, with how it runs)
   info GAME          a game's details
   install GAME       download a game into the library folder (~/steamapps)
@@ -46,6 +49,12 @@ fn main() -> ExitCode {
             println!("carbonian-games {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Some("setup") => done(setup::setup(&conf())),
+        Some("login") => done(match &args[1..] {
+            [] => setup::login(&conf(), None),
+            [a] => setup::login(&conf(), Some(a)),
+            _ => Err("usage: login [ACCOUNT]".into()),
+        }),
         Some("refresh") => done(refresh()),
         Some("list") => done(list(&args[1..])),
         Some("install") => done(install_cmd(&args[1..])),

@@ -10,10 +10,10 @@ carbonian-games \- your game library: the games of your Steam account, without t
 .SH DESCRIPTION
 .B carbonian-games
 lists the games of your Steam account, installs them and runs them.
-.BR steamcmd ,
-Valve's tool, does the talking to Steam with the login it keeps from your first
-.B steamcmd +login
-by hand: this program never asks for, reads or keeps a password.
+SteamCMD, Valve's tool, does the talking to Steam, in the Steam Linux Runtime:
+a container with its own 32-bit libraries, so the system needs no i386 at all.
+SteamCMD asks for the password itself, once, and keeps the login:
+this program never sees it.
 Native Linux games for now.
 .PP
 With no command it opens its screen: the games, what is installed, and how far an
@@ -38,6 +38,18 @@ the native Linux games, or every game with how it would run (Proton: the Steam D
 .B q
 quit (twice while an install runs: it stops it; installing again resumes it)
 .SH COMMANDS
+.TP
+.B setup
+fetches what is missing, from Valve's public downloads, and touches nothing that is there:
+SteamCMD
+.RI ( ~/.local/share/Steam/steamcmd ,
+it updates itself from then on) and the Steam Linux Runtime 3.0 (sniper)
+.RI ( ~/steamapps/common/SteamLinuxRuntime_sniper ,
+its sha256 checked against Valve's list).
+.TP
+.BR login " [" \fIaccount\fP ]
+SteamCMD, in the runtime, logs in: it asks for the password and the Steam Guard code on
+the terminal itself, and keeps the login for every other command.
 .TP
 .B refresh
 asks SteamCMD for the account's games and keeps them in
@@ -86,11 +98,15 @@ see
 .I ~/steamapps
 the library folder (games.conf: library)
 .TP
+.I ~/.local/share/Steam
+SteamCMD's home: its binary and the login it keeps
+.TP
 .I ~/.cache/carbonian/games
 the account's games as SteamCMD gave them, the games' logs
 .SH EXAMPLES
 .nf
-steamcmd +login ACCOUNT +quit     # once, by hand: SteamCMD keeps the login
+carbonian-games setup             # once: SteamCMD and the runtime
+carbonian-games login ACCOUNT     # once: SteamCMD asks, and keeps the login
 carbonian-games                   # the screen
 carbonian-games install factorio
 carbonian-games run \-\-dry\-run factorio

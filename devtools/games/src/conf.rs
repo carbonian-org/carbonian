@@ -4,7 +4,9 @@
 //!   account NAME      the Steam account SteamCMD logs in as (default: the one SteamCMD remembers)
 //!   library DIR       where games go, in Steam's layout: DIR/common/<game>, DIR/appmanifest_<appid>.acf
 //!                     (default ~/steamapps)
-//!   steamcmd PATH     SteamCMD (default /usr/games/steamcmd)
+//!   steamcmd PATH     SteamCMD on the system, as given (default: none; SteamCMD runs in the runtime below,
+//!                     ~/.local/share/Steam/steamcmd/steamcmd.sh: the system needs no i386 libraries)
+//!   runtime DIR       the Steam Linux Runtime it runs in (default <library>/common/SteamLinuxRuntime_sniper)
 //!   window WxH        the size of the X screen a game marked x11 gets, a window (default: half the area of
 //!                     the shell's active monitor, each side x 0.707; no fullscreen for now: the shell's
 //!                     Alt+Tab cannot leave a fullscreen window yet)
@@ -25,7 +27,8 @@ pub const SYSTEM: &str = "/etc/carbonian/games.conf";
 pub struct Conf {
     pub account: Option<String>,
     pub library: PathBuf,
-    pub steamcmd: PathBuf,
+    pub steamcmd: Option<PathBuf>,
+    pub runtime: Option<PathBuf>,
     pub games: HashMap<u32, GameConf>,
     /// The X screen of an x11 game: a window this size (None: half the monitor's area).
     pub window: Option<(u32, u32)>,
@@ -45,6 +48,12 @@ fn home() -> PathBuf {
 
 fn xdg(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var).filter(|x| !x.is_empty()).map_or_else(|| home().join(fallback), PathBuf::from)
+}
+
+/// ~/.local/share/Steam: SteamCMD's own home (its binary, updated by itself, and the login it keeps).
+#[must_use]
+pub fn steam_home() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share").join("Steam")
 }
 
 /// ~/.cache/carbonian/games: what SteamCMD said last (the account's games), and its scripts.
@@ -71,7 +80,7 @@ fn expand(v: &str) -> PathBuf {
 
 impl Default for Conf {
     fn default() -> Conf {
-        Conf { account: None, library: home().join("steamapps"), steamcmd: PathBuf::from("/usr/games/steamcmd"), games: HashMap::new(), window: None }
+        Conf { account: None, library: home().join("steamapps"), steamcmd: None, runtime: None, games: HashMap::new(), window: None }
     }
 }
 
@@ -103,7 +112,8 @@ impl Conf {
                 }
                 ("account", _) => problems.push(bad("account: letters, digits and _ only")),
                 ("library", v) => self.library = expand(v),
-                ("steamcmd", v) => self.steamcmd = expand(v),
+                ("steamcmd", v) => self.steamcmd = Some(expand(v)),
+                ("runtime", v) => self.runtime = Some(expand(v)),
                 ("window", v) => match v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
                     Some((w, h)) if (320..=16384).contains(&w) && (200..=16384).contains(&h) => self.window = Some((w, h)),
                     _ => problems.push(bad("window: WxH, e.g. 1920x1080")),
@@ -132,13 +142,19 @@ impl Conf {
         }
     }
 
+    /// The Steam Linux Runtime SteamCMD runs in.
+    #[must_use]
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.runtime.clone().unwrap_or_else(|| self.library.join("common/SteamLinuxRuntime_sniper"))
+    }
+
     /// The account: games.conf's, else the one SteamCMD remembers (its config.vdf, after a `login` by hand).
     #[must_use]
     pub fn account(&self) -> Option<String> {
         if self.account.is_some() {
             return self.account.clone();
         }
-        let text = fs::read_to_string(home().join(".local/share/Steam/config/config.vdf")).ok()?;
+        let text = fs::read_to_string(steam_home().join("config/config.vdf")).ok()?;
         let doc = vdf::parse(&text).ok()?;
         let accounts = doc.path("InstallConfigStore/Software/Valve/Steam/Accounts")?;
         accounts.pairs().first().map(|(name, _)| name.clone())

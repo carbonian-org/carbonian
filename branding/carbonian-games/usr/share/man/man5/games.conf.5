@@ -24,8 +24,13 @@ where games go, in Steam's layout. Default:
 .IR ~/steamapps .
 .TP
 .BI steamcmd " path"
-SteamCMD. Default:
-.IR /usr/games/steamcmd .
+a SteamCMD on the system, run as given. Default: none: Valve's
+.I ~/.local/share/Steam/steamcmd/steamcmd.sh
+runs in the runtime below, and the system needs no i386 libraries.
+.TP
+.BI runtime " dir"
+the Steam Linux Runtime SteamCMD runs in. Default:
+.IR <library>/common/SteamLinuxRuntime_sniper .
 .TP
 .BI window " W" x H
 the window of a game marked
