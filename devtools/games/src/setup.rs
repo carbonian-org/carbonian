@@ -89,9 +89,39 @@ pub fn login(conf: &Conf, account: Option<&str>) -> Result<(), String> {
         return Err(format!("{account:?}: an account name is letters, digits and _"));
     }
     println!("SteamCMD asks for {account}'s password and Steam Guard code itself; carbonian-games never sees them.");
-    let st = steamcmd::command(conf)?
-        .args(["+login", &account, "+quit"])
-        .status()
-        .map_err(|e| format!("SteamCMD: {e}"))?;
+    let st = login_command(conf, &account)?.status().map_err(|e| format!("SteamCMD: {e}"))?;
     if st.success() { Ok(()) } else { Err(format!("SteamCMD ended with {st}")) }
+}
+
+/// SteamCMD logging `account` in. It runs in the Steam Linux Runtime, a container whose launcher (pressure-vessel) does not hand the terminal on unless it is
+/// asked to: SteamCMD's input was then not a terminal, it read the end of it at the `password:` prompt, and the login failed with "Invalid Password" before the
+/// user could type anything. `PRESSURE_VESSEL_TERMINAL=tty` makes the input a terminal. Only here: the other commands read SteamCMD's output through a pipe,
+/// which `tty` would take to the terminal.
+fn login_command(conf: &Conf, account: &str) -> Result<std::process::Command, String> {
+    let mut c = steamcmd::command(conf)?;
+    c.args(["+login", account, "+quit"]).env("PRESSURE_VESSEL_TERMINAL", "tty");
+    Ok(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn the_login_gets_a_terminal_in_the_runtime() {
+        let conf = Conf { steamcmd: Some("/bin/true".into()), ..Conf::default() };
+        let c = login_command(&conf, "someone").unwrap();
+        let env: Vec<_> = c.get_envs().collect();
+        assert!(env.contains(&(OsStr::new("PRESSURE_VESSEL_TERMINAL"), Some(OsStr::new("tty")))));
+        let args: Vec<_> = c.get_args().collect();
+        assert_eq!(args, ["+login", "someone", "+quit"]);
+    }
+
+    #[test]
+    fn other_commands_keep_their_output_in_a_pipe() {
+        let conf = Conf { steamcmd: Some("/bin/true".into()), ..Conf::default() };
+        let c = steamcmd::command(&conf).unwrap();
+        assert!(c.get_envs().all(|(k, _)| k != OsStr::new("PRESSURE_VESSEL_TERMINAL")));
+    }
 }

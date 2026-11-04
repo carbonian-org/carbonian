@@ -148,22 +148,45 @@ impl Conf {
         self.runtime.clone().unwrap_or_else(|| self.library.join("common/SteamLinuxRuntime_sniper"))
     }
 
-    /// The account: games.conf's, else the one SteamCMD remembers (its config.vdf, after a `login` by hand).
+    /// The account: games.conf's, else the one SteamCMD remembers (its config.vdf, after a `login`). SteamCMD keeps it in its own home, which depends on how it
+    /// runs: Steam's data directory (`~/.local/share/Steam`) outside the runtime, `~/Steam` inside the Steam Linux Runtime's container (where `carbonian-games login`
+    /// runs it), so both are looked at.
     #[must_use]
     pub fn account(&self) -> Option<String> {
         if self.account.is_some() {
             return self.account.clone();
         }
-        let text = fs::read_to_string(steam_home().join("config/config.vdf")).ok()?;
-        let doc = vdf::parse(&text).ok()?;
-        let accounts = doc.path("InstallConfigStore/Software/Valve/Steam/Accounts")?;
-        accounts.pairs().first().map(|(name, _)| name.clone())
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let homes = std::iter::once(steam_home()).chain(home.map(|h| h.join("Steam")));
+        homes.filter_map(|h| remembered_account(&h)).next()
     }
+}
+
+/// The first account in `home`'s config/config.vdf.
+fn remembered_account(home: &Path) -> Option<String> {
+    let text = fs::read_to_string(home.join("config/config.vdf")).ok()?;
+    let doc = vdf::parse(&text).ok()?;
+    let accounts = doc.path("InstallConfigStore/Software/Valve/Steam/Accounts")?;
+    accounts.pairs().first().map(|(name, _)| name.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_remembered_account_is_read_from_a_steam_home() {
+        let dir = std::env::temp_dir().join(format!("games-acct-{}", std::process::id()));
+        fs::create_dir_all(dir.join("config")).unwrap();
+        fs::write(
+            dir.join("config/config.vdf"),
+            "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"Accounts\"\n\t\t\t\t{\n\t\t\t\t\t\"someone_1\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"SteamID\"\t\t\"1\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+        assert_eq!(remembered_account(&dir).as_deref(), Some("someone_1"));
+        assert_eq!(remembered_account(&dir.join("nothing")), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn keys_and_problems() {
