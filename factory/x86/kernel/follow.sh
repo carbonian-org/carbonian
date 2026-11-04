@@ -69,7 +69,7 @@ bad=$(grep "invalid for" $K/olddefconfig.err | grep -v -E "invalid for (NETFILTE
 for o in FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER DEBUG_INFO_BTF MODULE_SIG_ALL; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o did not take"; exit 1; }; done
 grep -q "^CONFIG_PCMCIA=" .config && { echo "config: PCMCIA is still on"; exit 1; }
 grep -qx 'CONFIG_ANDROID_BINDER_DEVICES=""' .config || { echo "config: binder would make devices at boot"; exit 1; }
-for o in HYPERV ANDROID_BINDER_IPC ANDROID_BINDERFS IMA_ARCH_POLICY MODULE_SIG; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o is not y"; exit 1; }; done
+for o in HYPERV ANDROID_BINDER_IPC ANDROID_BINDERFS IMA_ARCH_POLICY MODULE_SIG SCHED_CLASS_EXT BPF_JIT; do grep -q "^CONFIG_$o=y" .config || { echo "config: $o is not y"; exit 1; }; done
 kv=$(make -s kernelversion); rel="$kv-carbonian"
 echo "building $rel ($want)"
 make -j"$(nproc)" bindeb-pkg LOCALVERSION=-carbonian KDEB_PKGVERSION="$want" INSTALL_MOD_STRIP=1 >/dev/null 2>$K/make.err || { tail -30 $K/make.err; exit 1; }

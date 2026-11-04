@@ -35,3 +35,7 @@ CONFIG_ANDROID_BINDERFS=y
 CONFIG_ANDROID_BINDER_DEVICES=""
 # Newer than Debian's 6.12 config, so olddefconfig leaves it off: Wine's and Proton's NT synchronisation.
 CONFIG_NTSYNC=m
+# sched_ext (the user, 03/11: a scheduler made for daily desktop use): the kernel can run a scheduler written in BPF
+# (scx_bpfland, carbonian-scx); with none loaded it is EEVDF as before, and a failing BPF scheduler falls back to EEVDF
+# by itself. Needs BTF (above) and the BPF JIT, which Debian's config has.
+CONFIG_SCHED_CLASS_EXT=y
