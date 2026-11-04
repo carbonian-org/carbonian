@@ -177,7 +177,7 @@ atomic commit EBUSY. The ways back, in shell/rescue.md: the consoles (tty2-6); c
 root service reading evdev directly (Ctrl+Alt+Backspace held or twice; VirtualBox's host key
 only taps, hence "twice"), which stops the compositor, never tmux, leaves the time in
 /run/carbonian-rescue/at so carbonian-session carries on in text instead of logging out, and switches
-to tty2; the "Carbonian (text, no graphics)" boot entry (nomodeset carbonian.text); SysRq.
+to tty2; the "Carbonian (text, no graphics: the GPU free for CUDA)" boot entry (nomodeset carbonian.text); SysRq.
 
 ## Panels are tmux sessions (2026-10-17)
 
