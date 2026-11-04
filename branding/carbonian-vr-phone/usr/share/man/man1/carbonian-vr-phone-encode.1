@@ -1,0 +1,88 @@
+.TH CARBONIAN-VR-PHONE-ENCODE 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-vr\-phone\-encode \- the fallback H.264 encoder (ffmpeg) that Monado's phone target sends frames to
+.SH SYNOPSIS
+.B carbonian\-vr\-phone\-encode
+.B \-\-size
+.I W\fBx\fIH
+.RB [ \-\-fps
+.IR N ]
+.RB [ \-\-host
+.IR ADDR ]
+.RB [ \-\-port
+.IR PORT ]
+.RB [ \-\-bitrate
+.IR RATE ]
+.RB [ \-\-codec
+.IR CODEC ]
+.SH DESCRIPTION
+When a phone is the headset
+.RB ( carbonian\-vr\-phone (1)),
+Monado's phone target (XRT_COMPOSITOR_FORCE_PHONE=1, Carbonian's Monado) renders the eyes without a window and
+encodes each frame with NVENC itself when it can.
+When it cannot (no NVIDIA GPU, or a Monado built without NVENC), it starts this program instead and hands it every
+frame; it is not meant to be run by hand.
+.PP
+Monado starts it with
+.B \-\-size
+and
+.BR \-\-fps ,
+then the words of XRT_PHONE_ARGS, and two pipes:
+on descriptor 3 a header for each frame
+.RB ( PHF1 ,
+the frame's id, its time, the head's pose at the display time, the width and the height), on the standard input
+the frame's RGBA pixels, which go straight to
+.BR ffmpeg (1)
+untouched.
+ffmpeg encodes H.264 with no B\-frames, at a constant bitrate (with NVENC) and a key frame every 2 seconds.
+Each encoded unit goes over TCP to the app on the phone with its frame's id, time and pose, so the phone can
+correct the picture for the head's movement since.
+.PP
+The phone is
+.IR ADDR ,
+or else the neighbour on the USB tethering interface (a network device driven by rndis_host, cdc_ncm or cdc_ether).
+While no phone is connected the frames are dropped; the connection is tried again every half second.
+Every 2 seconds it writes to standard error the frames per second in and out, the bitrate, and the time from the
+compositor to the socket.
+It ends when descriptor 3 closes or a header is wrong.
+.PP
+.B carbonian\-vr\-phone encode
+runs the same program.
+.SH OPTIONS
+.TP
+.BI \-\-size " W" x H
+The frame's size in pixels (required).
+.TP
+.BI \-\-fps " N"
+Frames per second (default 60).
+.TP
+.BI \-\-host " ADDR"
+The phone's address (default: found on the USB tethering interface).
+.TP
+.BI \-\-port " PORT"
+The app's port on the phone (default 7702).
+.TP
+.BI \-\-bitrate " RATE"
+The bitrate, in ffmpeg's words (default 25M).
+.TP
+.BI \-\-codec " CODEC"
+The ffmpeg encoder (default h264_nvenc; any other is run with the ultrafast preset and zerolatency tuning).
+.SH ENVIRONMENT
+Read by Monado, not by this program:
+.TP
+.B XRT_PHONE_ENCODER
+The encoder program Monado starts (default carbonian\-vr\-phone\-encode, from PATH).
+.TP
+.B XRT_PHONE_ARGS
+Arguments added after \fB\-\-size\fR and \fB\-\-fps\fR, split on blanks (for example
+.BR "\-\-host 192.168.87.220 \-\-bitrate 40M" ).
+.SH FILES
+.I /usr/lib/carbonian/vr\-phone/phone\-encode
+.RS
+The program (Python); this command runs it.
+.RE
+.SH SEE ALSO
+.BR carbonian\-vr\-phone (1),
+.BR vr\-phone.conf (5),
+.BR carbonian\-vr (1),
+.BR ffmpeg (1)

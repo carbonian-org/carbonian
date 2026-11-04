@@ -4,3 +4,5 @@ source devtools/vr-home
 bin carbonian-vr-home
 test {} --version
 profile release-unwind
+install man/carbonian-vr-home.1 usr/share/man/man1/carbonian-vr-home.1.gz 644
+install man/carbonian-view3d.1 usr/share/man/man1/carbonian-view3d.1.gz 644

@@ -1,0 +1,45 @@
+.TH CARBONIAN-WIDGET-ABOUT 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-widget\-about \- widget: a card about this computer, its versions, hardware, network and waiting updates
+.SH SYNOPSIS
+.B carbonian\-widget\-about
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The "carbonian" widget of the widgets screen
+.RB ( widgets.conf (5)).
+Beside a small crystal: the system's name, the Debian version and those of the packages carbonian\-shell and
+carbonian\-theme, the machine's model, the uptime and the number of packages installed.
+Under it: the processor, its threads and the memory; the NVIDIA graphics card and driver, when
+.B nvidia\-smi
+answers; the kernel; the first connected Wi\-Fi or Ethernet connection
+.RB ( nmcli )
+and the first address
+.RB ( "hostname \-I" );
+and whether updates wait.
+.PP
+The updates are those an upgrade would install
+.RB ( "apt\-get \-s upgrade \-\-with\-new\-pkgs" ,
+a simulation) and those
+.B apt list \-\-upgradable
+lists but the upgrade would hold back; they are asked at most every ten minutes.
+The card is drawn again every 30 seconds while the widgets are shown, and not at all while they are hidden.
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw one frame for the terminal's size and exit.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH FILES
+.I /sys/class/dmi/id/product_name
+or
+.I /proc/device\-tree/model
+(the model),
+.IR /proc/cpuinfo ,
+.IR /proc/meminfo ,
+.IR /proc/uptime ,
+.I /etc/debian_version
+.SH SEE ALSO
+.BR carbonian\-widget (7),
+.BR widgets.conf (5),
+.BR carbonian\-sync (8)

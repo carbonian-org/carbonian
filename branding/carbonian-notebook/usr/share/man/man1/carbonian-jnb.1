@@ -1,0 +1,92 @@
+.TH CARBONIAN-JNB 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-jnb \- run a Julia notebook cell by cell, with Makie figures in the palette shown as sixel
+.SH SYNOPSIS
+.B carbonian\-jnb
+.RB [ \-\-nav ]
+.RB [ \-\-code ]
+.RB [ \-\-figs ]
+.RB [ \-\-save ]
+.I NOTEBOOK.ipynb
+.br
+.B carbonian\-jnb \-\-setup
+.SH DESCRIPTION
+The Julia notebook runner, which
+.BR carbonian\-nb (1)
+calls for a notebook whose language is Julia.
+It runs the notebook's code cells in order with
+.BR julia ,
+one top\-level expression at a time, keeping each cell's text output and its Makie figures, and shows them in the
+terminal in order, the figures as sixel pictures.
+As in Jupyter only the value of a cell's last expression is shown, and not when it ends with
+.BR ; .
+An error in a cell is shown and the run goes on.
+A line on standard error tells which cell is running.
+.PP
+CairoMakie is loaded when a cell mentions Makie.
+A Makie figure shown is saved as a picture, and sent to the VR home too while it runs
+.RB ( carbonian\-vr\-figure (1)).
+Its theme is the palette's: the user's
+.I ~/.config/carbonian/makie.jl
+when there is one, else one made for the run.
+.PP
+Julia's project is the notebook's (a Project.toml in its folder or the one above), else the shared environment
+.BR @carbonian ,
+which
+.B \-\-setup
+makes.
+.PP
+The run happens in a temporary tree that links the project's folders but has an empty docs/, so what a notebook
+exports there is thrown away.
+Julia is not in Debian: install it from julialang.org or with juliaup.
+.SH OPTIONS
+.TP
+.B \-\-setup
+Add CairoMakie to the environment @carbonian and precompile it, then exit.
+.TP
+.B \-\-nav
+Open the result in
+.BR carbonian\-view (1),
+a page at a time, instead of printing it.
+.TP
+.B \-\-code
+Also show each cell's code.
+.TP
+.B \-\-figs
+Only the figures.
+.TP
+.B \-\-save
+Write the outputs back into the notebook file.
+.PP
+To show the output saved in a notebook without running it, use
+.BR "carbonian\-nb \-\-last" .
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_JULIA_PROJECT
+The Julia project to use instead.
+.TP
+.B CARBONIAN_PALETTE
+.B off
+loads no palette theme.
+.TP
+.B CARBONIAN_VR_FIGURES
+.B no
+keeps the figures out of the VR home.
+.TP
+.B CARBONIAN_KEEP_RUN
+Set: the run's temporary folder is kept, and its name printed.
+.SH FILES
+.I ~/.config/carbonian/makie.jl
+.RS
+The palette's Makie theme, made by
+.BR "/usr/lib/carbonian/notebook/carbonian_makie.py \-\-install" .
+.RE
+.I /usr/lib/carbonian/notebook/jnb
+.RS
+The runner; this command runs it.
+.RE
+.SH SEE ALSO
+.BR carbonian\-nb (1),
+.BR carbonian\-notebook (1),
+.BR carbonian\-vr\-figure (1),
+.BR carbonian\-view (1)

@@ -1,3 +1,4 @@
 # carbonian-pause-hidden is built from Rust by branding/rust-deb.sh, for every port (factory/README.md, "Rust")
 source devtools/pause-hidden
 test python3 test.py {}
+install man/carbonian-pause-hidden.1 usr/share/man/man1/carbonian-pause-hidden.1.gz 644

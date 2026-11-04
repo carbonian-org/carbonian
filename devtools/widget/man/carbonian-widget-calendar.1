@@ -1,0 +1,31 @@
+.TH CARBONIAN-WIDGET-CALENDAR 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-widget\-calendar \- widget: the month and the next 14 days of calcurse appointments and events
+.SH SYNOPSIS
+.B carbonian\-widget\-calendar
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The "calendar" widget of the widgets screen
+.RB ( widgets.conf (5)).
+The month in the locale's words, centred, weeks from Monday with their ISO week number: today in reverse video
+in the accent colour, the days with something planned in bold, the days of the months around it in grey.
+Under it, what comes in the next 14 days: the day (today, tomorrow, or the weekday and date), the time
+(or "all day") and the text, as many as fit the pane.
+.PP
+Appointments and events come from
+.B calcurse \-Q
+when
+.BR calcurse (1)
+is installed; without it, or with nothing planned, the widget says "nothing planned".
+It is drawn again every 30 seconds while the widgets are shown, and not at all while they are hidden.
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw one frame for the terminal's size and exit.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH SEE ALSO
+.BR carbonian\-widget (7),
+.BR widgets.conf (5),
+.BR calcurse (1)

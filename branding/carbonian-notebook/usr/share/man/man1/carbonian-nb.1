@@ -1,0 +1,85 @@
+.TH CARBONIAN-NB 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-nb \- run a Jupyter notebook (Python, R, Julia) in the terminal and show its outputs and sixel figures
+.SH SYNOPSIS
+.B carbonian\-nb
+.RB [ \-\-last | \-\-preview ]
+.RB [ \-\-nav ]
+.RB [ \-\-code ]
+.RB [ \-\-figs ]
+.RB [ \-\-save ]
+.I NOTEBOOK.ipynb
+.SH DESCRIPTION
+.B carbonian\-nb
+runs a notebook's code cells in order, cell by cell, and shows in the terminal what each printed and drew:
+the Markdown cells, a line
+.B In [n]
+with the first line of the cell, its text output and its figures (as sixel pictures).
+An error in a cell is shown and the run goes on, as in Jupyter.
+.PP
+The runner is chosen by the language the notebook names (its kernelspec's language, else its language_info's
+name, else the kernelspec's name, else Python):
+R (r, ir) is run by
+.BR rnb ,
+Julia by
+.B jnb
+.RB ( carbonian\-jnb (1)),
+Python by
+.BR pnb ,
+the helpers in
+.IR /usr/lib/carbonian/notebook .
+Any other language is refused.
+.PP
+.B carbonian\-notebook
+.I FILE.ipynb
+does the same; see
+.BR carbonian\-notebook (1)
+for what a run does and for the R and Julia set\-up.
+.SH OPTIONS
+.TP
+.BR \-\-last ", " \-\-preview
+Run nothing: show the output saved in the notebook file, its last run.
+.TP
+.B \-\-nav
+Open the result in
+.BR carbonian\-view (1),
+a page at a time with the arrows, instead of printing it.
+.TP
+.B \-\-code
+Also show each cell's code.
+.TP
+.B \-\-figs
+Only the figures: no text output, no cell titles, no Markdown cells.
+With
+.B \-\-nav
+the viewer gets just the pictures, a page each.
+.TP
+.B \-\-save
+Run the notebook and write the outputs back into the .ipynb file, as Jupyter's save does (the text, errors, the
+figures as image/png, the execution counts), atomically.
+A notebook that cannot be written, or whose folder cannot, is refused before the run; copy a packaged gallery first
+.RB ( "carbonian\-gallery \-\-copy" " " \fIDIR\fR).
+Not with
+.BR \-\-last .
+.SH EXIT STATUS
+1 when the notebook does not exist, cannot be saved into, or names a language with no runner; 2 for an unknown
+argument, no notebook, or
+.B \-\-save
+with
+.BR \-\-last ;
+otherwise the runner's or the viewer's status.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_KEEP_RUN
+With
+.BR \-\-last ,
+set: the temporary folder of the run is kept, and its name printed.
+.TP
+.B TMPDIR
+Where that folder is made (default
+.IR /tmp ).
+.SH SEE ALSO
+.BR carbonian\-notebook (1),
+.BR carbonian\-jnb (1),
+.BR carbonian\-view (1),
+.BR carbonian\-gallery (1)

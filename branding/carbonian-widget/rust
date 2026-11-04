@@ -9,3 +9,11 @@ bin carbonian-widget-todo
 bin carbonian-widget-weather
 bin carbonian-quick-settings
 test {} --version
+install man/carbonian-widget.7 usr/share/man/man7/carbonian-widget.7.gz 644
+install man/carbonian-quick-settings.1 usr/share/man/man1/carbonian-quick-settings.1.gz 644
+install man/carbonian-widget-about.1 usr/share/man/man1/carbonian-widget-about.1.gz 644
+install man/carbonian-widget-calendar.1 usr/share/man/man1/carbonian-widget-calendar.1.gz 644
+install man/carbonian-widget-glance.1 usr/share/man/man1/carbonian-widget-glance.1.gz 644
+install man/carbonian-widget-nowplaying.1 usr/share/man/man1/carbonian-widget-nowplaying.1.gz 644
+install man/carbonian-widget-todo.1 usr/share/man/man1/carbonian-widget-todo.1.gz 644
+install man/carbonian-widget-weather.1 usr/share/man/man1/carbonian-widget-weather.1.gz 644

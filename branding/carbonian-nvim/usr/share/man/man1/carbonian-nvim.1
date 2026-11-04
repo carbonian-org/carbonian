@@ -1,0 +1,101 @@
+.TH CARBONIAN-NVIM 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-nvim \- Neovim with Carbonian's configuration, in its own NVIM_APPNAME apart from ~/.config/nvim
+.SH SYNOPSIS
+.B carbonian\-nvim
+.RI [ NVIM\-ARGS ...]
+.br
+.B carbonian\-nvim \-\-make\-default
+.SH DESCRIPTION
+.B carbonian\-nvim
+runs
+.BR nvim (1)
+with NVIM_APPNAME set to
+.BR carbonian\-nvim ,
+so its configuration, data and state are kept apart from those of a plain
+.BR nvim :
+trying it changes nothing in
+.IR ~/.config/nvim .
+Its arguments go to nvim as they are.
+.PP
+On the first start it links
+.I ~/.config/carbonian\-nvim
+to the configuration in
+.IR /usr/share/carbonian/nvim ,
+seeds the state directory with the plugin versions Carbonian tested (lazy\-lock.json, when the package has one;
+.B :Lazy update
+moves them on from there), and lazy.nvim, cloned from GitHub, installs the plugins.
+Nothing checks for updates on its own.
+.PP
+The configuration: lazy.nvim, the built\-in LSP client (nvim\-lspconfig, Mason on demand), treesitter, blink.cmp,
+snacks.nvim (picker, explorer, terminal, dashboard), which\-key, conform, gitsigns, mini, GitHub Copilot when node
+is installed and Claude Code when the claude command is.
+The leader is Space, and which\-key shows the keys under it.
+The colour scheme is carbonian\-theme's
+.B carbonian
+(habamax without it), which follows the palette.
+.PP
+Notebooks: a .ipynb file opens as text in
+.B # %%
+cells through jupytext (python3\-jupytext) and saves back into the same file keeping its outputs.
+In tmux, cells run in a REPL pane: carbonian\-notebook's IPython for Python, R for R, julia for Julia, the figures
+as sixel pictures.
+The notebook keys are under Space n; ]] and [[ move between cells.
+.SH OPTIONS
+.TP
+.B \-\-make\-default
+Make Carbonian's configuration the user's own: link
+.I ~/.config/nvim
+to
+.I /usr/share/carbonian/nvim
+(so a plain
+.B nvim
+uses it), seed
+.I ~/.local/state/nvim
+with lazy\-lock.json, and exit.
+It refuses, with exit status 1, when
+.I ~/.config/nvim
+exists.
+.SH COMMANDS
+Inside Neovim:
+.TP
+.B :CarbonianDoctor
+What the setup finds on the machine and what is missing: git, rg and fd (needed); a C compiler, node, unzip,
+claude and lazygit (optional); whether Nerd Font icons are on.
+.TP
+.B :CarbonianLsp
+Install the default language servers and formatters with Mason: lua\-language\-server, bash\-language\-server,
+clangd, basedpyright, ruff, marksman, json\-lsp, yaml\-language\-server, stylua, shfmt.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_NERD_FONT
+.B 1
+turns the Nerd Font icons on, once the terminal's font has the glyphs.
+.TP
+.BR XDG_CONFIG_HOME ", " XDG_STATE_HOME
+Where the configuration link and the state are (default
+.I ~/.config
+and
+.IR ~/.local/state ).
+.SH FILES
+.I /usr/share/carbonian/nvim
+.RS
+The configuration (init.lua, lua/carbonian, lua/plugins).
+.RE
+.I ~/.config/carbonian\-nvim
+.RS
+A link to it, made on the first start.
+.RE
+.I ~/.local/state/carbonian\-nvim/lazy\-lock.json
+.RS
+The plugins' pinned versions.
+.RE
+.I ~/.local/share/carbonian\-nvim
+.RS
+The plugins and Mason's packages.
+.RE
+.SH SEE ALSO
+.BR nvim (1),
+.BR carbonian\-notebook (1),
+.BR carbonian\-palette (1),
+.BR carbonian (7)

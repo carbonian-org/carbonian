@@ -1,0 +1,49 @@
+.TH CARBONIAN-WIDGET-GLANCE 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-widget\-glance \- widget: battery, temperature, memory, disk, uptime and load at a glance
+.SH SYNOPSIS
+.B carbonian\-widget\-glance
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The "glance" widget of the widgets screen
+.RB ( widgets.conf (5)):
+a few lines with a bar each, no graphs.
+.TP
+.B battery
+The first battery's charge, whether it charges or discharges, and the time left when the battery reports its power.
+Yellow under 30%, red under 15%.
+A machine without a battery has no such line.
+.TP
+.B temp
+The temperature of the processor's thermal zone (a zone whose type names pkg, cpu or core, else the first).
+Yellow from 75\(deC, red from 85\(deC.
+.TP
+.B memory
+The memory used (total less available) and the total, in GiB.
+.TP
+.B disk
+The space used on / and its size, in GiB.
+.TP
+.B uptime
+The time since boot and the load average of the last minute.
+.PP
+It is drawn again every 5 seconds while the widgets are shown, and not at all while they are hidden.
+For graphs, see
+.BR carbonian\-sysmon (1).
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw one frame for the terminal's size and exit.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH FILES
+.IR /sys/class/power_supply/BAT* ,
+.IR /sys/class/thermal/thermal_zone* ,
+.IR /proc/meminfo ,
+.IR /proc/uptime ,
+.I /proc/loadavg
+.SH SEE ALSO
+.BR carbonian\-widget (7),
+.BR widgets.conf (5),
+.BR carbonian\-sysmon (1)

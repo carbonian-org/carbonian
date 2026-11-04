@@ -1,0 +1,78 @@
+.TH CARBONIAN-SIXEL 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-sixel \- encode RGB pixels or PPM files as sixel pictures, keeping the palette's flat colours exact
+.SH SYNOPSIS
+.B carbonian\-sixel \-\-rgb
+.I WIDTH\fBx\fIHEIGHT
+.RB [ \-\-colors
+.IR N ]
+.RB [ \-\-pin\-share
+.IR F ]
+.B <
+.I pixels
+.br
+.B carbonian\-sixel
+.RB [ \-\-colors
+.IR N ]
+.RB [ \-\-pin\-share
+.IR F ]
+.IR FILE.ppm ...
+.SH DESCRIPTION
+.B carbonian\-sixel
+turns a picture into a sixel picture for the terminal (foot, tmux) on standard output.
+The colours that cover a share of the picture of at least
+.I F
+are kept exactly, at most half the palette's entries, the most used first, so that a plot's background and the
+palette's colours stay the terminal's own; all others are reduced by median cut into the remaining entries, and
+every pixel takes its nearest entry.
+.PP
+It is the sixel core of the notebook's carbonian_sixel.py in Rust, with the same output byte for byte.
+carbonian_sixel.to_sixel() uses it when it is on PATH (or is
+.IR /usr/lib/carbonian/carbonian\-sixel )
+and falls back to its Python otherwise; the callers are the notebooks' figures (nbreport.py), the matplotlib
+backend and
+.BR carbonian\-view (1)
+for still pictures.
+.PP
+With
+.B \-\-rgb
+it reads
+.IR WIDTH " \(mu " HEIGHT " \(mu 3"
+bytes of RGB from standard input (the picture already decoded and fitted to the pane) and writes its sixel as
+it is.
+Otherwise it reads each binary PPM file (P6, maxval 255) and prints its sixel and a newline.
+.SH OPTIONS
+.TP
+.BI \-\-rgb " WIDTH" x HEIGHT
+Read raw RGB pixels of this size from standard input.
+.TP
+.BI \-\-colors " N"
+The number of colours, 2 to 256 (default CARBONIAN_MPLSIXEL_COLORS, else 256).
+.TP
+.BI \-\-pin\-share " F"
+The share of the pixels a colour must cover to be kept exactly (default 0.002).
+.TP
+.BR \-h ", " \-\-help
+The usage, and exit.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH EXIT STATUS
+0 on success; 2 on an error (an unknown option, a bad size, short input, a file that is not a binary PPM).
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_MPLSIXEL_COLORS
+The default number of colours.
+.TP
+.B CARBONIAN_SIXEL
+.B python
+makes carbonian_sixel.py keep its Python encoder instead of this one.
+.SH EXAMPLES
+.nf
+carbonian\-sixel \-\-colors 16 plot.ppm
+.fi
+.SH SEE ALSO
+.BR carbonian\-notebook (1),
+.BR carbonian\-view (1),
+.BR carbonian\-nb (1),
+.BR carbonian\-palette (1)

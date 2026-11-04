@@ -1,0 +1,77 @@
+.TH CARBONIAN-WIDGET-TODO 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-widget\-todo \- widget: the pending Taskwarrior tasks, to add, mark done and delete
+.SH SYNOPSIS
+.B carbonian\-widget\-todo
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The "todo" widget of the widgets screen
+.RB ( widgets.conf (5)):
+the pending tasks of
+.BR task (1),
+most urgent first, and how many there are.
+Each line has a mark (\fB!\fR for priority H, \(bu for a started task, \(ci otherwise), the description, and on the
+right the project, the tags and when it is due: overdue (red), today (yellow), tomorrow, or the weekday and date.
+The selected task is in reverse video in the accent colour.
+.PP
+The tasks are read again after a change, every 5 seconds without a key, and when the widgets are shown; nothing is
+read while they are hidden.
+.PP
+When the Taskwarrior configuration does not exist, it is created quietly the first time, with a line that includes
+.I /usr/share/taskwarrior/dark\-16.theme
+so that the palette decides the tasks' colours.
+.SH KEYS
+With the pane in focus:
+.TP
+.BR j ", " k ", Down, Up"
+Move the selection.
+.TP
+.BR space ", " x
+Mark the selected task done.
+.TP
+.B a
+Add a task: a line typed at the bottom in Taskwarrior's syntax (for example
+.BR "call Ana due:tomorrow +work" );
+Enter adds it, Escape drops it.
+.TP
+.B D
+Delete the selected task, after a \fBy\fR to confirm.
+.TP
+.B v
+Run
+.BR vit ,
+the full Taskwarrior interface, in the pane, when it is installed; the widget comes back when it exits.
+Without a VIT_DIR and without
+.IR ~/.vit ,
+VIT_DIR is set to
+.IR /etc/carbonian/vit .
+.TP
+.B r
+Read the tasks again.
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw one frame for the terminal's size and exit; no key is read.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH ENVIRONMENT
+.TP
+.B TASKRC
+The Taskwarrior configuration (default
+.IR ~/.taskrc ).
+.TP
+.B VIT_DIR
+Passed to
+.B vit
+as it is; see
+.B v
+above.
+.SH FILES
+.I ~/.taskrc
+.br
+.I /etc/carbonian/vit
+.SH SEE ALSO
+.BR carbonian\-widget (7),
+.BR widgets.conf (5),
+.BR task (1)

@@ -1,0 +1,134 @@
+.TH CARBONIAN-VR-HOME 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-vr\-home \- Carbonian's VR home: the shell's terminal, areas and windows as panels in an OpenXR headset
+.SH SYNOPSIS
+.B carbonian\-vr\-home
+.br
+.B carbonian\-vr\-home \-\-view
+.I FILE
+.br
+.B carbonian\-vr\-home \-\-version
+.SH DESCRIPTION
+.B carbonian\-vr\-home
+is not started by hand:
+.BR carbonian\-shell (1)
+starts it on
+.B carbonian\-ctl vr home on
+.RB ( carbonian\-ctl (1))
+and hands it a socket as CARBONIAN_VR_FD, over which it sends the terminal's picture, the other panels' pictures,
+and the commands of
+.BR "carbonian\-ctl vr home" .
+Without that socket it says so and goes on without the shell's pictures.
+.PP
+It opens an OpenXR session on the runtime that
+.BR carbonian\-vr (1)
+runs (the system's OpenXR loader, which honours XR_RUNTIME_JSON) and draws with Vulkan into layers the runtime
+composites:
+a floor in the palette's colours with a ruler, the terminal as a panel curved around the head (a cylinder
+layer where the runtime has one), the shell's areas (widgets, hot spot, monitor, quick settings) as panels on an
+arc, the controllers, the keyboard, figures, 3D models and videos.
+The shell keeps its seat: what is typed goes to the same tmux, seen on the monitor and in the headset.
+When another VR application takes the focus the home steps aside; when the shell goes, the home ends.
+.PP
+It is a process of its own so that a failure ends the home, never the desktop.
+.SH CONTROLLERS
+For the Touch controllers (the oculus/touch_controller interaction profile; on the khr/simple_controller profile
+only select, which holds, and menu, which recenters):
+.TP
+.B grip
+Holds the panel: it follows the hand, upright.
+While held, the stick pushes it away or brings it near (forward and back) and sizes it (sideways).
+.TP
+.B trigger
+Clicks where the ray meets a panel, and gives that panel the keyboard; on the keyboard it types the key pointed at.
+.TP
+.B stick
+Scrolls.
+.TP
+.B left menu
+Recenters the panels in front of the head.
+.TP
+.B right B
+Pointing at no panel: opens a VR terminal there, a panel of its own; a window started from it gets its own panel
+beside it.
+.TP
+.B right A
+Puts the panel pointed at away.
+.TP
+.B left X
+Brings every panel back.
+.TP
+.B a stick's click
+Brings the panel pointed at close (zoom); again, puts it back.
+.TP
+.B left Y
+Shows the keyboard (the shell draws it and types its keys).
+.PP
+The mouse can be taken into the space with Super+Esc or
+.B carbonian\-ctl vr home mouse
+(see
+.BR vr.conf (5),
+.BR mouse_start ).
+.SH OPTIONS
+.TP
+.BI \-\-view " FILE"
+Show a 3D file in a window on the desktop instead, as
+.BR carbonian\-view3d (1)
+does.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_VR_FD
+The socket inherited from
+.BR carbonian\-shell (1).
+.TP
+.B XR_RUNTIME_JSON
+The OpenXR runtime, for the loader (else its active_runtime.json).
+.TP
+.BR XDG_CONFIG_HOME ", " XDG_STATE_HOME ", " XDG_RUNTIME_DIR
+Where the files below are.
+.TP
+.B CARBONIAN_VR_HWDEC
+The video decoder, in mpv's names (for tests); by default the GPU's.
+.SH FILES
+.IR /etc/carbonian/vr\-home.conf ", " ~/.config/carbonian/vr\-home.conf
+.RS
+The settings
+.RB ( vr\-home.conf (5)),
+read again within a second of a change.
+.RE
+.IR /etc/carbonian/vr.conf ", " ~/.config/carbonian/vr.conf
+.RS
+Only
+.B eye_height
+is read there; the home writes it in the user's file when the floor is measured
+.RB ( "carbonian\-ctl vr home floor" ).
+.RE
+.I ~/.config/carbonian/vr\-scene.conf
+.RS
+The 3D models placed in the home, written as they move.
+.RE
+.I ~/.local/state/carbonian/vr\-home\-layout
+.RS
+Where the panels were, kept between sessions.
+.RE
+.I $XDG_RUNTIME_DIR/carbonian\-vr\-figures.sock
+.RS
+Where the notebook's figures come in
+.RB ( carbonian\-vr\-figure (1)).
+.RE
+.I /var/lib/carbonian/palette/palette
+.RS
+The palette's colours.
+.RE
+.SH SEE ALSO
+.BR vr\-home.conf (5),
+.BR vr.conf (5),
+.BR carbonian\-vr (1),
+.BR carbonian\-ctl (1),
+.BR carbonian\-shell (1),
+.BR carbonian\-view3d (1),
+.BR carbonian\-vr\-figure (1),
+.BR carbonian\-vr\-phone (1)

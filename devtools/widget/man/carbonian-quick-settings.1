@@ -1,0 +1,185 @@
+.TH CARBONIAN-QUICK-SETTINGS 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-quick\-settings \- the quick settings panel's program: tiles, volume and brightness sliders, power actions
+.SH SYNOPSIS
+.B carbonian\-quick\-settings
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The program in the quick settings panel, which
+.BR carbonian\-quick (1)
+runs in its tmux session
+.B quick
+(through
+.IR /usr/lib/carbonian/quick\-settings )
+and the compositor shows over the right end of the status line (Super+A, Ctrl+Alt+A, a click on the system figures
+in the status line).
+It draws a grid of tiles, three to a row, the volume and brightness sliders, the battery, and the actions
+.BR more ,
+.BR "log out" ,
+.BR sleep ,
+.B restart
+and
+.BR "power off" .
+.PP
+Each tile asks the system through the usual tool and is drawn unavailable when that tool is missing or does not
+answer:
+.TP
+.B Wi\-Fi
+The radio and the connection
+.RB ( nmcli ,
+/sys/class/rfkill).
+Enter or a click opens the Wi\-Fi program (below); the right button or
+.B w
+turns the radio on or off.
+.TP
+.B Bluetooth
+.B bluetoothctl power
+on or off.
+.TP
+.B Airplane
+.B rfkill block all
+or
+.BR "unblock all" .
+.TP
+.B Power mode
+The next of balanced, performance and power\-saver that
+.B powerprofilesctl
+offers.
+.TP
+.B GPU
+Only on a machine with a second GPU (/dev/dri/other\-gpu): the next of auto, always and never, written to
+.I ~/.config/carbonian/dgpu
+(see
+.BR power.conf (5)).
+.TP
+.B Status bar
+tmux's status line at the top or the bottom; the choice is the file
+.IR ~/.config/carbonian/bar\-top .
+.TP
+.B Palette
+The next palette of
+.I /usr/share/carbonian/palettes
+and
+.IR /etc/carbonian/palettes ,
+set with
+.BR "carbonian\-palette set" .
+.TP
+.BR Screens ", " "Key hints" ", " Touchpad ", " Animations ", " Toasts ", " Silent ", " "Stay awake" ", " Scale ", " "Night light" ", " Filter ", " Style
+The compositor's settings, read on its control socket and changed with
+.BR carbonian\-ctl (1)
+.RB ( display ,
+.BR hints ,
+.BR touchpad ,
+.BR animations ,
+.BR toasts ,
+.BR dnd ,
+.BR idle ,
+.BR scale ,
+.BR night ,
+.BR filter ,
+.BR style ).
+.TP
+.B VR controllers
+Only while the VR home runs: the
+.B controllers
+line of
+.I ~/.config/carbonian/vr\-home.conf
+.RB ( vr\-home.conf (5))
+turned on or off.
+.PP
+The volume slider is
+.B wpctl
+on the default sink (Enter mutes or unmutes it), the brightness slider
+.B brightnessctl
+on the first backlight.
+.PP
+Some tiles have a terminal program of their own, run in this pane when it is installed, the panel back when it exits:
+Wi\-Fi
+.RB ( carbonian\-net (1),
+else nmtui\-connect or nmtui), Bluetooth (bluetuith, else bluetoothctl), Screens
+.RB ( carbonian\-arrange (1))
+and the volume (wiremix, pulsemixer or alsamixer).
+They run with CARBONIAN_PANEL=quick.
+.B more
+runs
+.BR carbonian\-tweaks (1)
+in the pane, then
+.BR "carbonian\-ctl style reload" .
+.PP
+.BR "log out" ,
+.BR sleep ,
+.B restart
+and
+.B power off
+act on the second press: the first arms them ("sure?").
+Log out runs /usr/lib/carbonian/carbonian\-logout and sleep carbonian\-suspend, apart from the panel (setsid);
+restart and power off are
+.B systemctl reboot
+and
+.BR "systemctl poweroff" .
+.PP
+The settings are read every 2 seconds while the panel is shown, and at once when it opens.
+While it is hidden the program sleeps until the compositor says the panel changed, and keys sent to it are dropped.
+/usr/sbin and /sbin are added to PATH, for rfkill.
+.SH KEYS
+.TP
+.RB "arrows, " h ", " j ", " k ", " l
+Move between the tiles, the sliders and the actions.
+.TP
+.RB "Enter, " space
+Act on the selection: toggle a tile or take its next value.
+.TP
+.RB Left ", " Right " on a slider"
+Change it by 5%.
+.TP
+.B o
+Open the selected tile's own program.
+.TP
+.B w
+On the Wi\-Fi tile: turn the radio on or off.
+.TP
+.RB q ", Escape"
+Close the panel
+.RB ( "carbonian\-quick toggle" ).
+.PP
+The mouse works too: a click acts, the right button opens a tile's own program (on Wi\-Fi it turns the radio on or
+off), a click on a slider sets it, the wheel moves the selected slider.
+.SH OPTIONS
+.TP
+.B \-\-once
+Read the settings, draw one frame for the terminal's size and exit; no key is read.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SHELL_SOCK
+The compositor's control socket (default
+.IR $XDG_RUNTIME_DIR/carbonian\-shell.sock ).
+.TP
+.B XDG_CONFIG_HOME
+Where
+.IR carbonian/dgpu ,
+.I carbonian/bar\-top
+and
+.I carbonian/vr\-home.conf
+are (default
+.IR ~/.config ).
+.SH FILES
+.I ~/.config/carbonian/dgpu
+.br
+.I ~/.config/carbonian/bar\-top
+.br
+.I ~/.config/carbonian/vr\-home.conf
+.br
+.IR /etc/carbonian/power.conf ", " ~/.config/carbonian/power.conf
+.br
+.I /etc/carbonian/palette
+.SH SEE ALSO
+.BR carbonian\-widget (7),
+.BR carbonian\-quick (1),
+.BR carbonian\-ctl (1),
+.BR carbonian\-palette (1),
+.BR carbonian\-tweaks (1),
+.BR power.conf (5),
+.BR vr\-home.conf (5)

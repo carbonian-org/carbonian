@@ -1,0 +1,152 @@
+.TH CARBONIAN-WIDGET 7 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-widget \- Carbonian's widget programs and quick settings panel: an overview
+.SH SYNOPSIS
+.B carbonian\-widget\-about
+.RB [ \-\-once ]
+.br
+.B carbonian\-widget\-calendar
+.RB [ \-\-once ]
+.br
+.B carbonian\-widget\-glance
+.RB [ \-\-once ]
+.br
+.B carbonian\-widget\-nowplaying
+.RB [ \-\-once ]
+.br
+.B carbonian\-widget\-todo
+.RB [ \-\-once ]
+.br
+.B carbonian\-widget\-weather
+.RB [ \-\-once ]
+.br
+.B carbonian\-quick\-settings
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The package
+.B carbonian\-widget
+holds the programs that run in the panes of the widgets screen
+.RB ( carbonian\-widgets (1),
+laid out by
+.BR widgets.conf (5))
+and the quick settings panel
+.RB ( carbonian\-quick (1)).
+Each is a small binary of its own, not one multi\-call binary: each is updated, named in
+.BR ps (1)
+and
+.BR pgrep (1),
+and fails on its own.
+They share one library.
+.PP
+Each draws in its terminal pane with the terminal's 16 ANSI colours, so the palette
+.RB ( carbonian\-palette (1))
+decides them.
+A frame is written line by line, only the lines that changed, in one synchronized update;
+a change of the pane's size (SIGWINCH) draws it whole again.
+.PP
+While their panel is hidden they sleep with no timer: they keep the compositor's
+.B watch
+connection open
+.RB ( carbonian\-ctl (1))
+and wake when the panel is shown again.
+With a shell older than
+.B watch
+they ask its
+.B state
+once a second while hidden; with no answer at all the panel counts as shown.
+The widgets watch the panel
+.BR widgets ,
+the quick settings the panel
+.BR quick .
+.SH THE PROGRAMS
+.TP
+.B carbonian\-widget\-about
+A card about this computer: the system's versions, the model, the chip, the graphics, the kernel, the network, and
+the updates that wait.
+.TP
+.B carbonian\-widget\-calendar
+The month with today lit and the days with something planned in bold, then what comes in the next 14 days, from
+.BR calcurse (1).
+.TP
+.B carbonian\-widget\-glance
+The battery, the temperature, the memory, the disk, the uptime and the load, in a few lines.
+.TP
+.B carbonian\-widget\-nowplaying
+What an MPRIS player plays now, its progress, and keys to play, pause and skip.
+.TP
+.B carbonian\-widget\-todo
+The pending Taskwarrior tasks
+.RB ( task (1)),
+with keys to add, mark done and delete them.
+.TP
+.B carbonian\-widget\-weather
+The weather from wttr.in for a place the user sets.
+.TP
+.B carbonian\-quick\-settings
+The quick settings panel: tiles, the volume and brightness sliders, and the actions log out, sleep, restart and
+power off.
+.PP
+The paths /usr/lib/carbonian/widget\-about, widget\-calendar, widget\-glance, widget\-nowplaying, widget\-todo,
+widget\-weather and /usr/lib/carbonian/quick\-settings are shell scripts that start these programs, kept for the
+widgets.conf files that name them.
+.SH WIDGETS.CONF
+A widget is a line of
+.BR widgets.conf (5):
+its pane's name, its share of the column, and the command, for example
+.PP
+.nf
+calendar   34%    /usr/bin/carbonian\-widget\-calendar
+.fi
+.PP
+.BR carbonian\-widgets (1)
+starts it in its pane and starts it again if it exits.
+A widget exits when its pane is gone.
+.SH PROCESS NAMES
+Each program sets its name (PR_SET_NAME, which the kernel cuts to 15 bytes) to its own name without
+.BR carbonian\- :
+.BR widget\-about ,
+.BR widget\-calendar ,
+.BR widget\-glance ,
+.BR widget\-nowplaying ,
+.BR widget\-todo ,
+.BR widget\-weather ,
+.BR quick\-settings .
+This is the name
+.BR ps (1),
+.BR top (1)
+and
+.B pgrep \-x
+show; the full name would be cut to the same 15 bytes for every widget.
+.SH OPTIONS
+Each program takes the same options:
+.TP
+.B \-\-once
+Draw one frame for the terminal's size and exit (COLUMNS and LINES when standard output is not a terminal).
+The panel's state is not asked and no key is read.
+.TP
+.B \-\-version
+Print the program's name and version, and exit.
+.PP
+Any other argument is an error: the usage is printed and the exit status is 2.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SHELL_SOCK
+The compositor's control socket (default
+.IR $XDG_RUNTIME_DIR/carbonian\-shell.sock ).
+.TP
+.BR COLUMNS ", " LINES
+The size drawn for when standard output is not a terminal.
+.SH SEE ALSO
+.BR carbonian\-widget\-about (1),
+.BR carbonian\-widget\-calendar (1),
+.BR carbonian\-widget\-glance (1),
+.BR carbonian\-widget\-nowplaying (1),
+.BR carbonian\-widget\-todo (1),
+.BR carbonian\-widget\-weather (1),
+.BR carbonian\-quick\-settings (1),
+.BR widgets.conf (5),
+.BR carbonian\-widgets (1),
+.BR carbonian\-quick (1),
+.BR carbonian\-clock (1),
+.BR carbonian\-ctl (1),
+.BR carbonian (7)

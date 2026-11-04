@@ -1,0 +1,75 @@
+.TH CARBONIAN-VR-FIGURE 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-vr\-figure \- send a picture or a live 3D matplotlib figure to the VR home as a see\-through panel
+.SH SYNOPSIS
+.B carbonian\-vr\-figure
+.RB [ \-\-key
+.BR auto | none | \fI#rrggbb\fR ]
+.RB [ \-\-title
+.IR TEXT ]
+.IR FILE ...
+.br
+.B carbonian\-vr\-figure \-\-fig3d
+.I FILE.fig3d
+.br
+.B carbonian\-vr\-figure \-\-help
+.SH DESCRIPTION
+While the VR home runs
+.RB ( "carbonian\-ctl vr home on" ,
+.BR carbonian\-vr\-home (1))
+it listens on
+.IR $XDG_RUNTIME_DIR/carbonian\-vr\-figures.sock ;
+a figure sent there becomes a panel beside the others that shows through where the picture is clear, the plot
+floating.
+.PP
+Each
+.I FILE
+is a picture (from R, Julia, anything that Python's PIL reads); an opaque picture has its background made clear
+(see
+.BR \-\-key ),
+and a picture wider than 3200 pixels is halved.
+The panel's title is the file's name without its extension.
+.PP
+A 3D plot stays live: dragging it with the mouse turns it, the wheel zooms, the right button closes it.
+.B \-\-fig3d
+is the small process that keeps such a figure and draws each new view; the notebook's Python module
+carbonian_vrfig starts it (carbonian_mplsixel sends matplotlib figures this way).
+The same module's model(fig) and view3d(fig) show a 3D figure as an object in the home, or in a window on the
+desktop
+.RB ( carbonian\-view3d (1)).
+.SH OPTIONS
+.TP
+.BR \-\-key " " auto | none | \fI#rrggbb\fR
+The colour that becomes clear: \fBauto\fR (the default) the picture's corners when they agree, as a plot's
+background does; \fBnone\fR keeps the picture opaque.
+.TP
+.BI \-\-title " TEXT"
+The panel's title.
+.TP
+.BI \-\-fig3d " FILE.fig3d"
+Keep a 3D matplotlib figure (pickled) live in the home.
+.TP
+.BR \-h ", " \-\-help
+The usage, and exit.
+.SH EXIT STATUS
+1 when the VR home is not on; 0 otherwise.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_VR_FIGURES
+.B no
+keeps figures out of the home.
+.TP
+.B XDG_RUNTIME_DIR
+Where the home's socket is (default
+.IR /tmp ).
+.SH FILES
+.I /usr/lib/carbonian/notebook/carbonian_vrfig.py
+.RS
+The program (Python, with numpy, matplotlib and PIL); this command runs it.
+.RE
+.SH SEE ALSO
+.BR carbonian\-vr\-home (1),
+.BR carbonian\-notebook (1),
+.BR carbonian\-jnb (1),
+.BR carbonian\-view3d (1),
+.BR carbonian\-ctl (1)

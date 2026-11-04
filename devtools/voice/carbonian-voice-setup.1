@@ -1,0 +1,68 @@
+.TH CARBONIAN-VOICE-SETUP 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-voice\-setup \- build whisper.cpp, llama.cpp and Piper and download the models carbonian\-voice needs
+.SH SYNOPSIS
+.B carbonian\-voice\-setup
+.RB [ \-\-check ]
+.SH DESCRIPTION
+.B carbonian\-voice\-setup
+makes what
+.BR carbonian\-voice (1)
+needs and its package does not carry yet, in
+.I ~/.cache/carbonian\-voice
+(or
+.BR $CARBONIAN_VOICE_HOME ):
+.IP \(bu 2
+the build packages (git, cmake, g++, glslc, libvulkan\-dev, spirv\-headers, python3\-venv, curl), installed with
+.B sudo apt\-get install
+when they are missing;
+.IP \(bu
+whisper.cpp's whisper\-server and llama.cpp's llama\-server, cloned from GitHub at pinned commits and built with
+Vulkan (GGML_VULKAN);
+.IP \(bu
+Piper 1.8.0 (piper\-tts, the pt\-BR speech) in a Python venv of its own;
+.IP \(bu
+the models from Hugging Face, each checked against its sha256: Whisper large\-v3\-turbo (q5_0), Qwen3\-8B
+(Q4_K_M) and the pt_BR faber medium voice of Piper.
+.PP
+Run again, it does only what is missing: a server already built at its commit, the venv, and a model whose
+sha256 matches are left as they are.
+A download whose sha256 does not match is removed and the run stops.
+It needs the network, about 7 GB of disk, and sudo for the build packages.
+.PP
+When it is done,
+.B carbonian\-voice open
+(or
+.BR "systemctl \-\-user enable \-\-now carbonian\-voice" )
+starts the voice core.
+.SH OPTIONS
+.TP
+.B \-\-check
+Say what is there and what is missing; install, build and download nothing (the empty directories src and
+models are still made).
+.SH EXIT STATUS
+With
+.BR \-\-check :
+0 when everything is there, 1 when something is missing.
+Otherwise 0 when everything is ready, and not 0 when a step fails (a model's sha256 included).
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_VOICE_HOME
+Where everything is made (default
+.IR ~/.cache/carbonian\-voice ).
+.SH FILES
+.I ~/.cache/carbonian\-voice/src/whisper.cpp/build/bin/whisper\-server
+.br
+.I ~/.cache/carbonian\-voice/src/llama.cpp/build/bin/llama\-server
+.br
+.I ~/.cache/carbonian\-voice/venv/bin/piper
+.br
+.I ~/.cache/carbonian\-voice/models/
+.br
+.IR ~/.cache/carbonian\-voice/ * \-cmake.log ", " * \-build.log
+.RS
+The build logs.
+.RE
+.SH SEE ALSO
+.BR carbonian\-voice (1),
+.BR carbonian\-mcp (1)

@@ -1,0 +1,78 @@
+.TH CARBONIAN-VIEW3D 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-view3d \- show a 3D file (OBJ, STL, PLY) in a desktop window with the VR home's renderer
+.SH SYNOPSIS
+.B carbonian\-view3d
+.I FILE
+.br
+.B carbonian\-vr\-home \-\-view
+.I FILE
+.SH DESCRIPTION
+.B carbonian\-view3d
+opens a Wayland window (app id
+.BR carbonian\-view3d ,
+titled with the file's name) and draws
+.I FILE
+in it with the VR home's own solids, shaders, lights and textures, on the palette's background, through a Vulkan
+swapchain of its own.
+No headset and no XR runtime are needed.
+.PP
+It is the same binary as
+.BR carbonian\-vr\-home (1),
+another entry: called by the name carbonian\-view3d (a link to carbonian\-vr\-home), or given
+.BR \-\-view ,
+it shows the file instead of starting the home.
+.PP
+.I FILE
+is an OBJ (with its MTL's colours, and its textures: the
+.B vt
+coordinates and
+.B map_Kd
+images, PNG or JPEG), an STL or a PLY, told apart by the extension.
+A model of more than 4 million triangles is cut to the first 4 million.
+Python's carbonian_vrfig.view3d(fig) opens a matplotlib 3D figure this way
+.RB ( carbonian\-notebook (1)).
+.SH MOUSE AND KEYS
+.TP
+.B left button drag
+Turns the model round.
+.TP
+.BR "right button drag" ", " "Shift + left button drag"
+Moves it.
+.TP
+.B wheel
+Brings it nearer or farther.
+.TP
+.B a
+Spins it, or stops it.
+.TP
+.B r
+Puts the view back.
+.TP
+.B p
+Writes a picture of the window to
+.IR $XDG_RUNTIME_DIR/carbonian\-view3d.png .
+.TP
+.BR q ", Escape"
+Closes the window.
+.PP
+The keys are read by their place on the keyboard (evdev codes, no keymap): a, r, p and q of a QWERTY layout.
+.SH EXIT STATUS
+0 when the window is closed; 1 when the file cannot be read or has no triangles, or there is no Wayland display,
+no xdg\-shell, or Vulkan would not start; 2 without a
+.IR FILE .
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_VIEW3D_SHOT
+A file: the first frame is written there as PNG.
+.TP
+.B XDG_RUNTIME_DIR
+Where
+.B p
+writes its picture (else the temporary directory).
+.SH SEE ALSO
+.BR carbonian\-vr\-home (1),
+.BR carbonian\-vr (1),
+.BR carbonian\-ctl (1),
+.BR vr\-home.conf (5),
+.BR carbonian\-notebook (1)

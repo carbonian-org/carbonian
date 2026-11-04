@@ -1,0 +1,61 @@
+.TH CARBONIAN-PAUSE-HIDDEN 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-pause\-hidden \- run a command and stop it (SIGSTOP) while its Carbonian panel is not on screen
+.SH SYNOPSIS
+.B carbonian\-pause\-hidden
+.I PANEL COMMAND
+.RI [ ARGS ...]
+.SH DESCRIPTION
+.B carbonian\-pause\-hidden
+runs
+.I COMMAND
+in its pane, with its own standard input, output and exit status, and stops it with SIGSTOP while the panel
+.I PANEL
+.RB ( widgets ,
+.BR hotspot ,
+.BR launcher ,
+\&... as the compositor names them) is not on screen; SIGCONT lets it go on when the panel comes back.
+A panel the VR home shows counts as on screen.
+It is for programs that animate or tick by themselves while nobody sees them: cbonsai writes about 75 times a
+second, fzf wakes 50 times a second; stopped, they cost nothing, and neither does the tmux server that would have
+taken their output.
+.PP
+The compositor says what is on screen on its control socket
+.RB ( carbonian\-ctl (1)).
+With a shell that has
+.B watch
+one connection stays open and a line comes only when a panel changes, so this sleeps until then; an older shell
+is asked
+.B state
+once a second.
+No answer counts as shown.
+.PP
+The first three seconds run free, so that the panel has a picture the first time it opens.
+SIGTERM, SIGHUP and SIGINT are passed on to the command (with a SIGCONT first when it is stopped).
+If this process dies, even by SIGKILL, the command is killed with it (PR_SET_PDEATHSIG): a stopped command left
+behind would stay stopped for good.
+.PP
+.I /usr/lib/carbonian/pause\-hidden
+(carbonian\-theme), the name
+.BR widgets.conf (5)
+and
+.BR hotspot.conf (5)
+use, points to this program.
+.SH EXIT STATUS
+The command's exit status, or 128 plus the signal that ended it; 127 when the command cannot be started; 2 for a
+missing argument.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SHELL_SOCK
+The compositor's control socket (default
+.IR $XDG_RUNTIME_DIR/carbonian\-shell.sock ).
+.SH EXAMPLES
+.nf
+bonsai 62% /usr/lib/carbonian/pause\-hidden widgets cbonsai \-l \-i \-w 2 \-L 36
+.fi
+.SH SEE ALSO
+.BR widgets.conf (5),
+.BR hotspot.conf (5),
+.BR carbonian\-ctl (1),
+.BR carbonian\-widget (7),
+.BR carbonian (7)

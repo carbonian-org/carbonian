@@ -1,0 +1,41 @@
+.TH CARBONIAN-WIDGET-NOWPLAYING 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-widget\-nowplaying \- widget: what an MPRIS media player plays now, its progress and play/pause keys
+.SH SYNOPSIS
+.B carbonian\-widget\-nowplaying
+.RB [ \-\-once ]
+.SH DESCRIPTION
+The "nowplaying" widget of the widgets screen
+.RB ( widgets.conf (5)).
+It shows the title, the artists and the album of what plays, a bar of its progress with the position and the
+length, and whether it plays or is paused.
+.PP
+The player is any MPRIS player on the user's session bus (Spotatui, a browser, mpv), asked with
+.BR busctl (1):
+the one playing, else the first one there.
+With none, it says "nothing playing".
+It asks once a second while the widgets are shown, and nothing while they are hidden.
+.SH KEYS
+With the pane in focus:
+.TP
+.B space
+Play or pause.
+.TP
+.B n
+The next track.
+.TP
+.B p
+The previous track.
+.PP
+Keys typed while the widgets are hidden are dropped.
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw one frame for the terminal's size and exit; no key is read.
+.TP
+.B \-\-version
+Print the name and version, and exit.
+.SH SEE ALSO
+.BR carbonian\-widget (7),
+.BR widgets.conf (5),
+.BR busctl (1)

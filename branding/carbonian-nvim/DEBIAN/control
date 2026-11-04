@@ -1,5 +1,5 @@
 Package: carbonian-nvim
-Version: 13.0+carbonian2
+Version: 13.0+carbonian3
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: neovim (>= 0.11), git, curl, ripgrep, fd-find

@@ -2,5 +2,6 @@
 # every port (factory/README.md, "Rust"). The servers and models are not packaged yet (devtools/voice-lab/README.md).
 source devtools/voice
 install carbonian-voice.1 usr/share/man/man1/carbonian-voice.1.gz
+install carbonian-voice-setup.1 usr/share/man/man1/carbonian-voice-setup.1.gz
 test {} --version
 install carbonian-voice-setup usr/bin/carbonian-voice-setup 755
