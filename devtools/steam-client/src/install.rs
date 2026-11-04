@@ -173,8 +173,8 @@ pub struct Plan {
     pub exe: PathBuf,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// Inside an Xwayland of its own (steam.conf `x11 APPID`).
-    pub x11: bool,
+    /// Inside an Xwayland of its own (steam.conf `x11 APPID`), a window this size (steam.conf `window`).
+    pub x11: Option<(u32, u32)>,
 }
 
 impl Plan {
@@ -182,8 +182,11 @@ impl Plan {
     #[must_use]
     pub fn shell(&self) -> String {
         let mut s = format!("cd {} &&", sh_quote(&self.dir.display().to_string()));
-        if self.x11 {
-            s.push_str(" /usr/lib/carbonian/xcontainer/xwayland :N -fullscreen -terminate 10 & env -u WAYLAND_DISPLAY DISPLAY=:N SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11");
+        if let Some((w, h)) = self.x11 {
+            let _ = write!(
+                s,
+                " /usr/lib/carbonian/xcontainer/xwayland :N -geometry {w}x{h} -terminate 10 & env -u WAYLAND_DISPLAY DISPLAY=:N SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11"
+            );
         }
         for (k, v) in &self.env {
             let _ = write!(s, " {k}={}", sh_quote(v));
@@ -263,7 +266,7 @@ pub fn plan(conf: &Conf, game: &Game) -> Result<Plan, String> {
     // ask to be restarted through Steam, and quit).
     let mut env = vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)];
     env.extend(own.env);
-    Ok(Plan { dir, exe, args, env, x11: own.x11 })
+    Ok(Plan { dir, exe, args, env, x11: own.x11.then_some(conf.window) })
 }
 
 #[cfg(test)]
