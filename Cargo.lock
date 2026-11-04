@@ -103,6 +103,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "carbonian-games"
+version = "0.1.0"
+
+[[package]]
 name = "carbonian-keyboard"
 version = "1.0.0"
 
@@ -148,10 +152,6 @@ version = "1.0.0"
 [[package]]
 name = "carbonian-sixel"
 version = "1.0.0"
-
-[[package]]
-name = "carbonian-steam-client"
-version = "0.1.0"
 
 [[package]]
 name = "carbonian-voice"

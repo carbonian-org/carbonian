@@ -1,9 +1,9 @@
 [package]
-name = "carbonian-steam-client"
+name = "carbonian-games"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "The Steam library without the Steam client: SteamCMD downloads, this lists, installs and runs the native Linux games"
+description = "Your game library: the games of your Steam account, downloaded by SteamCMD, listed, installed and run (native Linux, in containers)"
 license = "GPL-3.0-or-later"
 publish = false
 

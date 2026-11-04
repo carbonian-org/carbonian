@@ -1,0 +1,60 @@
+.TH GAMES.CONF 5 2026-11-04 Carbonian "Carbonian"
+.SH NAME
+games.conf \- carbonian-games' settings, and each game's launch options
+.SH SYNOPSIS
+.IR /etc/carbonian/games.conf ,
+then
+.IR ~/.config/carbonian/games.conf ,
+which wins.
+.SH DESCRIPTION
+One
+.I key value
+per line;
+.B #
+starts a comment. The shipped file has the defaults, commented.
+A bad line is reported (file:line) and skipped, never fatal.
+.TP
+.BI account " name"
+the Steam account SteamCMD logs in as. Default: the one SteamCMD remembers, after a first
+.B steamcmd +login
+by hand.
+.TP
+.BI library " dir"
+where games go, in Steam's layout. Default:
+.IR ~/steamapps .
+.TP
+.BI steamcmd " path"
+SteamCMD. Default:
+.IR /usr/games/steamcmd .
+.TP
+.BI window " W" x H
+the window of a game marked
+.BR x11 .
+Default: half the area of the shell's active monitor (each side \(mu 0.707).
+No fullscreen for now: the shell's Alt+Tab cannot leave a fullscreen window yet.
+.PP
+Per game, as Steam's launch options (the appid as
+.B carbonian-games list
+shows it):
+.TP
+.BI x11 " appid"
+the game only speaks X (Unity 2020, say): it runs in an Xwayland of its own,
+.BR carbonian\-xcontainer (7).
+.TP
+.BI env " appid name" = value
+one more environment variable; repeatable.
+.TP
+.BI args " appid arguments"
+arguments after the game's own (split at spaces; "double quotes" keep one).
+.SH EXAMPLES
+.nf
+# Factorio 2.x on NVIDIA: no Vulkan driver, or its first shader fails on Wayland
+env 427520 VK_LOADER_DRIVERS_DISABLE=*
+args 427520 \-\-window\-size maximized
+
+# Papers, Please: Unity 2020.3 knows only X11
+x11 239030
+.fi
+.SH SEE ALSO
+.BR carbonian\-games (1),
+.BR carbonian\-xcontainer (7)

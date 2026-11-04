@@ -1,5 +1,5 @@
-//! Starting a game. Most run straight on Wayland; one marked `x11 APPID` in steam.conf runs inside an Xwayland
-//! of its own: rootful (one window holding the X screen) of steam.conf's `window` size (no fullscreen for now:
+//! Starting a game. Most run straight on Wayland; one marked `x11 APPID` in games.conf runs inside an Xwayland
+//! of its own: rootful (one window holding the X screen) of games.conf's `window` size (no fullscreen for now:
 //! the shell's Alt+Tab cannot leave one yet), `-terminate 10` (it ends 10 s after its last client
 //! goes), and stopped here when the game ends anyway. No X server outlives its game.
 //!

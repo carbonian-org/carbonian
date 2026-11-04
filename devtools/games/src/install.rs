@@ -1,4 +1,4 @@
-//! Games in the library folder (steam.conf `library`, ~/steamapps), in Steam's layout:
+//! Games in the library folder (games.conf `library`, ~/steamapps), in Steam's layout:
 //!
 //!   ~/steamapps/common/<installdir>/                     the game, where SteamCMD puts it (force_install_dir)
 //!   ~/steamapps/common/<installdir>/steamapps/appmanifest_<appid>.acf   SteamCMD's own record of it
@@ -125,6 +125,28 @@ pub fn install(
     link_manifest(conf, game)
 }
 
+/// Removes an installed (or partial) game: its folder under the library's common/ and the manifest link.
+/// Returns the bytes freed.
+///
+/// # Errors
+/// Not installed, or a folder name that would leave the library (refused, nothing removed).
+pub fn uninstall(conf: &Conf, game: &Game) -> Result<u64, String> {
+    if game.installdir.is_empty() || game.installdir.contains('/') || game.installdir.starts_with('.') {
+        return Err(format!("{}: no usable install folder ({:?})", game.name, game.installdir));
+    }
+    let dir = game_dir(conf, game);
+    if !dir.is_dir() {
+        return Err(format!("{} is not installed ({} missing)", game.name, dir.display()));
+    }
+    let bytes = match state(conf, game) {
+        State::Installed { bytes, .. } => bytes,
+        _ => 0,
+    };
+    fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let _ = fs::remove_file(manifest_link(conf, game.appid));
+    Ok(bytes)
+}
+
 fn link_manifest(conf: &Conf, game: &Game) -> Result<(), String> {
     let link = manifest_link(conf, game.appid);
     let target = manifest_relative(game);
@@ -206,7 +228,7 @@ pub struct Plan {
     pub exe: PathBuf,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// Inside an Xwayland of its own (steam.conf `x11 APPID`), a window this size (steam.conf `window`).
+    /// Inside an Xwayland of its own (games.conf `x11 APPID`), a window this size (games.conf `window`).
     pub x11: Option<(u32, u32)>,
 }
 

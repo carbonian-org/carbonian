@@ -1,4 +1,4 @@
-//! steam.conf (docs/configuration.md): /etc/carbonian/steam.conf, then ~/.config/carbonian/steam.conf, which
+//! games.conf (docs/configuration.md): /etc/carbonian/games.conf, then ~/.config/carbonian/games.conf, which
 //! wins; one `key value` per line, `#` comments. A bad line is reported and skipped, never fatal.
 //!
 //!   account NAME      the Steam account SteamCMD logs in as (default: the one SteamCMD remembers)
@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const SYSTEM: &str = "/etc/carbonian/steam.conf";
+pub const SYSTEM: &str = "/etc/carbonian/games.conf";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conf {
@@ -47,15 +47,15 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var).filter(|x| !x.is_empty()).map_or_else(|| home().join(fallback), PathBuf::from)
 }
 
-/// ~/.cache/carbonian/steam: what SteamCMD said last (the account's games), and its scripts.
+/// ~/.cache/carbonian/games: what SteamCMD said last (the account's games), and its scripts.
 #[must_use]
 pub fn cache_dir() -> PathBuf {
-    xdg("XDG_CACHE_HOME", ".cache").join("carbonian/steam")
+    xdg("XDG_CACHE_HOME", ".cache").join("carbonian/games")
 }
 
 #[must_use]
 pub fn user_path() -> PathBuf {
-    xdg("XDG_CONFIG_HOME", ".config").join("carbonian/steam.conf")
+    xdg("XDG_CONFIG_HOME", ".config").join("carbonian/games.conf")
 }
 
 /// `~/x` and `$HOME/x` as paths under the home directory.
@@ -132,7 +132,7 @@ impl Conf {
         }
     }
 
-    /// The account: steam.conf's, else the one SteamCMD remembers (its config.vdf, after a `login` by hand).
+    /// The account: games.conf's, else the one SteamCMD remembers (its config.vdf, after a `login` by hand).
     #[must_use]
     pub fn account(&self) -> Option<String> {
         if self.account.is_some() {
@@ -154,7 +154,7 @@ mod tests {
         let mut c = Conf::default();
         let mut p = Vec::new();
         c.apply(
-            Path::new("steam.conf"),
+            Path::new("games.conf"),
             "# c\naccount someone_1\nlibrary /games/steam\nlibrary\ncolour red\naccount a b\n",
             &mut p,
         );
@@ -164,9 +164,9 @@ mod tests {
         assert_eq!(
             p,
             [
-                "steam.conf:4: library: no value",
-                "steam.conf:5: unknown key \"colour\"",
-                "steam.conf:6: account: letters, digits and _ only"
+                "games.conf:4: library: no value",
+                "games.conf:5: unknown key \"colour\"",
+                "games.conf:6: account: letters, digits and _ only"
             ]
         );
 

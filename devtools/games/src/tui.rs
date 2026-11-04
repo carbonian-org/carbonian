@@ -195,7 +195,7 @@ impl App {
                 return;
             }
         };
-        // `run` itself, which starts the game as steam.conf says (its own Xwayland, when it needs X).
+        // `run` itself, which starts the game as games.conf says (its own Xwayland, when it needs X).
         let mut cmd = match std::env::current_exe() {
             Ok(me) => {
                 let mut c = std::process::Command::new(me);
@@ -351,7 +351,7 @@ impl App {
         let installed = self.states.values().filter(|s| matches!(s, State::Installed { .. })).count();
         let mut f = String::from("\x1b[?25l\x1b[H");
         let head = format!(
-            " Steam · {} · {} installed · {} native of {} · {}",
+            " Games · {} · {} installed · {} native of {} · {}",
             self.conf.library.display(),
             installed,
             native,

@@ -1,4 +1,4 @@
-//! The account's games: what `refresh` asks SteamCMD and keeps in ~/.cache/carbonian/steam/apps.vdf, and how
+//! The account's games: what `refresh` asks SteamCMD and keeps in ~/.cache/carbonian/games/apps.vdf, and how
 //! each one runs here (native Linux, or the Steam Deck verdict on running it through Proton).
 
 use crate::conf::{self, Conf};
@@ -144,7 +144,7 @@ pub fn licenses(text: &str) -> (BTreeSet<u32>, Vec<u32>) {
     (apps, cut)
 }
 
-/// ~/.cache/carbonian/steam/apps.vdf
+/// ~/.cache/carbonian/games/apps.vdf
 #[must_use]
 pub fn cache_path() -> PathBuf {
     conf::cache_dir().join("apps.vdf")

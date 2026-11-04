@@ -1,5 +1,5 @@
 Package: carbonian-xcontainer
-Version: 1.0.0
+Version: 1.0.1
 Architecture: amd64
 Maintainer: Carbonian Build <carbonian@localhost>
 Section: x11
@@ -11,4 +11,4 @@ Description: Xwayland in a container, for the programs that still need X
  started by /usr/lib/carbonian/xcontainer/xwayland in a bubblewrap
  container: Debian's Xwayland, xkbcomp and the three libraries only they use
  are laid over /usr inside the container (an overlay), never on the system.
- carbonian-steam-client starts it for the games steam.conf marks x11.
+ carbonian-games starts it for the games games.conf marks x11.

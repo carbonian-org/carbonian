@@ -1,0 +1,18 @@
+Package: carbonian-games
+Version: 0.1.0
+Architecture: any
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: games
+Priority: optional
+Recommends: steamcmd, carbonian-xcontainer, bubblewrap
+Description: your game library: the games of your Steam account, without the Steam client
+ carbonian-games lists the games of your Steam account, installs them into
+ ~/steamapps (Steam's own layout) and runs them, in a terminal screen or from
+ the command line. SteamCMD, Valve's tool, does the talking to Steam with the
+ login it keeps from your first `steamcmd +login`: this program never asks
+ for, reads or keeps a password. Native Linux games for now.
+ .
+ Per game, games.conf sets environment, arguments, and `x11` for the games that
+ only speak X: those get an Xwayland of their own from carbonian-xcontainer, a
+ window ended with the game. Not affiliated with Valve; Steam is Valve's
+ trademark.

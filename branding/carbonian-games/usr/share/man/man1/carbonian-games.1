@@ -1,0 +1,105 @@
+.TH CARBONIAN-GAMES 1 2026-11-04 Carbonian "Carbonian"
+.SH NAME
+carbonian-games \- your game library: the games of your Steam account, without the Steam client
+.SH SYNOPSIS
+.B carbonian-games
+.br
+.B carbonian-games
+.I command
+.RI [ arguments ]
+.SH DESCRIPTION
+.B carbonian-games
+lists the games of your Steam account, installs them and runs them.
+.BR steamcmd ,
+Valve's tool, does the talking to Steam with the login it keeps from your first
+.B steamcmd +login
+by hand: this program never asks for, reads or keeps a password.
+Native Linux games for now.
+.PP
+With no command it opens its screen: the games, what is installed, and how far an
+install has gone.
+.TP
+.BR \(ua " " \(da " PgUp PgDn Home End"
+move
+.TP
+.B Enter
+run the game (in the background; its output in
+.IR ~/.cache/carbonian/games/logs/ APPID .log )
+.TP
+.B i
+install it
+.TP
+.B /
+search (Esc clears it)
+.TP
+.B Tab
+the native Linux games, or every game with how it would run (Proton: the Steam Deck verdict)
+.TP
+.B q
+quit (twice while an install runs: it stops it; installing again resumes it)
+.SH COMMANDS
+.TP
+.B refresh
+asks SteamCMD for the account's games and keeps them in
+.IR ~/.cache/carbonian/games/apps.vdf
+(about 40 seconds); the screen does it the first time.
+.TP
+.BR list " [" \-\-all ]
+the native Linux games (\-\-all: every game, by how it runs).
+.TP
+.BI info " game"
+a game's details: its folder, state, launch entries, its games.conf lines and the command it starts as.
+.TP
+.BI install " game"
+downloads the game into the library folder (Steam's layout:
+.IR ~/steamapps/common/ <game>,
+and
+.IR ~/steamapps/appmanifest_ <appid> .acf
+linked to SteamCMD's own record), with its progress.
+.TP
+.BR update " [" \fIgame\fP ]
+updates one game, or every installed one (SteamCMD fetches only what changed).
+.TP
+.BR run " [" \-\-dry\-run "] " \fIgame\fP
+starts the game as its first Linux launch entry says, with games.conf's options
+(\-\-dry\-run: prints the command as a shell line).
+A game marked
+.B x11
+runs in an Xwayland of its own (a window, see
+.BR carbonian\-xcontainer (7)),
+ended with the game; closing that window ends the game.
+.TP
+.B status
+the installed games, their size and build.
+.TP
+.BI uninstall " game"
+removes the game's folder and its manifest.
+.PP
+.I game
+is an appid or a name; a part of the name that only one game has is enough.
+.SH FILES
+.TP
+.IR /etc/carbonian/games.conf ", " ~/.config/carbonian/games.conf
+see
+.BR games.conf (5)
+.TP
+.I ~/steamapps
+the library folder (games.conf: library)
+.TP
+.I ~/.cache/carbonian/games
+the account's games as SteamCMD gave them, the games' logs
+.SH EXAMPLES
+.nf
+steamcmd +login ACCOUNT +quit     # once, by hand: SteamCMD keeps the login
+carbonian-games                   # the screen
+carbonian-games install factorio
+carbonian-games run \-\-dry\-run factorio
+.fi
+.SH NOTES
+Not affiliated with Valve. Steam is Valve's trademark.
+Steamworks features (achievements, Steam Cloud, joining friends) need the Steam client running;
+the games run without them.
+.SH SEE ALSO
+.BR games.conf (5),
+.BR carbonian\-xcontainer (7),
+.BR steamcmd (1)

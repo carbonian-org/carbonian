@@ -9,7 +9,7 @@ members = [
     "notebook/sixel",
     "devtools/clock",
     "devtools/arrange",
-    "devtools/steam-client",
+    "devtools/games",
     "devtools/deck",
     "devtools/keyboard",
     "devtools/link",

@@ -7,7 +7,7 @@
 # system's: its Mesa or NVIDIA driver, libdrm, the Wayland socket, /tmp/.X11-unix (where the X socket
 # appears for the program to find), the network namespace (the abstract X socket). It is a container
 # for the files, not a sandbox: home, devices and network are shared, as the program needs them.
-# Ends with whoever started it (--die-with-parent): carbonian-steam-client's `run` stops it with its game.
+# Ends with whoever started it (--die-with-parent): carbonian-games' `run` stops it with its game.
 set -e
 L=/usr/lib/carbonian/xcontainer
 V=$(cat $L/version)

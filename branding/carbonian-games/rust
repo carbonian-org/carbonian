@@ -1,0 +1,5 @@
+# carbonian-games is built from Rust by branding/rust-deb.sh (factory/README.md, "Rust"): for the PC only,
+# Steam's Linux games being x86-64
+source devtools/games
+arches amd64
+test {} --version

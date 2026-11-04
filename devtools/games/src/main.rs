@@ -1,5 +1,6 @@
-//! carbonian-steam-client: a Steam library without the Steam client. `SteamCMD` (the user's own cached login)
-//! downloads; this lists the account's native Linux games, installs them into ~/steamapps and runs them.
+//! carbonian-games: your game library. The games of your Steam account, without the Steam client: `SteamCMD`
+//! (Valve's tool, with your own cached login) downloads them; this lists them, installs them into ~/steamapps
+//! and runs them.
 //! Plan: carbonian-control/plans/steam-client.md.
 
 mod conf;
@@ -17,7 +18,7 @@ use std::io::Write as _;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: carbonian-steam-client [COMMAND [ARGS]]
+usage: carbonian-games [COMMAND [ARGS]]
 
   (no command)       the screen: the games, what is installed, installing one
   refresh            ask SteamCMD for the account's games (its cached login)
@@ -42,19 +43,19 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("-V" | "--version") => {
-            println!("carbonian-steam-client {}", env!("CARGO_PKG_VERSION"));
+            println!("carbonian-games {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Some("refresh") => done(refresh()),
         Some("list") => done(list(&args[1..])),
         Some("install") => done(install_cmd(&args[1..])),
         Some("run") => done(run(&args[1..])),
-        Some(cmd @ ("info" | "update" | "status" | "uninstall")) => {
-            eprintln!("carbonian-steam-client: {cmd}: not written yet");
-            ExitCode::FAILURE
-        }
+        Some("info") => done(info(&args[1..])),
+        Some("update") => done(update(&args[1..])),
+        Some("status") => done(status(&args[1..])),
+        Some("uninstall") => done(uninstall(&args[1..])),
         Some(other) => {
-            eprintln!("carbonian-steam-client: unknown command {other:?}\n\n{USAGE}");
+            eprintln!("carbonian-games: unknown command {other:?}\n\n{USAGE}");
             ExitCode::from(2)
         }
     }
@@ -64,7 +65,7 @@ fn done(r: Result<(), String>) -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("carbonian-steam-client: {e}");
+            eprintln!("carbonian-games: {e}");
             ExitCode::FAILURE
         }
     }
@@ -74,7 +75,7 @@ fn conf() -> conf::Conf {
     let mut problems = Vec::new();
     let c = conf::Conf::load(&mut problems);
     for p in problems {
-        eprintln!("carbonian-steam-client: {p}");
+        eprintln!("carbonian-games: {p}");
     }
     c
 }
@@ -88,7 +89,7 @@ fn refresh() -> Result<(), String> {
 
 /// The games `refresh` kept, or the hint to run it.
 fn games() -> Result<Vec<Game>, String> {
-    library::load()?.ok_or_else(|| "no games known yet: carbonian-steam-client refresh".to_owned())
+    library::load()?.ok_or_else(|| "no games known yet: carbonian-games refresh".to_owned())
 }
 
 fn list(args: &[String]) -> Result<(), String> {
@@ -149,13 +150,18 @@ fn install_cmd(args: &[String]) -> Result<(), String> {
     let conf = conf();
     let games = games()?;
     let g = resolve(&games, what)?;
+    install_one(&conf, g)
+}
+
+/// Downloads (or updates: SteamCMD fetches only what changed, and checks the rest) one game.
+fn install_one(conf: &conf::Conf, g: &Game) -> Result<(), String> {
     if g.runs != Runs::Native {
         return Err(format!("{}: only native Linux games for now ({})", g.name, g.runs.label()));
     }
-    eprintln!("{} ({}) -> {}", g.name, g.appid, install::game_dir(&conf, g).display());
+    eprintln!("{} ({}) -> {}", g.name, g.appid, install::game_dir(conf, g).display());
     let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
     let r = install::install(
-        &conf,
+        conf,
         g,
         &mut |l| match install::progress(l) {
             Some(p) if tty => eprint!(
@@ -173,7 +179,7 @@ fn install_cmd(args: &[String]) -> Result<(), String> {
         &mut |_| (),
     );
     r?;
-    if let install::State::Installed { bytes, build } = install::state(&conf, g) {
+    if let install::State::Installed { bytes, build } = install::state(conf, g) {
         println!("{}: installed, {} (build {build})", g.name, install::human(bytes));
     }
     Ok(())
@@ -198,4 +204,97 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let e = std::os::unix::process::CommandExt::exec(&mut plan.command());
     Err(format!("{}: {e}", plan.exe.display()))
+}
+
+fn update(args: &[String]) -> Result<(), String> {
+    let conf = conf();
+    let games = games()?;
+    let todo: Vec<&Game> = match args {
+        [what] => vec![resolve(&games, what)?],
+        [] => games.iter().filter(|g| matches!(install::state(&conf, g), install::State::Installed { .. })).collect(),
+        _ => return Err("usage: update [GAME]".into()),
+    };
+    if todo.is_empty() {
+        println!("no game installed in {}", conf.library.display());
+    }
+    let mut failed = 0;
+    for g in todo {
+        if let Err(e) = install_one(&conf, g) {
+            eprintln!("carbonian-games: {}: {e}", g.name);
+            failed += 1;
+        }
+    }
+    if failed == 0 { Ok(()) } else { Err(format!("{failed} game(s) not updated")) }
+}
+
+fn status(args: &[String]) -> Result<(), String> {
+    if !args.is_empty() {
+        return Err("usage: status".into());
+    }
+    let conf = conf();
+    let games = games()?;
+    let mut text = String::new();
+    let mut total = 0;
+    for g in &games {
+        match install::state(&conf, g) {
+            install::State::Installed { bytes, build } => {
+                total += bytes;
+                let _ = writeln!(text, "{:>8}  {:<40} {:>9}  build {build}", g.appid, g.name, install::human(bytes));
+            }
+            install::State::Partial => {
+                let _ = writeln!(text, "{:>8}  {:<40} {:>9}  (install again to finish it)", g.appid, g.name, "partial");
+            }
+            install::State::Absent => {}
+        }
+    }
+    let _ = writeln!(text, "{} in {}", install::human(total), conf.library.display());
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+    Ok(())
+}
+
+fn uninstall(args: &[String]) -> Result<(), String> {
+    let [what] = args else { return Err("usage: uninstall GAME".into()) };
+    let conf = conf();
+    let games = games()?;
+    let g = resolve(&games, what)?;
+    let freed = install::uninstall(&conf, g)?;
+    println!("{}: removed, {} freed", g.name, install::human(freed));
+    Ok(())
+}
+
+fn info(args: &[String]) -> Result<(), String> {
+    let [what] = args else { return Err("usage: info GAME".into()) };
+    let conf = conf();
+    let games = games()?;
+    let g = resolve(&games, what)?;
+    let mut t = String::new();
+    let _ = writeln!(t, "{} ({}){}", g.name, g.appid, if g.demo { " [demo]" } else { "" });
+    let _ = writeln!(t, "  runs        {}", g.runs.label());
+    let _ = writeln!(t, "  folder      {}", install::game_dir(&conf, g).display());
+    let state = match install::state(&conf, g) {
+        install::State::Installed { bytes, build } => format!("installed, {} (build {build})", install::human(bytes)),
+        install::State::Partial => "partial (install again to finish it)".into(),
+        install::State::Absent => "not installed".into(),
+    };
+    let _ = writeln!(t, "  state       {state}");
+    for l in &g.launch {
+        let _ = writeln!(t, "  launch      {} {}", l.executable, l.arguments);
+    }
+    if let Some(o) = conf.games.get(&g.appid) {
+        if o.x11 {
+            let _ = writeln!(t, "  games.conf  x11 (its own Xwayland, a window)");
+        }
+        for (k, v) in &o.env {
+            let _ = writeln!(t, "  games.conf  env {k}={v}");
+        }
+        if !o.args.is_empty() {
+            let _ = writeln!(t, "  games.conf  args {}", o.args);
+        }
+    }
+    if let Ok(plan) = install::plan(&conf, g) {
+        let _ = writeln!(t, "  starts as   {}", plan.shell());
+    }
+    let _ = writeln!(t, "  store       https://store.steampowered.com/app/{}", g.appid);
+    let _ = std::io::stdout().lock().write_all(t.as_bytes());
+    Ok(())
 }

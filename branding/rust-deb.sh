@@ -153,6 +153,10 @@ sed -n 's/^install[[:space:]]\{1,\}//p' $D/$P/rust | while read -r from to mode;
 	*) install -D -m${mode:-644} "$SRC/$from" $root/$to ;;
 	esac
 done
+# as installed, whatever the checkout's umask (the PC's is 002: /etc and man pages came out rw-rw-r--,
+# carbonian-keyboard 13.0+carbonian5 among them), and man pages gzipped as Debian's are
+chmod -R go-w $root
+[ ! -d $root/usr/share/man ] || find $root/usr/share/man -type f ! -name '*.gz' -exec gzip -9n {} +
 c=$root/DEBIAN/control
 named=$(sed -n 's/^Depends:[[:space:]]*//p' $c)
 [ -z "$named" ] || dep="$dep, $named"

@@ -36,7 +36,7 @@ pub fn run_lines(
 ) -> Result<(), String> {
     let account = conf.account().ok_or_else(|| {
         "no Steam account: log in once by hand, `/usr/games/steamcmd +login YOUR_ACCOUNT +quit`, \
-         or set `account NAME` in ~/.config/carbonian/steam.conf"
+         or set `account NAME` in ~/.config/carbonian/games.conf"
             .to_owned()
     })?;
     let dir = conf::cache_dir();
