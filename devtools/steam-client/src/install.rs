@@ -183,7 +183,7 @@ impl Plan {
     pub fn shell(&self) -> String {
         let mut s = format!("cd {} &&", sh_quote(&self.dir.display().to_string()));
         if self.x11 {
-            s.push_str(" Xwayland :N -fullscreen -terminate & env -u WAYLAND_DISPLAY DISPLAY=:N SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11");
+            s.push_str(" Xwayland :N -fullscreen -terminate 10 & env -u WAYLAND_DISPLAY DISPLAY=:N SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11");
         }
         for (k, v) in &self.env {
             let _ = write!(s, " {k}={}", sh_quote(v));

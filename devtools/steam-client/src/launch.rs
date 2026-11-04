@@ -1,5 +1,5 @@
 //! Starting a game. Most run straight on Wayland; one marked `x11 APPID` in steam.conf runs inside an Xwayland
-//! of its own: rootful (one window holding the X screen), fullscreen, `-terminate` (it ends when its last client
+//! of its own: rootful (one window holding the X screen), fullscreen, `-terminate 10` (it ends 10 s after its last client
 //! goes), and stopped here when the game ends anyway. No X server outlives its game.
 
 use crate::install::Plan;
@@ -22,7 +22,7 @@ fn free_display() -> Option<u32> {
 pub fn run_x11(plan: &Plan) -> Result<ExitStatus, String> {
     let n = free_display().ok_or("no free X display number (:7 to :99 all taken)")?;
     let mut xw = Command::new("Xwayland")
-        .args([format!(":{n}").as_str(), "-fullscreen", "-terminate"])
+        .args([format!(":{n}").as_str(), "-fullscreen", "-terminate", "10"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
