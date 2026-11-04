@@ -7,7 +7,13 @@
 # The live colour needs libratbag with packaging/patches/libratbag (the G502 HERO reloads its old LEDs).
 # Without ratbagd, or a mouse it knows, it does nothing. The mouse keeps the colour in its own profile memory.
 S=org.freedesktop.ratbag1
-busctl status "$S" >/dev/null 2>&1 || exit 0
+# a call, not `busctl status`: ratbagd starts on demand (D-Bus activation) and status does not wake it,
+# so at login the hook found no ratbagd and did nothing; then a few seconds for the mouse to be listed
+busctl call "$S" /org/freedesktop/ratbag1 org.freedesktop.DBus.Peer Ping >/dev/null 2>&1 || exit 0
+i=0
+while [ "$i" -lt 10 ] && [ "$(busctl get-property "$S" /org/freedesktop/ratbag1 $S.Manager Devices 2>/dev/null)" = "ao 0" ]; do
+  sleep 0.5; i=$((i + 1))
+done
 color=$(sed -n 's/^accent=#\([0-9a-fA-F]\{6\}\)$/\1/p' /var/lib/carbonian/palette/palette 2>/dev/null)
 [ -n "$color" ] || exit 0
 r=$(printf '%d' "0x$(echo "$color" | cut -c1-2)"); g=$(printf '%d' "0x$(echo "$color" | cut -c3-4)")
