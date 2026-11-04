@@ -9,6 +9,7 @@
 //!   carbonian-device sensor ID NAME [HZ] a sensor's samples (10 Hz by default), switched on for as long as this runs
 //!   carbonian-device keys ID             its buttons, as they are pressed
 //!   carbonian-device battery ID          its battery now and when it changes
+//!   carbonian-device torch ID [CAMERA] [SECONDS]   its flash on (the back camera, 0, by default) until Ctrl-C or SECONDS; off when this ends
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
@@ -35,6 +36,33 @@ fn talk(request: &str, until_end: bool) -> i32 {
         }
     }
     code
+}
+
+/// The flash, held on for as long as this runs (the daemon switches it off when the connection ends, whatever ends it).
+fn torch(id: &str, cam: &str, secs: Option<u64>) -> i32 {
+    let Ok(mut s) = UnixStream::connect(socket()) else {
+        eprintln!("carbonian-device: carbonian-linkd is not running");
+        return 1;
+    };
+    let _ = s.write_all(format!("stream {id} torch {cam}\n").as_bytes());
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut first = String::new();
+    let _ = r.read_line(&mut first);
+    if first.trim() != "ok" {
+        println!("{}", first.trim());
+        return 1;
+    }
+    match secs {
+        Some(n) => {
+            println!("torch of camera {cam} on for {n} s");
+            std::thread::sleep(std::time::Duration::from_secs(n));
+        }
+        None => {
+            println!("torch of camera {cam} on: Ctrl-C to turn it off");
+            let _ = r.read_line(&mut first); // until the daemon closes it, or we are interrupted (the connection ends, the flash goes off)
+        }
+    }
+    0
 }
 
 /// The sensors' names, from `info`.
@@ -71,11 +99,12 @@ fn main() {
         Some("ctl") if a.len() >= 3 => talk(&format!("ctl {} {}", a[1], a[2..].join(" ")), true),
         Some("sensors") if a.len() == 2 => sensors(&a[1]),
         Some("sensor") if a.len() >= 3 => talk(&format!("stream {} sensor {} {}", a[1], a[2], a.get(3).map(String::as_str).unwrap_or("10")), false),
+        Some("torch") if a.len() >= 2 => torch(&a[1], a.get(2).map(String::as_str).unwrap_or("0"), a.get(3).and_then(|s| s.parse().ok())),
         Some("keys") if a.len() == 2 => talk(&format!("stream {} keys", a[1]), false),
         Some("battery") if a.len() == 2 => talk(&format!("stream {} battery", a[1]), false),
         Some("events") if a.len() >= 2 => talk(&format!("events {}", a[1..].join(" ")), false),
         _ => {
-            eprintln!("usage: carbonian-device list | info ID | watch | ctl ID LINE... | events ID [WORD...] | sensors ID | sensor ID NAME [HZ] | keys ID | battery ID");
+            eprintln!("usage: carbonian-device list | info ID | watch | ctl ID LINE... | events ID [WORD...] | sensors ID | sensor ID NAME [HZ] | keys ID | battery ID | torch ID [CAMERA] [SECONDS]");
             2
         }
     };

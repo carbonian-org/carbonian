@@ -28,7 +28,7 @@ Answers \fBok\fR, then the picture messages the client writes go to the device.
 .BI "events " "ID [FIRSTWORD ...]"
 The lines the device says on its own: \fBt\fR (touch), \fBk\fR (a button), \fBs\fR (a sensor), \fBb\fR (battery).
 .TP
-.BI "stream " "ID sensor NAME HZ" ", stream " "ID keys" ", stream " "ID battery"
+.BI "stream " "ID sensor NAME HZ" ", stream " "ID keys" ", stream " "ID battery" ", stream " "ID torch CAMERA"
 Switches the thing on on the device for as long as the connection lives and sends its lines. Reference counted: on for the first client, the rate follows who is left, off when the last leaves.
 .SH SEE ALSO
 .BR carbonian\-device (1),

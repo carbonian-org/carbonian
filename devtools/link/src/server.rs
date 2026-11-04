@@ -1,5 +1,5 @@
 //! The socket of the daemon: one line protocol, and a connection is one thing (docs/link.md):
-//!   list | watch | ctl ID LINE | video ID | events ID [FIRSTWORD ...] | stream ID sensor NAME HZ | stream ID keys | stream ID battery
+//!   list | watch | ctl ID LINE | video ID | events ID [FIRSTWORD ...] | stream ID sensor NAME HZ | stream ID keys | stream ID battery | stream ID torch CAMERA
 use crate::reg::Registry;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -121,8 +121,9 @@ fn handle(reg: Arc<Registry>, stream: UnixStream) {
                 [id, "sensor", name, hz] => (format!("sensor {name}"), (*id, hz.parse::<f32>().unwrap_or(0.0)), Some(name.to_string())),
                 [id, "keys"] => ("keys".to_string(), (*id, 1.0), None),
                 [id, "battery"] => ("battery".to_string(), (*id, 1.0), None),
+                [id, "torch", cam] => (format!("torch {cam}"), (*id, 1.0), None),
                 _ => {
-                    say(&mut out, "error stream ID sensor NAME HZ | stream ID keys | stream ID battery\n");
+                    say(&mut out, "error stream ID sensor NAME HZ | stream ID keys | stream ID battery | stream ID torch CAMERA\n");
                     return;
                 }
             };
@@ -134,7 +135,7 @@ fn handle(reg: Arc<Registry>, stream: UnixStream) {
                 say(&mut out, "error a rate from 0.1 to 1000 Hz\n");
                 return;
             }
-            let prefix = match kind.split_whitespace().next() { Some("sensor") => "s", Some("keys") => "k", _ => "b" };
+            let prefix = match kind.split_whitespace().next() { Some("sensor") => "s", Some("keys") => "k", Some("torch") => "\u{0}none", _ => "b" }; // the torch says nothing: the connection only holds it
             let (tx, rx) = std::sync::mpsc::channel::<String>();
             dev.subscribe_to(vec![prefix.to_string()], tx.clone());
             let lease = match dev.lease(&kind, first.1) {

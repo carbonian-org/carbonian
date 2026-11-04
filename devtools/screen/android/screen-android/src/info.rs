@@ -45,7 +45,7 @@ unsafe extern "C" {
 }
 
 const ACAMERA_LENS_FACING: u32 = 0x8_0005;
-const ACAMERA_FLASH_INFO_AVAILABLE: u32 = 0xb_0000;
+const ACAMERA_FLASH_INFO_AVAILABLE: u32 = 0x5_0000; // the section FLASH_INFO is the 5th of the NDK's enum, LENS the 8th (facing 0x80005)
 
 fn prop(name: &CStr) -> String {
     let mut buf = [0u8; 92];
@@ -65,6 +65,34 @@ fn ram_mb() -> Option<u64> {
     let m = std::fs::read_to_string("/proc/meminfo").ok()?;
     let kb: u64 = m.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024)
+}
+
+/// Does any camera have a flash? (the `torch` capability)
+pub fn has_flash() -> bool {
+    unsafe {
+        let cm = ACameraManager_create();
+        if cm.is_null() {
+            return false;
+        }
+        let mut ids: *mut ACameraIdList = std::ptr::null_mut();
+        let mut found = false;
+        if ACameraManager_getCameraIdList(cm, &mut ids) == 0 && !ids.is_null() {
+            for i in 0..(*ids).num_cameras.max(0) as usize {
+                let id = *(*ids).camera_ids.add(i);
+                let mut meta: *mut ACameraMetadata = std::ptr::null_mut();
+                if ACameraManager_getCameraCharacteristics(cm, id, &mut meta) == 0 && !meta.is_null() {
+                    let mut f = ConstEntry { tag: 0, kind: 0, count: 0, data: std::ptr::null() };
+                    if ACameraMetadata_getConstEntry(meta, ACAMERA_FLASH_INFO_AVAILABLE, &mut f) == 0 && f.count > 0 && !f.data.is_null() && *f.data != 0 {
+                        found = true;
+                    }
+                    ACameraMetadata_free(meta);
+                }
+            }
+            ACameraManager_deleteCameraIdList(ids);
+        }
+        ACameraManager_delete(cm);
+        found
+    }
 }
 
 pub fn lines(sh: &Shared) -> String {

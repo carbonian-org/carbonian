@@ -41,7 +41,7 @@ a growing wait. Its socket: `$XDG_RUNTIME_DIR/carbonian/link.sock` (mode 600). O
 - `ctl ID LINE`: sends LINE on channel 0 and returns the answer (to its `end`), or `error ...`. Requests to one device are taken in turn.
 - `video ID`: answers `ok`, then the client writes picture messages and they go out on channel 1; the end of the connection ends it.
 - `events ID [FIRSTWORD ...]`: answers `ok`, then the lines the device says on its own (`t`, `k`, `s`, `b`), only those whose first word is listed (all when none).
-- `stream ID sensor NAME HZ` | `stream ID keys` | `stream ID battery`: switches the thing on on the device for as long as the connection lives and sends its lines. Reference counted
+- `stream ID sensor NAME HZ` | `stream ID keys` | `stream ID battery` | `stream ID torch CAMERA`: switches the thing on on the device for as long as the connection lives and sends its lines. Reference counted
   in the daemon (`Dev::lease`): on for the first client (the highest rate asked), the rate follows who is left, off when the last lets go; a refusal (no such sensor) comes back as `error ...`.
 
 ## The clients
@@ -58,6 +58,12 @@ The daemon, `carbonian-device list|info|watch|ctl|events|sensors|sensor|keys|bat
 `s ICM42605M_Accelerometer TIMESTAMP_NS X Y Z`, off on the device when the last client leaves), buttons (`k volume_up down`), the battery by the sticky broadcast through JNI
 (`b 74 2 289 2`: level, status, tenths of a degree, plugged), screend as a client. The device's JNI references are kept in frames (an attached thread never returns to Java).
 At rest: the daemon 0 ticks, 1 wake-up a second.
+
+## Torch (03/11/2026)
+
+`torch CAMERA on|off` on the device (CameraManager.setTorchMode through JNI: the NDK has no torch API and the system asks for no permission); `caps` has `torch` when a camera has a flash
+(`info`: `camera 0 back flash=yes`; the flash tag of the NDK's metadata is 0x50000). In the daemon the torch is leased like a sensor: `stream ID torch CAMERA` holds it, the flash goes
+off when the connection ends, whatever ends it (`carbonian-device torch ID [CAMERA] [SECONDS]`). Tried on a Galaxy A70.
 
 ## Order
 

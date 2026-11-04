@@ -26,6 +26,9 @@ The names of its sensors.
 .BI sensor " ID NAME " [ HZ ]
 A sensor's samples (10 Hz by default), \fBs NAME TIMESTAMP_NS V...\fR, switched on for as long as this runs and off after.
 .TP
+.BI torch " ID " "[CAMERA] [SECONDS]"
+The flash of a camera (the back camera, 0, by default) on until Ctrl-C or SECONDS; it goes off when this ends, whatever ends it.
+.TP
 .BI keys " ID"
 Its buttons (volume, back, ...), as \fBk NAME down|up\fR.
 .TP

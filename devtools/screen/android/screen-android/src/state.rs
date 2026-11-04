@@ -26,6 +26,8 @@ pub struct Shared {
     pub codec: AtomicI32,
     /// What this device decodes, found once: `h264,hevc`.
     pub codecs: OnceLock<String>,
+    /// What this device can do now: `screen,info,sensors,keys,battery` and `torch` if a camera has a flash.
+    pub caps: OnceLock<String>,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -64,6 +66,7 @@ pub fn init(data_path: String) -> &'static Shared {
         fit: AtomicI32::new(0),
         codec: AtomicI32::new(0),
         codecs: OnceLock::new(),
+        caps: OnceLock::new(),
     })
 }
 

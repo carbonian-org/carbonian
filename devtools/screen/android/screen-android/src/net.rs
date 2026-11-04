@@ -5,6 +5,7 @@
 //!   codec h264|hevc        what the picture will be (the Dell chose among the codecs above and its encoders)
 //!   size WxH               the picture's size (the next picture decodes that)
 //!   fit contain|cover|stretch
+//!   torch CAMERA on|off    the flash of a camera (ids from `info`)
 //!   keys on|off            the buttons (volume, back...): `k NAME down|up`
 //!   battery on|off         `b LEVEL STATUS TEMP PLUGGED` now and when it changes
 //!   sensor NAME on HZ      `s NAME TIMESTAMP_NS V...` until `sensor NAME off` or the end of the session
@@ -29,13 +30,14 @@ pub fn handle_line(sh: &Shared, line: &str) -> (String, bool) {
     match t.as_slice() {
         [] => return (String::new(), false),
         ["hello"] => out.push_str(&format!(
-            "hello {} {} {}x{} 0 {} codecs={} caps=screen,info,sensors,keys,battery\n",
+            "hello {} {} {}x{} 0 {} codecs={} caps={}\n",
             sh.id,
             state::model(),
             ww,
             wh,
             if ww >= wh { "landscape" } else { "portrait" },
-            sh.codecs.get_or_init(crate::decoder::probe)
+            sh.codecs.get_or_init(crate::decoder::probe),
+            sh.caps.get_or_init(|| if crate::info::has_flash() { "screen,info,sensors,keys,battery,torch".into() } else { "screen,info,sensors,keys,battery".into() })
         )),
         ["info"] => out.push_str(&crate::info::lines(sh)),
         ["codec", v] => match *v {
@@ -86,6 +88,10 @@ pub fn handle_line(sh: &Shared, line: &str) -> (String, bool) {
             }
             out.push_str("ok\n");
         }
+        ["torch", cam, v @ ("on" | "off")] => match crate::aoa::torch(cam, *v == "on") {
+            Ok(()) => out.push_str("ok\n"),
+            Err(e) => out.push_str(&format!("error {e}\n")),
+        },
         ["sensor", name, "on", hz] => match hz.parse::<f32>() {
             Ok(hz) if hz > 0.0 && hz <= 1000.0 && crate::sensors::on(name, hz) => out.push_str("ok\n"),
             Ok(_) => out.push_str("error no such sensor, or a rate from 0.1 to 1000 Hz\n"),

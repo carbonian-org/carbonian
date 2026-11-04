@@ -137,6 +137,31 @@ pub fn battery() -> Option<[i32; 4]> {
     }
 }
 
+/// The flash of a camera, on or off (CameraManager.setTorchMode through JNI: the NDK has no torch API, and the system asks for no permission for it). Only on the worker
+/// thread. Err: what went wrong (no such camera, no flash, the camera busy).
+pub fn torch(camera: &str, on: bool) -> Result<(), String> {
+    let (env, activity) = JENV.with(|c| c.get());
+    if env.is_null() || activity.is_null() {
+        return Err("no JNI here".into());
+    }
+    let j = Jni { env, activity };
+    let _f = Frame::new(&j);
+    let id = std::ffi::CString::new(camera).map_err(|_| "bad camera id".to_string())?;
+    unsafe {
+        let get = j.method(j.class_of(j.activity), c"getSystemService", c"(Ljava/lang/String;)Ljava/lang/Object;");
+        let mgr = jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, j.activity, get, j.string(c"camera"));
+        if mgr.is_null() {
+            return Err("no camera service".into());
+        }
+        let set = j.method(j.class_of(mgr), c"setTorchMode", c"(Ljava/lang/String;Z)V");
+        jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, mgr, set, j.string(&id), on as i32);
+        if j.failed("setTorchMode") {
+            return Err("that camera has no flash, or it is busy".into());
+        }
+    }
+    Ok(())
+}
+
 static LAST_BATTERY: std::sync::Mutex<[i32; 4]> = std::sync::Mutex::new([-1; 4]);
 
 /// `b LEVEL STATUS TEMP PLUGGED` to the Dell when it changed (or `force`d).
