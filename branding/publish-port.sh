@@ -9,6 +9,8 @@
 #     build machine's gcc (cross field "-") or with <cross>-gcc (installed on first use);
 #   - the Rust programs (a package with a file "rust": carbonian-sixel), built for the port by
 #     rust-deb.sh with the pinned rustup toolchain and the port's cross linker;
+#   - the bundles (a package with a file "bundle": carbonian-xcontainer), Debian's files carried
+#     without installing their packages, by bundle-deb.sh;
 #   - carbonian-desktop for the port (desktop-deb.sh, carbonian-desktop/platform-<platform>);
 #   - extra .debs given as arguments.
 # A version already in the suite is left alone (a rebuilt .deb differs in its bytes). Nothing is
@@ -71,6 +73,12 @@ done
 for r in $D/*/rust; do
   [ -f $r ] && [ -f $(dirname $r)/DEBIAN/control ] || continue
   sh $D/rust-deb.sh $PORT $(basename $(dirname $r))
+done
+
+# files of Debian's packages, carried without installing them (a file "bundle": carbonian-xcontainer)
+for b in $D/*/bundle; do
+  [ -f $b ] && [ -f $(dirname $b)/DEBIAN/control ] || continue
+  sh $D/bundle-deb.sh $PORT $(basename $(dirname $b))
 done
 
 # the metapackage, with the port's own packages (carbonian-desktop/platform-<platform>)

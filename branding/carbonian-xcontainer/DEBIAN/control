@@ -1,0 +1,14 @@
+Package: carbonian-xcontainer
+Version: 1.0.0
+Architecture: amd64
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: x11
+Priority: optional
+Depends: bubblewrap, libc6 (>= 2.38), libdecor-0-0 (>= 0.1.0), libdrm2 (>= 2.4.116), libepoxy0 (>= 1.5.2), libgbm1 (>= 21.3.0~rc1), libgcrypt20 (>= 1.11.0), libgl1, libpixman-1-0 (>= 0.30.0), libtirpc3t64 (>= 1.0.2), libwayland-client0 (>= 1.20.0), libxau6 (>= 1:1.0.11), libxdmcp6, libxshmfence1, libbz2-1.0, libfreetype6 (>= 2.2.1), zlib1g (>= 1:1.1.4), libx11-6, libxkbfile1 (>= 1:1.1.0), xkb-data
+Description: Xwayland in a container, for the programs that still need X
+ Carbonian is Wayland only: no X server package on the system. A program that
+ only speaks X11 (a game on Unity 2020, say) gets an Xwayland of its own,
+ started by /usr/lib/carbonian/xcontainer/xwayland in a bubblewrap
+ container: Debian's Xwayland, xkbcomp and the three libraries only they use
+ are laid over /usr inside the container (an overlay), never on the system.
+ carbonian-steam-client starts it for the games steam.conf marks x11.

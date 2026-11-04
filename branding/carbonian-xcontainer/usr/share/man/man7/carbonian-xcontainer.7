@@ -1,0 +1,61 @@
+.TH CARBONIAN-XCONTAINER 7 2026-11-04 Carbonian "Carbonian"
+.SH NAME
+carbonian-xcontainer \- Xwayland in a container, for the programs that still need X
+.SH SYNOPSIS
+.B /usr/lib/carbonian/xcontainer/xwayland
+.RI [ "Xwayland's arguments" ]
+.SH DESCRIPTION
+Carbonian is Wayland only: no X server package is installed, and
+.I /etc/apt/preferences.d/carbonian-no-x11
+keeps it so.
+A program that only speaks X11 (a game made with Unity 2020, for one) gets an
+Xwayland of its own from this package, for as long as it runs.
+.PP
+The launcher starts Debian's Xwayland in a
+.BR bwrap (1)
+container.
+The few files Xwayland needs beyond the system
+(Xwayland, xkbcomp, libXfont2, libxcvt, libfontenc and the X protocol's error names)
+live in
+.I /usr/lib/carbonian/xcontainer/root
+and are laid over
+.I /usr
+inside the container only, as an overlay;
+.I /var/lib
+is a writable overlay there, for the keymaps xkbcomp compiles.
+Because overlayfs refuses a layer inside another, the files are copied once per
+version to
+.IR $XDG_RUNTIME_DIR/carbonian-xcontainer .
+.PP
+Everything else is the system's: its Mesa or NVIDIA driver, libdrm, the
+Wayland socket, and
+.I /tmp/.X11-unix
+and the network namespace, where the X socket appears for the program to find.
+It is a container for the files, not a sandbox.
+.PP
+With
+.BR \-terminate ,
+it ends after its last client; it also ends with the process that started it.
+.SH EXAMPLES
+A rootful, fullscreen X screen on display :7, for one program:
+.PP
+.nf
+.RS
+/usr/lib/carbonian/xcontainer/xwayland :7 \-fullscreen \-terminate 10 &
+env \-u WAYLAND_DISPLAY DISPLAY=:7 program
+.RE
+.fi
+.PP
+.BR carbonian\-steam\-client (1)
+does this for every game
+.BR steam.conf (5)
+marks
+.BR x11 .
+.SH FILES
+.TP
+.I /usr/share/doc/carbonian-xcontainer/bundled
+the Debian packages the files come from, and their versions
+.SH SEE ALSO
+.BR Xwayland (1),
+.BR bwrap (1),
+.BR carbonian (7)

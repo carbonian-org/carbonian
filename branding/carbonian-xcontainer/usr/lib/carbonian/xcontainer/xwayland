@@ -1,0 +1,26 @@
+#!/bin/sh
+# xwayland [Xwayland's arguments]: Debian's Xwayland for one program, in a bubblewrap container
+# (carbonian-xcontainer(7)). The system has no X server: the few files Xwayland needs beyond it
+# (Xwayland, xkbcomp, libXfont2, libxcvt, libfontenc, protocol.txt) live in
+# /usr/lib/carbonian/xcontainer/root and are laid over /usr inside the container only (an overlay);
+# /var/lib is a writable overlay there too, for the keymaps xkbcomp compiles. Everything else is the
+# system's: its Mesa or NVIDIA driver, libdrm, the Wayland socket, /tmp/.X11-unix (where the X socket
+# appears for the program to find), the network namespace (the abstract X socket). It is a container
+# for the files, not a sandbox: home, devices and network are shared, as the program needs them.
+# Ends with whoever started it (--die-with-parent): carbonian-steam-client's `run` stops it with its game.
+set -e
+L=/usr/lib/carbonian/xcontainer
+V=$(cat $L/version)
+D=${XDG_RUNTIME_DIR:?xwayland: no XDG_RUNTIME_DIR}/carbonian-xcontainer
+# overlayfs refuses a layer that is inside another (/usr/lib/... inside /usr), so the layer is a copy
+# in the runtime directory (tmpfs, about 3 MB), made once per version of the package
+if [ "$(cat "$D/version" 2>/dev/null)" != "$V" ]; then
+	t=$D.new.$$
+	rm -rf "$t"; mkdir -p "$t"; cp -a $L/root/. "$t/"; echo "$V" > "$t/version"
+	rm -rf "$D"; mv -T "$t" "$D"
+fi
+exec bwrap --dev-bind / / \
+	--overlay-src /usr --overlay-src "$D/usr" --ro-overlay /usr \
+	--overlay-src /var/lib --overlay-src "$D/var/lib" --tmp-overlay /var/lib \
+	--die-with-parent \
+	-- /usr/bin/Xwayland "$@"
