@@ -1,0 +1,50 @@
+.TH CARBONIAN-SENSORS 1 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-sensors \- every sensor and the touches of an Android device on the cable, live
+.SH SYNOPSIS
+.B carbonian-sensors
+.RI [ ID ]
+.RB [ \-\-hz
+.IR N ]
+.SH DESCRIPTION
+Asks
+.BR carbonian\-linkd (1)
+for the device's sensors and opens one sensor stream for each, all at once, each in a thread of its own.
+The list shows them by their nature (motion, light, proximity and touch, activity, the maker's own), each with
+its last values in its units, the samples a second it really gets and how long ago the last one came.
+A sensor that reports only on a change (light, proximity, steps) shows its last value until the next.
+.PP
+The touches come first, kept at the top: the app is told to send them, and every finger shows where it is
+(from 0 to 1 of the app's window, and in the device's pixels), for how long it has been down, and the last events.
+.PP
+Without
+.IR ID ,
+the first device with sensors.
+Leaving closes the streams: the daemon switches each sensor off on the device when its last client goes, and the
+touches are switched off too, unless the device is a screen of the shell right now
+.RB ( carbonian\-screen (1)
+needs them).
+.SH OPTIONS
+.TP
+.BI \-\-hz " N"
+The rate asked of every sensor, in samples a second.
+.TP
+.BR \-h ", " \-\-help
+A one-line usage.
+.TP
+.B \-\-version
+The version.
+.SH KEYS
+.TP
+.B q
+Quit (also Ctrl-C).
+.TP
+.BR j / k ", the arrows"
+Scroll.
+.TP
+.BR g / G
+The top, the end.
+.SH SEE ALSO
+.BR carbonian\-device (1),
+.BR carbonian\-linkd (1),
+.BR carbonian\-screen (1)
