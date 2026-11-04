@@ -402,8 +402,16 @@ fn main() {
                 hz = a[i + 1].parse().unwrap_or(10).clamp(1, 200);
                 i += 1;
             }
+            "--version" => {
+                println!("carbonian-sensors {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "-h" | "--help" => {
                 println!("usage: carbonian-sensors [ID] [--hz N]   every sensor of a device on the cable, live (q quits)");
+                return;
+            }
+            "--version" => {
+                println!("carbonian-sensors {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             x if id.is_none() && !x.starts_with('-') => id = Some(x.to_string()),
