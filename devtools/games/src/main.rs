@@ -4,6 +4,7 @@
 //! Plan: carbonian-control/plans/steam-client.md.
 
 mod conf;
+mod cover;
 mod install;
 mod launch;
 mod setup;
@@ -32,6 +33,7 @@ usage: carbonian-games [COMMAND [ARGS]]
   run [--dry-run] GAME
                      start a game (--dry-run: print the command)
   status             the installed games, their size and build
+  cover GAME         a game's cover, in sixel, on this terminal
   uninstall GAME     remove a game from ~/steamapps
 
 GAME is an appid or a name (a unique part of it is enough).
@@ -63,6 +65,7 @@ fn main() -> ExitCode {
         Some("update") => done(update(&args[1..])),
         Some("status") => done(status(&args[1..])),
         Some("uninstall") => done(uninstall(&args[1..])),
+        Some("cover") => done(cover_cmd(&args[1..])),
         Some(other) => {
             eprintln!("carbonian-games: unknown command {other:?}\n\n{USAGE}");
             ExitCode::from(2)
@@ -305,5 +308,18 @@ fn info(args: &[String]) -> Result<(), String> {
     }
     let _ = writeln!(t, "  store       https://store.steampowered.com/app/{}", g.appid);
     let _ = std::io::stdout().lock().write_all(t.as_bytes());
+    Ok(())
+}
+
+fn cover_cmd(args: &[String]) -> Result<(), String> {
+    let [what] = args else { return Err("usage: cover GAME".into()) };
+    let games = games()?;
+    let g = resolve(&games, what)?;
+    // a third of the terminal's width in pixels, when it says; 300 pixels otherwise
+    let w = sys::term_size(1).map_or(300, |(_, (xp, _))| if xp > 0 { usize::from(xp) / 3 } else { 300 });
+    let six = cover::sixel(g.appid, w, w * 3 / 2).ok_or_else(|| format!("{}: Steam has no picture of it", g.name))?;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(&six);
+    let _ = writeln!(out, "\n{} ({})", g.name, g.appid);
     Ok(())
 }

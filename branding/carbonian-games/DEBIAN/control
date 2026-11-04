@@ -1,5 +1,5 @@
 Package: carbonian-games
-Version: 0.2.0
+Version: 0.3.0
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Section: games
@@ -12,7 +12,9 @@ Description: your game library: the games of your Steam account, without the Ste
  Steam Linux Runtime (a container with its own 32-bit libraries: the system
  needs no i386 at all); `carbonian-games setup` fetches both from Valve, and
  `carbonian-games login` lets SteamCMD ask for the password and keep the
- login: this program never sees it. Native Linux games for now.
+ login: this program never sees it. The screen shows each game's cover (in
+ sixel, from Steam's CDN) and filters the native, the installed or every
+ game. Native Linux games for now.
  .
  Per game, games.conf sets environment, arguments, and `x11` for the games that
  only speak X: those get an Xwayland of their own from carbonian-xcontainer, a

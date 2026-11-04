@@ -1,14 +1,17 @@
 [package]
 name = "carbonian-games"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Your game library: the games of your Steam account, downloaded by SteamCMD, listed, installed and run (native Linux, in containers)"
 license = "GPL-3.0-or-later"
 publish = false
 
-# std only so far; SteamCMD (/usr/games/steamcmd) does the talking to Steam.
+# SteamCMD does the talking to Steam; the covers come from Steam's CDN (curl), decoded here and drawn in
+# sixel by the house's encoder.
 [dependencies]
+carbonian-sixel = { path = "../../notebook/sixel" }
+zune-jpeg = "0.5"
 
 [lints.rust]
 missing_debug_implementations = "warn"

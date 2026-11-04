@@ -1,15 +1,16 @@
 //! The screen: the account's games, what is installed in the library folder, and installing one.
 //!
 //!   ↑ ↓ PgUp PgDn Home End   move          /   search (Esc clears it)
-//!   Enter                    run           Tab native Linux games / every game
+//!   Enter                    run           Tab native Linux games / installed / every game
 //!   i                        install
 //!   q                        quit (twice while an install runs: it stops it; `install` again resumes)
 
 use crate::conf::{self, Conf};
+use crate::cover;
 use crate::install::{self, Progress, State};
 use crate::library::{Game, Runs};
 use crate::sys;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt as _;
@@ -33,8 +34,38 @@ enum Key {
     Char(char),
 }
 
+/// Which games the list shows (Tab goes round them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    Native,
+    Installed,
+    All,
+}
+
+impl View {
+    fn next(self) -> View {
+        match self {
+            View::Native => View::Installed,
+            View::Installed => View::All,
+            View::All => View::Native,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            View::Native => "native Linux",
+            View::Installed => "installed",
+            View::All => "every game",
+        }
+    }
+}
+
+/// A cover at a size: the game and the pixel box it was made for.
+type CoverKey = (u32, usize, usize);
+
 #[derive(Debug)]
 enum Event {
+    Cover(CoverKey, Option<Vec<u8>>),
     Keys(Vec<Key>),
     Pid(u32),
     Line(String),
@@ -56,7 +87,7 @@ struct App {
     conf: Conf,
     games: Vec<Game>,
     states: HashMap<u32, State>,
-    all: bool,
+    view: View,
     query: String,
     searching: bool,
     sel: usize,
@@ -65,6 +96,12 @@ struct App {
     message: String,
     quit_armed: bool,
     running: HashMap<u32, (String, Child)>,
+    /// The terminal's cell size in pixels (0: it does not say, and there are no covers).
+    cell: (usize, usize),
+    covers: HashMap<CoverKey, Option<Vec<u8>>>,
+    cover_pending: HashSet<CoverKey>,
+    /// What the cover panel shows now (a cover, its placeholder, or nothing: None redraws it).
+    cover_shown: Option<CoverKey>,
 }
 
 /// Keys from the bytes one read gave: escape sequences whole, a lone ESC as Esc.
@@ -127,7 +164,15 @@ impl App {
         self.games
             .iter()
             .enumerate()
-            .filter(|(_, g)| self.all || g.runs == Runs::Native)
+            .filter(|(_, g)| match self.view {
+                View::Native => g.runs == Runs::Native,
+                View::All => true,
+                View::Installed => {
+                    matches!(self.states.get(&g.appid), Some(State::Installed { .. } | State::Partial))
+                        || self.running.contains_key(&g.appid)
+                        || self.job.as_ref().is_some_and(|j| j.appid == g.appid)
+                }
+            })
             .filter(|(_, g)| q.is_empty() || g.name.to_lowercase().contains(&q) || g.appid.to_string().contains(&q))
             .map(|(i, _)| i)
             .collect()
@@ -262,7 +307,7 @@ impl App {
             Key::Char('/') => self.searching = true,
             Key::Esc => self.query.clear(),
             Key::Tab => {
-                self.all = !self.all;
+                self.view = self.view.next();
                 self.sel = 0;
             }
             Key::Enter => {
@@ -334,12 +379,78 @@ impl App {
                     };
                 }
             }
+            Event::Cover(key, six) => {
+                self.cover_pending.remove(&key);
+                if self.covers.len() > 48 {
+                    self.covers.clear();
+                }
+                self.covers.insert(key, six);
+                if self.cover_shown == Some(key) {
+                    self.cover_shown = None;
+                }
+            }
             Event::Keys(_) | Event::InputClosed => {}
         }
     }
 
+    /// The list's width, and the cover panel (its first column, 1-based, and its width) when there is room
+    /// for one and the terminal says its cell size.
+    fn layout(&self, cols: usize) -> (usize, Option<(usize, usize)>) {
+        if self.cell.0 == 0 || self.cell.1 == 0 || cols < 100 {
+            return (cols, None);
+        }
+        let panel = (cols * 36 / 100).min(70);
+        let list_w = cols - panel - 1;
+        (list_w, Some((list_w + 2, panel)))
+    }
+
+    /// The cover panel's bytes: nothing when it already shows the selected game's cover; else the panel
+    /// cleared and the cover drawn (or "cover…" while it is made, in a thread, or a word when there is none).
+    fn cover_frame(&mut self, tx: &Sender<Event>, cols: usize, rows: usize) -> Vec<u8> {
+        let (_, Some((col, panel))) = self.layout(cols) else {
+            self.cover_shown = None;
+            return Vec::new();
+        };
+        let list_rows = rows.saturating_sub(4);
+        let visible = self.visible();
+        let appid = visible.get(self.sel).map_or(0, |&i| self.games[i].appid);
+        let key = (appid, (panel - 1) * self.cell.0, list_rows * self.cell.1);
+        if self.cover_shown == Some(key) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for r in 0..list_rows {
+            let _ = write!(out, "\x1b[{};{col}H{}", r + 3, " ".repeat(panel));
+        }
+        self.cover_shown = Some(key);
+        if appid == 0 {
+            return out;
+        }
+        match self.covers.get(&key) {
+            Some(Some(six)) => {
+                let _ = write!(out, "\x1b[3;{col}H");
+                out.extend_from_slice(six);
+            }
+            Some(None) => {
+                let _ = write!(out, "\x1b[3;{col}H\x1b[2m(no cover on Steam)\x1b[0m");
+            }
+            None => {
+                let _ = write!(out, "\x1b[3;{col}H\x1b[2mcover…\x1b[0m");
+                if self.cover_pending.insert(key) {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        let six = cover::sixel(key.0, key.1, key.2);
+                        let _ = tx.send(Event::Cover(key, six));
+                    });
+                }
+            }
+        }
+        out
+    }
+
     fn draw(&mut self, cols: usize, rows: usize) -> String {
         let list_rows = rows.saturating_sub(4);
+        let (list_w, _) = self.layout(cols);
         let visible = self.visible();
         self.sel = self.sel.min(visible.len().saturating_sub(1));
         if self.sel < self.top {
@@ -351,12 +462,12 @@ impl App {
         let installed = self.states.values().filter(|s| matches!(s, State::Installed { .. })).count();
         let mut f = String::from("\x1b[?25l\x1b[H");
         let head = format!(
-            " Games · {} · {} installed · {} native of {} · {}",
+            " Games · {} · {} installed · {} native of {} · {} [Tab]",
             self.conf.library.display(),
             installed,
             native,
             self.games.len(),
-            if self.all { "every game [Tab]" } else { "native Linux [Tab]" }
+            self.view.label()
         );
         let _ = write!(f, "\x1b[1m{}\x1b[0m\r\n", fit(&head, cols));
         let search = if self.searching || !self.query.is_empty() {
@@ -366,10 +477,11 @@ impl App {
         };
         let _ = write!(f, "\x1b[2m{}\x1b[0m\r\n", fit(&search, cols));
         let state_w = 22;
-        let name_w = cols.saturating_sub(8 + 3 + state_w + 2);
+        // a row is exactly list_w wide, never cleared past it: the cover panel beside it keeps its picture
+        let name_w = list_w.saturating_sub(13 + state_w);
         for row in 0..list_rows {
             let Some(&i) = visible.get(self.top + row) else {
-                f.push_str("\x1b[2K\r\n");
+                let _ = write!(f, "{}\r\n", " ".repeat(list_w));
                 continue;
             };
             let g = &self.games[i];
@@ -388,7 +500,7 @@ impl App {
             let sel = self.top + row == self.sel;
             let _ = write!(
                 f,
-                "{}{} {:>8}  {} \x1b[{colour}m{}\x1b[0m\x1b[K\r\n",
+                "{}{} {:>8}  {} \x1b[{colour}m{}\x1b[0m\r\n",
                 if sel { "\x1b[7m" } else { "" },
                 if sel { "▌" } else { " " },
                 g.appid,
@@ -411,7 +523,7 @@ impl App {
             None => format!(" {}", self.message),
         };
         let _ = write!(f, "\x1b[36m{}\x1b[0m\r\n", fit(&status, cols));
-        let help = " ↑↓ move  Enter run  / search  i install  Tab native/all  q quit";
+        let help = " ↑↓ move  Enter run  / search  i install  Tab native/installed/all  q quit";
         let _ = write!(f, "\x1b[2m{}\x1b[0m", fit(help, cols));
         f
     }
@@ -431,7 +543,7 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
         conf,
         games,
         states,
-        all: false,
+        view: View::Native,
         query: String::new(),
         searching: false,
         sel: 0,
@@ -440,6 +552,10 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
         message: String::new(),
         quit_armed: false,
         running: HashMap::new(),
+        cell: (0, 0),
+        covers: HashMap::new(),
+        cover_pending: HashSet::new(),
+        cover_shown: None,
     };
     let (tx, rx): (Sender<Event>, Receiver<Event>) = mpsc::channel();
     let input = tx.clone();
@@ -463,15 +579,21 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
     let mut size = (0, 0);
     let mut dirty = true;
     loop {
-        let now = sys::term_size(1).map_or((80, 24), |((c, r), _)| (usize::from(c), usize::from(r)));
+        let (now, px) = sys::term_size(1).map_or(((80, 24), (0, 0)), |((c, r), (xp, yp))| {
+            ((usize::from(c), usize::from(r)), (usize::from(xp), usize::from(yp)))
+        });
         if now != size {
             size = now;
+            app.cell = if px.0 > 0 && px.1 > 0 { (px.0 / size.0, px.1 / size.1) } else { (0, 0) };
+            app.cover_shown = None;
             let _ = out.write_all(b"\x1b[2J");
             dirty = true;
         }
         if dirty {
             let frame = app.draw(size.0, size.1);
             let _ = out.write_all(frame.as_bytes());
+            let pic = app.cover_frame(&tx, size.0, size.1);
+            let _ = out.write_all(&pic);
             let _ = out.flush();
         }
         let e = match rx.recv_timeout(Duration::from_millis(250)) {

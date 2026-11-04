@@ -104,7 +104,11 @@ dependencies = [
 
 [[package]]
 name = "carbonian-games"
-version = "0.2.0"
+version = "0.3.0"
+dependencies = [
+ "carbonian-sixel",
+ "zune-jpeg",
+]
 
 [[package]]
 name = "carbonian-keyboard"

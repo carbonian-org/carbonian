@@ -17,7 +17,10 @@ this program never sees it.
 Native Linux games for now.
 .PP
 With no command it opens its screen: the games, what is installed, and how far an
-install has gone.
+install has gone; beside the list, the selected game's cover, in sixel, when the terminal
+is 100 columns wide or more and says its size in pixels (foot does).
+The covers come from Steam's CDN once, and are kept in
+.IR ~/.cache/carbonian/games/covers .
 .TP
 .BR \(ua " " \(da " PgUp PgDn Home End"
 move
@@ -33,7 +36,8 @@ install it
 search (Esc clears it)
 .TP
 .B Tab
-the native Linux games, or every game with how it would run (Proton: the Steam Deck verdict)
+the native Linux games, the installed ones (and any installing or running), or every game
+with how it would run (Proton: the Steam Deck verdict)
 .TP
 .B q
 quit (twice while an install runs: it stops it; installing again resumes it)
@@ -83,6 +87,9 @@ ended with the game; closing that window ends the game.
 .TP
 .B status
 the installed games, their size and build.
+.TP
+.BI cover " game"
+the game's cover, in sixel, on this terminal.
 .TP
 .BI uninstall " game"
 removes the game's folder and its manifest.
