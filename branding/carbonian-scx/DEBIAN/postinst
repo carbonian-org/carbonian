@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+# on by default (the user's decision, 03/11): enabled at install, started now when the running kernel has sched_ext
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+	if [ -z "$2" ]; then systemctl enable carbonian-scx.service >/dev/null 2>&1 || true; fi
+	if [ -d /sys/kernel/sched_ext ]; then systemctl try-restart carbonian-scx.service >/dev/null 2>&1 || true
+		systemctl is-enabled -q carbonian-scx.service && systemctl start carbonian-scx.service >/dev/null 2>&1 || true; fi
+fi

@@ -1,0 +1,8 @@
+# carbonian-scx is scx_bpfland, built from the sched-ext project's release by branding/rust-deb.sh (factory/README.md,
+# "Rust"): the tarball pinned by its sha256, its crates vendored on the factory, the build offline; its BPF part is
+# compiled by clang at build time (the factory host has clang, libelf-dev, zlib1g-dev). PC only: sched_ext is x86's here.
+fetch   https://github.com/sched-ext/scx/archive/refs/tags/v1.1.4.tar.gz efce300f7816c2ef14028acee58150c792dadf4ebe4950aff263b54771adb2f4
+bin     scx_bpfland
+arches  amd64
+install LICENSE usr/share/doc/carbonian-scx/copyright
+test    {} --version

@@ -1,0 +1,30 @@
+.TH SCHEDULER.CONF 5 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+scheduler.conf \- the CPU scheduler carbonian-scx runs
+.SH SYNOPSIS
+.I /etc/carbonian/scheduler.conf
+.SH DESCRIPTION
+One setting per line,
+.IR "key value" ;
+.B #
+starts a comment. The shipped file shows each setting with its default, commented. It is read when the
+.BR carbonian-scx (8)
+service starts:
+.B sudo systemctl restart carbonian-scx
+applies a change. A bad value is ignored (the defaults run). There is no user file: the scheduler is the machine's.
+.SH SETTINGS
+.TP
+.BR scheduler " bpfland|none"
+.B bpfland
+(the default): scx_bpfland, made for an interactive desktop.
+.BR none :
+the kernel's own scheduler (EEVDF), as without the package.
+.TP
+.BI options " WORDS"
+More options for the scheduler, as
+.B scx_bpfland \-\-help
+lists them (for example
+.BR "options \-\-slice\-us 500" ).
+None by default.
+.SH SEE ALSO
+.BR carbonian-scx (8)

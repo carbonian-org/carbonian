@@ -1,0 +1,15 @@
+Package: carbonian-scx
+Version: 1.1.4+carbonian1
+Architecture: amd64
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: admin
+Priority: optional
+Depends: libelf1t64, zlib1g, libzstd1
+Description: Carbonian's CPU scheduler for daily desktop use (sched_ext, scx_bpfland)
+ scx_bpfland from the sched-ext project (scx 1.1.4), a scheduler written in BPF that
+ the kernel runs through sched_ext: it favours interactive work (windows, the terminal,
+ audio) over background jobs, for a desktop that stays responsive under load. The
+ carbonian-scx service starts it at boot when the kernel has sched_ext (Carbonian's
+ kernel 7.3.1-1carbonian2 and later); if it ever fails the kernel returns to its own
+ scheduler (EEVDF) by itself. /etc/carbonian/scheduler.conf chooses it ("scheduler
+ none" turns it off); carbonian-scx(8) says more.

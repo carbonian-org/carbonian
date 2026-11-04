@@ -26,6 +26,8 @@
 #                          e.g. release-unwind for a program that catches its panics)
 #     install <path> <dest> [<mode>]   optional, any number: a file of the source into the .deb (dest
 #                          relative to /; a dest ending in .gz is gzipped, as man pages are)
+#     arches  <arch>...    optional: the only architectures it is built for (carbonian-scx: amd64; sched_ext and its BPF
+#                          schedulers are for the PC); on another port the package is skipped, quietly
 #     test    <command>    optional: run in <dir> with {} replaced by the port's binary; the package
 #                          is published only when it passes
 #   anything else under branding/<package>/ (but rust-toolchain.toml) goes into the .deb as it is.
@@ -51,6 +53,8 @@ A=$(port_get $PORT arch); CROSS=$(port_get $PORT cross)
 REPO=$BUILD_ROOT/carbonian/repo
 export GNUPGHOME=$BUILD_ROOT/carbonian/gnupg
 conf() { sed -n "s/^$1[[:space:]]\{1,\}//p" $D/$P/rust | head -1; }
+ARCHES=$(conf arches)
+if [ -n "$ARCHES" ]; then case " $ARCHES " in *" $A "*) ;; *) exit 0 ;; esac; fi
 TEST=$(conf test); FETCH=$(conf fetch); PROF=$(conf profile); PROF=${PROF:-release}
 V=$(awk '/^Version:/{print $2}' $D/$P/DEBIAN/control)
 if [ -z "${RUST_DEB_OUT:-}" ] && [ "$(reprepro -b $REPO --list-format '${version}' list $SUITE $P | head -1)" = "$V" ]; then

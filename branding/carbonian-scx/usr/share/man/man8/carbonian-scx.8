@@ -1,0 +1,46 @@
+.TH CARBONIAN-SCX 8 "2026-11-03" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-scx \- Carbonian's CPU scheduler for daily desktop use (sched_ext, scx_bpfland)
+.SH SYNOPSIS
+.B systemctl
+.RB { status | restart | stop | disable }
+.B carbonian-scx
+.SH DESCRIPTION
+The
+.B carbonian-scx
+service runs
+.BR scx_bpfland ,
+a CPU scheduler from the sched-ext project, written in BPF and run by the kernel through sched_ext.
+It favours interactive work (windows, the terminal, audio) over background jobs, so the desktop stays responsive
+while the machine is busy.
+.PP
+It is on by default: the package enables the service, and it starts at boot when the running kernel has
+sched_ext (the directory
+.I /sys/kernel/sched_ext
+exists: Carbonian's kernel 7.3.1-1carbonian2 and later). With another kernel the service is skipped and nothing
+changes. While it runs,
+.I /sys/kernel/sched_ext/root/ops
+names it.
+.PP
+If the scheduler fails, the kernel takes its own scheduler (EEVDF) back by itself; systemd starts it again, and after
+three failures within a minute it stays off until the next boot.
+.SH FILES
+.TP
+.I /etc/carbonian/scheduler.conf
+Which scheduler runs, and its options:
+.BR scheduler.conf (5).
+.TP
+.I /usr/lib/carbonian/carbonian-scx-run
+What the service runs: it reads the file and starts the scheduler.
+.SH EXAMPLES
+Turn it off (the kernel's own scheduler):
+.RS
+.nf
+echo 'scheduler none' | sudo tee -a /etc/carbonian/scheduler.conf
+sudo systemctl restart carbonian-scx
+.fi
+.RE
+.SH SEE ALSO
+.BR scheduler.conf (5),
+.BR carbonian (7),
+.BR systemctl (1)

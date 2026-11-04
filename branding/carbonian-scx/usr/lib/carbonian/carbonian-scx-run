@@ -1,0 +1,15 @@
+#!/bin/sh
+# carbonian-scx-run: start the scheduler /etc/carbonian/scheduler.conf names (the carbonian-scx service runs this).
+#   scheduler bpfland|none     bpfland: scx_bpfland; none: the kernel's own scheduler (EEVDF)
+#   options ...                more options for the scheduler (scx_bpfland --help)
+# A bad value is ignored (bpfland, no options).
+conf=/etc/carbonian/scheduler.conf
+key() { [ -r "$conf" ] && sed -n "s/^[[:space:]]*$1[[:space:]=]\{1,\}//p" "$conf" | tail -1; }
+sched=$(key scheduler); opts=$(key options)
+case $sched in
+  none) echo "carbonian-scx: scheduler none in $conf: the kernel's own scheduler runs"; exit 0 ;;
+  ''|bpfland) ;;
+  *) echo "carbonian-scx: unknown scheduler '$sched' in $conf: bpfland" >&2 ;;
+esac
+# shellcheck disable=SC2086  # options are words
+exec /usr/bin/scx_bpfland $opts

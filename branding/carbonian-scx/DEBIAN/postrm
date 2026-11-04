@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = purge ] || [ "$1" = remove ]; then
+	systemctl disable carbonian-scx.service >/dev/null 2>&1 || true
+	[ -d /run/systemd/system ] && systemctl daemon-reload >/dev/null 2>&1 || true
+fi

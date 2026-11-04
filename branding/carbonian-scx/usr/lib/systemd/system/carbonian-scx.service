@@ -1,0 +1,17 @@
+[Unit]
+Description=Carbonian's CPU scheduler (sched_ext: scx_bpfland, /etc/carbonian/scheduler.conf)
+Documentation=man:carbonian-scx(8) man:scheduler.conf(5)
+# only a kernel with sched_ext (Carbonian's 7.3.1-1carbonian2 and later); without it the service is skipped
+ConditionPathIsDirectory=/sys/kernel/sched_ext
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/lib/carbonian/carbonian-scx-run
+Restart=on-failure
+RestartSec=5s
+# a scheduler that keeps failing stays off until the next boot: the kernel's own (EEVDF) runs meanwhile
+StartLimitIntervalSec=60s
+StartLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target
