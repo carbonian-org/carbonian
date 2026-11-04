@@ -1,0 +1,21 @@
+[package]
+name = "carbonian-steam-client"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "The Steam library without the Steam client: SteamCMD downloads, this lists, installs and runs the native Linux games"
+license = "GPL-3.0-or-later"
+publish = false
+
+# std only so far; SteamCMD (/usr/games/steamcmd) does the talking to Steam.
+[dependencies]
+
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+doc_markdown = "allow"

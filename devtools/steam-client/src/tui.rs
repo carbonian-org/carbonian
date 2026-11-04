@@ -1,0 +1,455 @@
+//! The screen: the account's games, what is installed in the library folder, and installing one.
+//!
+//!   ↑ ↓ PgUp PgDn Home End   move          /   search (Esc clears it)
+//!   i                        install       Tab native Linux games / every game
+//!   q                        quit (twice while an install runs: it stops it; `install` again resumes)
+
+use crate::conf::Conf;
+use crate::install::{self, Progress, State};
+use crate::library::{Game, Runs};
+use crate::sys;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::{self, Read, Write};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    Enter,
+    Esc,
+    Tab,
+    Backspace,
+    CtrlC,
+    Char(char),
+}
+
+#[derive(Debug)]
+enum Event {
+    Keys(Vec<Key>),
+    Pid(u32),
+    Line(String),
+    Done(Result<(), String>),
+    InputClosed,
+}
+
+#[derive(Debug)]
+struct Job {
+    appid: u32,
+    name: String,
+    pid: Option<u32>,
+    progress: Option<Progress>,
+    last: String,
+}
+
+#[derive(Debug)]
+struct App {
+    conf: Conf,
+    games: Vec<Game>,
+    states: HashMap<u32, State>,
+    all: bool,
+    query: String,
+    searching: bool,
+    sel: usize,
+    top: usize,
+    job: Option<Job>,
+    message: String,
+    quit_armed: bool,
+}
+
+/// Keys from the bytes one read gave: escape sequences whole, a lone ESC as Esc.
+fn keys(bytes: &[u8]) -> Vec<Key> {
+    let mut out = Vec::new();
+    let text = String::from_utf8_lossy(bytes);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let k = match c {
+            '\x1b' => match chars.peek() {
+                Some('[' | 'O') => {
+                    chars.next();
+                    let mut seq = String::new();
+                    while let Some(&d) = chars.peek() {
+                        chars.next();
+                        seq.push(d);
+                        if d.is_ascii_alphabetic() || d == '~' {
+                            break;
+                        }
+                    }
+                    match seq.as_str() {
+                        "A" => Key::Up,
+                        "B" => Key::Down,
+                        "5~" => Key::PageUp,
+                        "6~" => Key::PageDown,
+                        "H" | "1~" => Key::Home,
+                        "F" | "4~" => Key::End,
+                        _ => continue,
+                    }
+                }
+                _ => Key::Esc,
+            },
+            '\r' | '\n' => Key::Enter,
+            '\t' => Key::Tab,
+            '\x7f' | '\x08' => Key::Backspace,
+            '\x03' => Key::CtrlC,
+            c if c.is_control() => continue,
+            c => Key::Char(c),
+        };
+        out.push(k);
+    }
+    out
+}
+
+/// `s` cut or padded to `w` columns (one per char: the names are mostly Latin).
+fn fit(s: &str, w: usize) -> String {
+    let n = s.chars().count();
+    if n <= w {
+        format!("{s}{}", " ".repeat(w - n))
+    } else if w > 0 {
+        format!("{}…", s.chars().take(w - 1).collect::<String>())
+    } else {
+        String::new()
+    }
+}
+
+impl App {
+    fn visible(&self) -> Vec<usize> {
+        let q = self.query.to_lowercase();
+        self.games
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| self.all || g.runs == Runs::Native)
+            .filter(|(_, g)| q.is_empty() || g.name.to_lowercase().contains(&q) || g.appid.to_string().contains(&q))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn refresh_state(&mut self, appid: u32) {
+        if let Some(g) = self.games.iter().find(|g| g.appid == appid) {
+            self.states.insert(appid, install::state(&self.conf, g));
+        }
+    }
+
+    fn start_install(&mut self, game: &Game, tx: &Sender<Event>) {
+        if let Some(j) = &self.job {
+            self.message = format!("one install at a time: {} is installing", j.name);
+            return;
+        }
+        if game.runs != Runs::Native {
+            self.message = format!("{}: only native Linux games for now ({})", game.name, game.runs.label());
+            return;
+        }
+        self.job = Some(Job {
+            appid: game.appid,
+            name: game.name.clone(),
+            pid: None,
+            progress: None,
+            last: "starting SteamCMD".into(),
+        });
+        self.message.clear();
+        let (conf, game, tx) = (self.conf.clone(), game.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let tx2 = tx.clone();
+            let r = install::install(
+                &conf,
+                &game,
+                &mut |l| {
+                    let _ = tx.send(Event::Line(l.to_owned()));
+                },
+                &mut |pid| {
+                    let _ = tx2.send(Event::Pid(pid));
+                },
+            );
+            let _ = tx.send(Event::Done(r));
+        });
+    }
+
+    /// Handles a key; true to quit.
+    fn key(&mut self, k: &Key, tx: &Sender<Event>, rows: usize) -> bool {
+        let visible = self.visible();
+        let page = rows.max(1);
+        if self.searching {
+            match k {
+                Key::Esc => {
+                    self.query.clear();
+                    self.searching = false;
+                }
+                Key::Enter => self.searching = false,
+                Key::Backspace => {
+                    self.query.pop();
+                }
+                Key::Char(c) => self.query.push(*c),
+                Key::CtrlC => return self.quit(),
+                _ => return self.move_key(k, visible.len(), page),
+            }
+            self.sel = 0;
+            return false;
+        }
+        if *k != Key::Char('q') && *k != Key::CtrlC {
+            self.quit_armed = false;
+        }
+        match k {
+            Key::Char('q') | Key::CtrlC => return self.quit(),
+            Key::Char('/') => self.searching = true,
+            Key::Esc => self.query.clear(),
+            Key::Tab => {
+                self.all = !self.all;
+                self.sel = 0;
+            }
+            Key::Char('i') => {
+                if let Some(&i) = visible.get(self.sel) {
+                    let g = self.games[i].clone();
+                    self.start_install(&g, tx);
+                }
+            }
+            _ => return self.move_key(k, visible.len(), page),
+        }
+        false
+    }
+
+    fn move_key(&mut self, k: &Key, n: usize, page: usize) -> bool {
+        let last = n.saturating_sub(1);
+        self.sel = match k {
+            Key::Up | Key::Char('k') => self.sel.saturating_sub(1),
+            Key::Down | Key::Char('j') => (self.sel + 1).min(last),
+            Key::PageUp => self.sel.saturating_sub(page),
+            Key::PageDown => (self.sel + page).min(last),
+            Key::Home | Key::Char('g') => 0,
+            Key::End | Key::Char('G') => last,
+            _ => self.sel,
+        };
+        false
+    }
+
+    fn quit(&mut self) -> bool {
+        let Some(job) = &self.job else { return true };
+        if self.quit_armed {
+            if let Some(pid) = job.pid {
+                sys::terminate(pid);
+            }
+            return true;
+        }
+        self.quit_armed = true;
+        self.message = format!("{} is installing: q again stops it (install resumes it later)", job.name);
+        false
+    }
+
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::Pid(p) => {
+                if let Some(j) = &mut self.job {
+                    j.pid = Some(p);
+                }
+            }
+            Event::Line(l) => {
+                if let Some(j) = &mut self.job {
+                    if let Some(p) = install::progress(&l) {
+                        j.progress = Some(p);
+                    } else if !l.trim().is_empty() {
+                        l.trim().clone_into(&mut j.last);
+                    }
+                }
+            }
+            Event::Done(r) => {
+                if let Some(j) = self.job.take() {
+                    self.refresh_state(j.appid);
+                    self.message = match r {
+                        Ok(()) => format!("{} installed in {}", j.name, self.conf.library.display()),
+                        Err(e) => format!("{}: {e}", j.name),
+                    };
+                }
+            }
+            Event::Keys(_) | Event::InputClosed => {}
+        }
+    }
+
+    fn draw(&mut self, cols: usize, rows: usize) -> String {
+        let list_rows = rows.saturating_sub(4);
+        let visible = self.visible();
+        self.sel = self.sel.min(visible.len().saturating_sub(1));
+        if self.sel < self.top {
+            self.top = self.sel;
+        } else if list_rows > 0 && self.sel >= self.top + list_rows {
+            self.top = self.sel + 1 - list_rows;
+        }
+        let native = self.games.iter().filter(|g| g.runs == Runs::Native).count();
+        let installed = self.states.values().filter(|s| matches!(s, State::Installed { .. })).count();
+        let mut f = String::from("\x1b[?25l\x1b[H");
+        let head = format!(
+            " Steam · {} · {} installed · {} native of {} · {}",
+            self.conf.library.display(),
+            installed,
+            native,
+            self.games.len(),
+            if self.all { "every game [Tab]" } else { "native Linux [Tab]" }
+        );
+        let _ = write!(f, "\x1b[1m{}\x1b[0m\r\n", fit(&head, cols));
+        let search = if self.searching || !self.query.is_empty() {
+            format!(" /{}{}", self.query, if self.searching { "▏" } else { "" })
+        } else {
+            String::new()
+        };
+        let _ = write!(f, "\x1b[2m{}\x1b[0m\r\n", fit(&search, cols));
+        let state_w = 22;
+        let name_w = cols.saturating_sub(8 + 3 + state_w + 2);
+        for row in 0..list_rows {
+            let Some(&i) = visible.get(self.top + row) else {
+                f.push_str("\x1b[2K\r\n");
+                continue;
+            };
+            let g = &self.games[i];
+            let (state, colour) = match (&self.job, self.states.get(&g.appid)) {
+                (Some(j), _) if j.appid == g.appid => (
+                    j.progress.as_ref().map_or("installing".into(), |p| format!("{} {:.0}%", p.what, p.percent)),
+                    "36",
+                ),
+                (_, Some(State::Installed { bytes, .. })) => (format!("installed {}", install::human(*bytes)), "32"),
+                (_, Some(State::Partial)) => ("partial".into(), "33"),
+                _ if g.runs != Runs::Native => (g.runs.label().into(), "2"),
+                _ => (String::new(), "0"),
+            };
+            let name = format!("{}{}", g.name, if g.demo { " [demo]" } else { "" });
+            let sel = self.top + row == self.sel;
+            let _ = write!(
+                f,
+                "{}{} {:>8}  {} \x1b[{colour}m{}\x1b[0m\x1b[K\r\n",
+                if sel { "\x1b[7m" } else { "" },
+                if sel { "▌" } else { " " },
+                g.appid,
+                fit(&name, name_w),
+                fit(&state, state_w),
+            );
+        }
+        let status = match &self.job {
+            Some(j) => match &j.progress {
+                Some(p) if p.total > 0 => format!(
+                    " {}: {} {:.1}% ({} / {})",
+                    j.name,
+                    p.what,
+                    p.percent,
+                    install::human(p.done),
+                    install::human(p.total)
+                ),
+                _ => format!(" {}: {}", j.name, j.last),
+            },
+            None => format!(" {}", self.message),
+        };
+        let _ = write!(f, "\x1b[36m{}\x1b[0m\r\n", fit(&status, cols));
+        let help = " ↑↓ move  / search  i install  Tab native/all  q quit";
+        let _ = write!(f, "\x1b[2m{}\x1b[0m", fit(help, cols));
+        f
+    }
+}
+
+/// Runs the screen until `q`.
+///
+/// # Errors
+/// When stdin is not a terminal.
+pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
+    let _raw = sys::raw_mode(0).map_err(|e| format!("the screen needs a terminal ({e}); try `list`"))?;
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(b"\x1b[?1049h\x1b[?25l");
+    let screen = Screen;
+    let states = games.iter().map(|g| (g.appid, install::state(&conf, g))).collect();
+    let mut app = App {
+        conf,
+        games,
+        states,
+        all: false,
+        query: String::new(),
+        searching: false,
+        sel: 0,
+        top: 0,
+        job: None,
+        message: String::new(),
+        quit_armed: false,
+    };
+    let (tx, rx): (Sender<Event>, Receiver<Event>) = mpsc::channel();
+    let input = tx.clone();
+    std::thread::spawn(move || {
+        let mut stdin = io::stdin();
+        let mut buf = [0u8; 256];
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => {
+                    let _ = input.send(Event::InputClosed);
+                    return;
+                }
+                Ok(n) => {
+                    if input.send(Event::Keys(keys(&buf[..n]))).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    let mut size = (0, 0);
+    let mut dirty = true;
+    loop {
+        let now = sys::term_size(1).map_or((80, 24), |((c, r), _)| (usize::from(c), usize::from(r)));
+        if now != size {
+            size = now;
+            let _ = out.write_all(b"\x1b[2J");
+            dirty = true;
+        }
+        if dirty {
+            let frame = app.draw(size.0, size.1);
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            dirty = false;
+        }
+        let e = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(e) => e,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        dirty = true;
+        match e {
+            Event::Keys(ks) => {
+                if ks.iter().any(|k| app.key(k, &tx, size.1.saturating_sub(4))) {
+                    break;
+                }
+            }
+            Event::InputClosed => break,
+            other => app.event(other),
+        }
+    }
+    drop(screen);
+    Ok(())
+}
+
+/// Leaves the alternate screen (and shows the cursor) when dropped, early return or not.
+#[derive(Debug)]
+struct Screen;
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let mut out = io::stdout();
+        let _ = out.write_all(b"\x1b[?25h\x1b[?1049l");
+        let _ = out.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_from_bytes() {
+        assert_eq!(
+            keys(b"\x1b[Aj\x1b[6~\x1b/\r\x7f"),
+            [Key::Up, Key::Char('j'), Key::PageDown, Key::Esc, Key::Char('/'), Key::Enter, Key::Backspace]
+        );
+    }
+
+    #[test]
+    fn fit_cuts_and_pads() {
+        assert_eq!(fit("Factorio", 10), "Factorio  ");
+        assert_eq!(fit("Factorio", 5), "Fact…");
+    }
+}

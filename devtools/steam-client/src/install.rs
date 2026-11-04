@@ -1,0 +1,166 @@
+//! Games in the library folder (steam.conf `library`, ~/steamapps), in Steam's layout:
+//!
+//!   ~/steamapps/common/<installdir>/                     the game, where SteamCMD puts it (force_install_dir)
+//!   ~/steamapps/common/<installdir>/steamapps/appmanifest_<appid>.acf   SteamCMD's own record of it
+//!   ~/steamapps/appmanifest_<appid>.acf -> common/<installdir>/steamapps/appmanifest_<appid>.acf
+//!
+//! The link puts each manifest where Steam looks for it, without moving SteamCMD's: its next `app_update`
+//! finds its record and only downloads what changed.
+
+use crate::conf::Conf;
+use crate::library::Game;
+use crate::steamcmd;
+use crate::vdf;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// What the library folder says of a game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Absent,
+    /// Fully installed: its size on disk and Steam's build id.
+    Installed { bytes: u64, build: String },
+    /// Started but not finished (a stopped or failed download): `install` again resumes it.
+    Partial,
+}
+
+#[must_use]
+pub fn game_dir(conf: &Conf, game: &Game) -> PathBuf {
+    conf.library.join("common").join(&game.installdir)
+}
+
+fn manifest_link(conf: &Conf, appid: u32) -> PathBuf {
+    conf.library.join(format!("appmanifest_{appid}.acf"))
+}
+
+fn manifest_relative(game: &Game) -> PathBuf {
+    Path::new("common").join(&game.installdir).join(format!("steamapps/appmanifest_{}.acf", game.appid))
+}
+
+#[must_use]
+pub fn state(conf: &Conf, game: &Game) -> State {
+    let path = conf.library.join(manifest_relative(game));
+    let Ok(text) = fs::read_to_string(&path) else {
+        return if game_dir(conf, game).exists() { State::Partial } else { State::Absent };
+    };
+    let Ok(doc) = vdf::parse(&text) else { return State::Partial };
+    let Some(app) = doc.get("AppState") else { return State::Partial };
+    // StateFlags is a bit set; 4 = fully installed, anything else beside it = an update or a download pending.
+    match app.text("StateFlags") {
+        Some("4") => State::Installed {
+            bytes: app.text("SizeOnDisk").and_then(|s| s.parse().ok()).unwrap_or(0),
+            build: app.text("buildid").unwrap_or("").to_owned(),
+        },
+        _ => State::Partial,
+    }
+}
+
+/// SteamCMD's download progress: "Update state (0x61) downloading, progress: 45.12 (1234 / 5678)".
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub what: String,
+    pub percent: f32,
+    pub done: u64,
+    pub total: u64,
+}
+
+#[must_use]
+pub fn progress(line: &str) -> Option<Progress> {
+    let rest = line.trim().strip_prefix("Update state (")?;
+    let (_, rest) = rest.split_once(") ")?;
+    let (what, rest) = rest.split_once(", progress: ")?;
+    let (pct, rest) = rest.split_once(" (")?;
+    let (done, total) = rest.trim_end_matches(')').split_once(" / ")?;
+    Some(Progress {
+        what: what.trim().to_owned(),
+        percent: pct.trim().parse().ok()?,
+        done: done.trim().parse().ok()?,
+        total: total.trim().parse().ok()?,
+    })
+}
+
+/// Downloads (or resumes, or verifies) a game into the library folder and links its manifest.
+/// `line` hears each line SteamCMD prints; `started` gets its pid.
+///
+/// # Errors
+/// SteamCMD's, a game with no install folder, or the folder not writable.
+pub fn install(
+    conf: &Conf,
+    game: &Game,
+    line: &mut dyn FnMut(&str),
+    started: &mut dyn FnMut(u32),
+) -> Result<(), String> {
+    if game.installdir.is_empty() || game.installdir.contains('/') || game.installdir.starts_with('.') {
+        return Err(format!("{}: Steam gives no usable install folder ({:?})", game.name, game.installdir));
+    }
+    let dir = game_dir(conf, game);
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let before = [
+        "@sSteamCmdForcePlatformType linux".to_owned(),
+        format!("force_install_dir \"{}\"", dir.display()),
+    ];
+    let mut success = false;
+    let mut failure = None;
+    steamcmd::run_lines(
+        conf,
+        &before,
+        &[format!("app_update {} validate", game.appid)],
+        &mut |l| {
+            if l.starts_with("Success!") {
+                success = true;
+            } else if l.starts_with("ERROR!") {
+                failure = Some(l.trim().to_owned());
+            }
+            line(l);
+        },
+        started,
+    )?;
+    if let Some(f) = failure {
+        return Err(f);
+    }
+    if !success {
+        return Err("SteamCMD ended without saying the game is installed".into());
+    }
+    link_manifest(conf, game)
+}
+
+fn link_manifest(conf: &Conf, game: &Game) -> Result<(), String> {
+    let link = manifest_link(conf, game.appid);
+    let target = manifest_relative(game);
+    if fs::read_link(&link).is_ok_and(|t| t == target) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&link);
+    std::os::unix::fs::symlink(&target, &link).map_err(|e| format!("{}: {e}", link.display()))
+}
+
+/// "2.1 GB"
+#[must_use]
+pub fn human(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1000.0 && u + 1 < UNITS.len() {
+        v /= 1000.0;
+        u += 1;
+    }
+    if u == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", UNITS[u]) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines() {
+        let p = progress(" Update state (0x61) downloading, progress: 45.12 (1234 / 5678)").unwrap();
+        assert_eq!((p.what.as_str(), p.percent, p.done, p.total), ("downloading", 45.12, 1234, 5678));
+        assert!(progress("Success! App '427520' fully installed.").is_none());
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(human(999), "999 B");
+        assert_eq!(human(2_100_000_000), "2.1 GB");
+    }
+}

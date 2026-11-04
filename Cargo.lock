@@ -150,6 +150,10 @@ name = "carbonian-sixel"
 version = "1.0.0"
 
 [[package]]
+name = "carbonian-steam-client"
+version = "0.1.0"
+
+[[package]]
 name = "carbonian-voice"
 version = "0.1.0"
 dependencies = [
