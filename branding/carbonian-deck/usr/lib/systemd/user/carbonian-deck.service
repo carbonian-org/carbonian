@@ -2,7 +2,7 @@
 Description=Carbonian's Stream Deck (carbonian-deck)
 Documentation=man:carbonian-deck(1) man:deck.conf(5)
 # started by 70-carbonian-deck.rules when a Stream Deck is plugged in; it exits when unplugged
-# and with the session (graphical-session.target.wants/): a device plugged in before the user manager ran
+# and with the user manager (default.target.wants/; Carbonian has no graphical-session.target): a device plugged in before the user manager ran
 # never told it, so the udev wants alone left it off after a boot
 
 [Service]

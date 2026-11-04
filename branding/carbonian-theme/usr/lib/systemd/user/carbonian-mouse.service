@@ -1,0 +1,10 @@
+[Unit]
+Description=Carbonian's mouse in the palette's accent (the palette hook 45-mouse, at login)
+Documentation=man:carbonian-palette(1)
+# the hook runs at each palette change; a mouse that lost its colour (a boot, a replug that reloads its
+# profile) waited for the next change: this runs it once with the user manager. Nothing without ratbagd.
+After=dbus.socket
+
+[Service]
+Type=oneshot
+ExecStart=/etc/carbonian/palette.d/45-mouse
