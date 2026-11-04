@@ -65,3 +65,6 @@ libusb-1.0-0-dev:armhf libudev-dev:armhf
 # Android apps of branding packages (branding/apk-build.sh; the debconf mirror question: factory/README.md)
 google-android-platform-34-installer google-android-build-tools-34.0.0-installer google-android-ndk-r27c-installer
 default-jdk-headless zip
+
+# BPF programs of the Rust packages (carbonian-scx: scx_bpfland, its BPF part compiled at build time)
+clang llvm libbpf-dev bpftool libelf-dev zlib1g-dev

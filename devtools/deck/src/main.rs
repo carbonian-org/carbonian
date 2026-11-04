@@ -112,6 +112,7 @@ fn run(program: &str, children: &mut Vec<Child>) {
 }
 
 /// The deck opens a moment after udev starts the unit (the node's permissions come last): a few tries.
+/// At login it may be started with none plugged in: that is an exit 0.
 fn open() -> Deck {
     let mut last = None;
     for _ in 0..20 {
@@ -120,6 +121,11 @@ fn open() -> Deck {
             Err(e) => last = Some(e),
         }
         sleep(Duration::from_millis(250));
+    }
+    // none plugged in (the unit also starts with the session): nothing to do, and nothing for systemd to retry
+    if device::find().is_empty() {
+        eprintln!("carbonian-deck: no Stream Deck plugged in");
+        exit(0);
     }
     eprintln!(
         "carbonian-deck: {}",

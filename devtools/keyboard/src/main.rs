@@ -44,6 +44,7 @@ fn fail(what: &str, e: &std::io::Error) -> ! {
 }
 
 /// The keyboard opens a moment after udev starts the unit (the node's permissions come last): a few tries.
+/// At login it may be started with none plugged in: that is an exit 0.
 fn open() -> Keyboard {
     let mut last = None;
     for _ in 0..20 {
@@ -52,6 +53,11 @@ fn open() -> Keyboard {
             Err(e) => last = Some(e),
         }
         sleep(Duration::from_millis(250));
+    }
+    // none plugged in (the unit also starts with the session): nothing to do, and nothing for systemd to retry
+    if device::find().is_empty() {
+        eprintln!("carbonian-keyboard: no keyboard plugged in");
+        exit(0);
     }
     eprintln!(
         "carbonian-keyboard: {}",

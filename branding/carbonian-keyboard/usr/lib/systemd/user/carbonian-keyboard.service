@@ -2,6 +2,8 @@
 Description=Carbonian's RGB keyboard (carbonian-keyboard)
 Documentation=man:carbonian-keyboard(1) man:keyboard.conf(5)
 # started by 70-carbonian-keyboard.rules when the keyboard is plugged in; it exits when unplugged
+# and with the session (graphical-session.target.wants/): a device plugged in before the user manager ran
+# never told it, so the udev wants alone left it off after a boot
 
 [Service]
 ExecStart=/usr/bin/carbonian-keyboard
