@@ -47,7 +47,8 @@ fn main() -> ExitCode {
         Some("refresh") => done(refresh()),
         Some("list") => done(list(&args[1..])),
         Some("install") => done(install_cmd(&args[1..])),
-        Some(cmd @ ("info" | "update" | "run" | "status" | "uninstall")) => {
+        Some("run") => done(run(&args[1..])),
+        Some(cmd @ ("info" | "update" | "status" | "uninstall")) => {
             eprintln!("carbonian-steam-client: {cmd}: not written yet");
             ExitCode::FAILURE
         }
@@ -175,4 +176,21 @@ fn install_cmd(args: &[String]) -> Result<(), String> {
         println!("{}: installed, {} (build {build})", g.name, install::human(bytes));
     }
     Ok(())
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    let (dry, what) = match args {
+        [w] => (false, w),
+        [d, w] | [w, d] if d == "--dry-run" => (true, w),
+        _ => return Err("usage: run [--dry-run] GAME".into()),
+    };
+    let conf = conf();
+    let games = games()?;
+    let plan = install::plan(&conf, resolve(&games, what)?)?;
+    if dry {
+        println!("{}", plan.shell());
+        return Ok(());
+    }
+    let e = std::os::unix::process::CommandExt::exec(&mut plan.command());
+    Err(format!("{}: {e}", plan.exe.display()))
 }

@@ -1,16 +1,19 @@
 //! The screen: the account's games, what is installed in the library folder, and installing one.
 //!
 //!   ↑ ↓ PgUp PgDn Home End   move          /   search (Esc clears it)
-//!   i                        install       Tab native Linux games / every game
+//!   Enter                    run           Tab native Linux games / every game
+//!   i                        install
 //!   q                        quit (twice while an install runs: it stops it; `install` again resumes)
 
-use crate::conf::Conf;
+use crate::conf::{self, Conf};
 use crate::install::{self, Progress, State};
 use crate::library::{Game, Runs};
 use crate::sys;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt as _;
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -61,6 +64,7 @@ struct App {
     job: Option<Job>,
     message: String,
     quit_armed: bool,
+    running: HashMap<u32, (String, Child)>,
 }
 
 /// Keys from the bytes one read gave: escape sequences whole, a lone ESC as Esc.
@@ -169,6 +173,58 @@ impl App {
         });
     }
 
+    fn start_game(&mut self, game: &Game) {
+        if self.running.contains_key(&game.appid) {
+            self.message = format!("{} is already running", game.name);
+            return;
+        }
+        let plan = match install::plan(&self.conf, game) {
+            Ok(p) => p,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
+        let logs = conf::cache_dir().join("logs");
+        let log = logs.join(format!("{}.log", game.appid));
+        let file = std::fs::create_dir_all(&logs).and_then(|()| std::fs::File::create(&log));
+        let (out, err) = match file.and_then(|f| Ok((f.try_clone()?, f))) {
+            Ok((a, b)) => (Stdio::from(a), Stdio::from(b)),
+            Err(e) => {
+                self.message = format!("{}: {e}", log.display());
+                return;
+            }
+        };
+        let mut cmd = plan.command();
+        // Its own process group: quitting this screen, or closing its terminal, leaves the game running.
+        cmd.stdin(Stdio::null()).stdout(out).stderr(err).process_group(0);
+        match cmd.spawn() {
+            Ok(child) => {
+                self.message = format!("{} started (log {})", game.name, log.display());
+                self.running.insert(game.appid, (game.name.clone(), child));
+            }
+            Err(e) => self.message = format!("{}: {e}", plan.exe.display()),
+        }
+    }
+
+    /// Notes the games that ended; true when one did.
+    fn reap(&mut self) -> bool {
+        let ended: Vec<(u32, String)> = self
+            .running
+            .iter_mut()
+            .filter_map(|(id, (name, child))| match child.try_wait() {
+                Ok(Some(st)) => Some((*id, format!("{name} ended ({st})"))),
+                Ok(None) => None,
+                Err(e) => Some((*id, format!("{name}: {e}"))),
+            })
+            .collect();
+        for (id, msg) in &ended {
+            self.running.remove(id);
+            msg.clone_into(&mut self.message);
+        }
+        !ended.is_empty()
+    }
+
     /// Handles a key; true to quit.
     fn key(&mut self, k: &Key, tx: &Sender<Event>, rows: usize) -> bool {
         let visible = self.visible();
@@ -200,6 +256,12 @@ impl App {
             Key::Tab => {
                 self.all = !self.all;
                 self.sel = 0;
+            }
+            Key::Enter => {
+                if let Some(&i) = visible.get(self.sel) {
+                    let g = self.games[i].clone();
+                    self.start_game(&g);
+                }
             }
             Key::Char('i') => {
                 if let Some(&i) = visible.get(self.sel) {
@@ -304,6 +366,7 @@ impl App {
             };
             let g = &self.games[i];
             let (state, colour) = match (&self.job, self.states.get(&g.appid)) {
+                _ if self.running.contains_key(&g.appid) => ("running".into(), "1;32"),
                 (Some(j), _) if j.appid == g.appid => (
                     j.progress.as_ref().map_or("installing".into(), |p| format!("{} {:.0}%", p.what, p.percent)),
                     "36",
@@ -340,7 +403,7 @@ impl App {
             None => format!(" {}", self.message),
         };
         let _ = write!(f, "\x1b[36m{}\x1b[0m\r\n", fit(&status, cols));
-        let help = " ↑↓ move  / search  i install  Tab native/all  q quit";
+        let help = " ↑↓ move  Enter run  / search  i install  Tab native/all  q quit";
         let _ = write!(f, "\x1b[2m{}\x1b[0m", fit(help, cols));
         f
     }
@@ -368,6 +431,7 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
         job: None,
         message: String::new(),
         quit_armed: false,
+        running: HashMap::new(),
     };
     let (tx, rx): (Sender<Event>, Receiver<Event>) = mpsc::channel();
     let input = tx.clone();
@@ -401,11 +465,13 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
             let frame = app.draw(size.0, size.1);
             let _ = out.write_all(frame.as_bytes());
             let _ = out.flush();
-            dirty = false;
         }
         let e = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(e) => e,
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                dirty = app.reap();
+                continue;
+            }
             Err(RecvTimeoutError::Disconnected) => break,
         };
         dirty = true;

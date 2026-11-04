@@ -11,6 +11,7 @@ use crate::conf::Conf;
 use crate::library::Game;
 use crate::steamcmd;
 use crate::vdf;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -162,5 +163,112 @@ mod tests {
     fn sizes() {
         assert_eq!(human(999), "999 B");
         assert_eq!(human(2_100_000_000), "2.1 GB");
+    }
+}
+
+/// How a game starts: its first Linux launch entry, from its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub dir: PathBuf,
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl Plan {
+    /// As a shell line, for --dry-run and the log.
+    #[must_use]
+    pub fn shell(&self) -> String {
+        let mut s = format!("cd {} &&", sh_quote(&self.dir.display().to_string()));
+        for (k, v) in &self.env {
+            let _ = write!(s, " {k}={}", sh_quote(v));
+        }
+        s.push(' ');
+        s.push_str(&sh_quote(&self.exe.display().to_string()));
+        for a in &self.args {
+            s.push(' ');
+            s.push_str(&sh_quote(a));
+        }
+        s
+    }
+
+    #[must_use]
+    pub fn command(&self) -> std::process::Command {
+        let mut c = std::process::Command::new(&self.exe);
+        c.args(&self.args).current_dir(&self.dir).envs(self.env.iter().map(|(k, v)| (k, v)));
+        c
+    }
+}
+
+fn sh_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@%".contains(c)) {
+        s.to_owned()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Steam's `arguments`: words split at spaces, "double quotes" keep spaces in one.
+fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut any) = (false, false);
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            }
+            c => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// The plan to start an installed game.
+///
+/// # Errors
+/// Not installed, no Linux launch entry, or the entry's program missing.
+pub fn plan(conf: &Conf, game: &Game) -> Result<Plan, String> {
+    if !matches!(state(conf, game), State::Installed { .. }) {
+        return Err(format!("{} is not installed (install it first)", game.name));
+    }
+    let launch = game.launch.first().ok_or_else(|| format!("{}: Steam lists no Linux way to start it", game.name))?;
+    let root = game_dir(conf, game);
+    let rel = |p: &str| root.join(p.trim_start_matches(['/', '.']).replace('\\', "/"));
+    let exe = rel(&launch.executable);
+    if !exe.is_file() {
+        return Err(format!("{}: {} is missing (install again to verify)", game.name, exe.display()));
+    }
+    let dir = if launch.workingdir.is_empty() { root.clone() } else { rel(&launch.workingdir) };
+    let id = game.appid.to_string();
+    Ok(Plan {
+        dir,
+        exe,
+        args: split_args(&launch.arguments),
+        // What Steam sets for a game it starts; Steamworks reads the appid from them.
+        env: vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)],
+    })
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn args_and_quotes() {
+        assert_eq!(split_args(r#"-a "b c" "" d"#), ["-a", "b c", "", "d"]);
+        assert_eq!(split_args("  "), Vec::<String>::new());
+        assert_eq!(sh_quote("bin/x64/factorio"), "bin/x64/factorio");
+        assert_eq!(sh_quote("it's"), r"'it'\''s'");
     }
 }
