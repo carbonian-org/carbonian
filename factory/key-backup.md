@@ -118,4 +118,6 @@ passphrase fails). The real secret export has not been run by Claude: it waits f
 - The signing-key transition: the archive still signs with the Obsian key. Plan: sign with both
   keys for a cycle (`SignWith: A511... 85D2...`), ship the Carbonian key to the machines and the ISO (the keyring they trust the archive with),
   then drop the Obsian one. Not started.
-- The first real export, by the user, to the NAS and an offline USB stick.
+- The first real export: done by the user on 03/11/2026 (PC Carbonian) to the NAS, `carbonian-nas:carbonian/backup/keys`
+  (secret keys, revocation certificates and the Android release key encrypted, public keys, ownertrust, reprepro state;
+  SHA256SUMS checked). Still to do: a copy on an offline USB stick.
