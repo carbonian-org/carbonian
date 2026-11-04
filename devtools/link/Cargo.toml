@@ -15,5 +15,10 @@ path = "src/main.rs"
 name = "carbonian-device"
 path = "src/bin/device.rs"
 
+[[bin]]
+name = "carbonian-sensors"
+path = "src/bin/sensors.rs"
+
 [dependencies]
+libc = "0.2"
 rusb = "0.9"
