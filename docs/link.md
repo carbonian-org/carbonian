@@ -80,3 +80,55 @@ rust-deb.sh, members of the root workspace (one Cargo.lock; rusb 0.9 and wayland
 thread must not end the cable's owner). rusb needs `libusb-1.0-0-dev` and `libudev-dev` of the port's architecture in the Rust build environment (libusb1-sys, pkg-config; a
 sysroot with the armhf libraries, `-Wl,-rpath-link`, as the Pi session found); at run time libusb-1.0-0 and libudev1. `carbonian-screen` (arch all, the app's APK and the screen unit)
 depends on carbonian-link and on carbonian-shell >= 0.24.88 (screend, `screen add ... replace`, `display place`). Tethering is gone: the NetworkManager hook went with it.
+
+## The Pi 2 and a Galaxy A70 (03/11/2026)
+
+The first device on the Pi (the Galaxy A70, SM-A705MN, Android 11; `caps=screen,info,sensors,keys,battery,camera,torch`). The screen side, the accessory
+held open by a stale app session, the soak and the power are in docs/screen.md ("A real phone on the Pi").
+
+**The accessory protocol has no data format.** AOA defines only the switch, as control requests on endpoint 0: 51 `GET_PROTOCOL`, 52 `SEND_STRING`
+(manufacturer, model, description, version, URI, serial: Android picks the app by them), 53 `START`; AOA 2 adds 54 to 57 (the host registers a HID device
+the phone uses: the host as the phone's keyboard or mouse) and 58 (USB audio to the host, gone since Android 8). After `START` there is one raw byte pipe,
+a bulk endpoint each way (512-byte packets on USB 2.0). So: no messages (the bus joins and splits writes as it likes: the reader must frame them, hence the
+`[channel][length]` frames), a write of a multiple of 512 bytes ends with a zero-length packet, the phone's accessory driver works in 16 KB requests (read
+with a buffer that big), and one app at a time holds the node, exclusively.
+
+**The Pi's USB, what the link goes through** (lsusb -t, /sys/module/dwc_otg/parameters, /sys/kernel/debug/usb/devices):
+- The SoC's DWC OTG controller, one port, 480 Mbit/s, driven by the Raspberry Pi's `dwc_otg` (not mainline dwc2): FIQ on (`fiq_enable`, `fiq_fsm_enable`,
+  `fiq_fsm_mask=15`: the split and periodic work in a fast interrupt), `microframe_schedule=Y`, `nak_holdoff=8`, the channels, DMA and FIFOs left to the
+  hardware (-1), no LPM. It has no transfer queue of its own: the kernel programs every transfer, so many small ones cost the CPU.
+- Behind it the SMSC LAN9514 hub (0424:9514, 5 ports): port 1 the Ethernet (smsc95xx), the other four the sockets. Everything shares the 480 Mbit/s and one
+  power switch.
+- The phone in accessory mode: interface 0 (the accessory, bulk 0x81 in, 0x01 out) and, with USB debugging on, interface 1 (adb, 0x82/0x02), both through
+  `usbfs` (`/dev/bus/usb/001/00N`, opened by the udev rule's uaccess). usbcore: `usbfs_memory_mb=16`, `autosuspend=2` (the phone's `power/control` is on).
+
+**Sensors.** 35 on the A70 (STMicro lsm6dsm accelerometer and gyroscope up to 208 and 416 Hz, AKM ak0991x magnetometer 100 Hz, AMS TCS3701 light and colour
+temperature, Sensortek proximity, an ABOV grip sensor, a Hall sensor, Qualcomm's fused gravity, linear acceleration and rotation vectors, Samsung's
+steps, tilt, pick-up, pocket and call gestures). Found:
+- **The rate asked is a hint.** Asked 10 Hz, the accelerometer and the gyroscope come at about 47 a second: Android runs a shared sensor at the fastest rate
+  anyone asks (the phone itself, for the screen's rotation), and the app forwards every event. Open (app): keep to the rate asked, dropping the rest.
+- **`info` gives 5 fields a sensor**, not the 6 above: `NAME VENDOR TYPE MIN_DELAY_US RESOLUTION`, the maximum range missing. Open (app).
+- **The daemon is too dear under many streams.** With all 35 streamed (carbonian-sensors, about 200 lines a second) carbonian-linkd took 50 to 83% of a core,
+  the kernel logged `usb 1-1.3: usbfs: usb_submit_urb returned -121` about 20 times a second (2109 in two minutes; systemd-journald 25% of a core writing
+  them), and the screen fell from 28 to 14 frames/s. Open (daemon): why its submits fail (-121, EREMOTEIO), and fewer, larger transfers: the app could put
+  several lines in one frame, the daemon read in 16 KB transfers.
+
+**`carbonian-sensors`** (a third program of carbonian-link, `devtools/link/src/bin/sensors.rs`): every sensor of a device, live, at once. It reads the
+list from `ctl ID info` and opens one `stream ID sensor NAME HZ` for each, a thread each; the list groups them by nature from Android's type (motion and
+orientation, light, proximity and touch, activity and gestures, the maker's own), each with its last values and unit, the samples a second it really gets
+and the age of the last (sensors that report only on a change wait). On top, the touches: `touch on` and `events ID t`, the fingers down now (0 to 1 and
+in the app's pixels, how long, how many moves), the events a second, the last downs and ups; leaving says `touch off` unless the device is a screen of the
+shell then. Tried on the Pi with the A70: three fingers at once, about 87 events a second. Next: a view per nature (a level, a compass, a light meter).
+
+**Touches, as they are and what a touch device would need.** The app sends every pointer with its id (`t down|move|up|cancel ID X Y`, a move for each
+finger every frame), but no pressure, contact size, tool type (finger, stylus, eraser) or hover; Android's MotionEvent has all of them, so they are a few
+words more on the line. On the A70 (no active pen) the pressure is an estimate from the contact's area; a tablet with an S Pen gives real pressure and hover.
+
+**The device as an input device of the machine** (wanted: an external touch surface, even a drawing tablet). The ways there:
+- AOA 2's HID is the other way round (the machine as the phone's keyboard or mouse).
+- A real USB HID gadget on the phone needs root (the phone's USB configuration).
+- Android 9's Bluetooth HID device profile needs no root, but the Pi 2 has no Bluetooth.
+- **uinput on the machine** (the chosen way, not started): a client of the daemon makes `/dev/uinput` devices (a multitouch touchpad first, the shell's
+  gestures working on it; then a tablet with pressure and tilt; the volume buttons as keys; a tilt gamepad or an air mouse from the motion sensors). To
+  Linux and the shell they are hardware like any other (`/dev/input/event*`, libinput), as `carbonian-type` already is. It needs the touch line above to
+  carry pressure, size, tool and hover first.

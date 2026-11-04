@@ -102,6 +102,31 @@ it smooth, in order of what it buys:
 3. **15 frames/s** (`fps 15`) when the content is mostly still.
 1080p on a Pi 2 needs both 1 and more firmware memory (`gpu_mem` above 32), which the rest of the system pays for.
 
+## A real phone on the Pi (03/11/2026: Galaxy A70, SM-A705MN, Android 11, 1080x2400; Pi 2, kernel 6.18.50, through carbonian-linkd)
+
+It works: the A70 is a second screen of the Pi, upright and turned, its touches moving the pointer. What the first real device found:
+- **The phone first ignored the switch to accessory mode.** Every AOA request was taken (`GET_PROTOCOL` 2, the strings, `START` 0) and the phone never
+  re-enumerated. Its logcat (adb from the Pi): `UsbDeviceManagerJNI: could not open /dev/usb_accessory`, then `mAccessoryStrings is null`. Android's
+  accessory node opens exclusively, and the app was still running, holding the accessory of an earlier session. `am force-stop org.carbonian.screen` and
+  the switch went through at once (18d1:2d01, accessory + adb), the app opening by itself. **Open (app):** close the accessory's descriptor when the link ends,
+  and on onPause/onDestroy, so a stale session never blocks the next.
+- **The phone's window is bigger than the Pi's encoder.** The VideoCore clamps a format past 1920 lines and will not stream past about 720p with `gpu_mem=32`.
+  An encoder now says what it takes (`enc_ops.fits`; v4l2: the driver's own limit by `VIDIOC_TRY_FMT`, and 1280x720 pixels at most); screend tries the
+  window, then a half, a third, a quarter of it before making the screen, and the app scales the picture up (shell 0e5bf57). The A70 gets 540x1200;
+  touches are normalized, so they land right at any size.
+- **Turning the phone made screend loop**: it made the screen again from the size of the daemon's `device` line, saw the turned size again at the next
+  `hello`, and made and removed the screen every 3 s. It now keeps the turned size (shell b446cad): 540x1200, turned, 1200x540. Still: a screen made while
+  the phone is already turned is first made upright, then again (one flicker); asking `hello` before `screen add` would avoid it.
+- **A new screen is empty**: the session's tmux bar lives in the main terminal. A terminal of its own on it (`carbonian-foot -f -- tmux new-session -A -s
+  phone`) gives the phone a bar; joining the main session instead shrinks the main terminal to the phone's size (the windows of a session have one size).
+  Open: should screend open such a terminal when it makes a device's screen?
+- **Soak, 26 minutes** (carbonian-gears on the phone's screen, 540x1200 and 1200x540): 28 frames/s steady (14 at the lowest), 17.9 ms to encode a frame,
+  carbonian-shell about 66% of a core (the capture), screend 13%, the Pi 69% idle on average; 53 to 62 °C and still rising slowly; memory flat (612 to
+  620 MB available); no kernel error until the sensors (docs/link.md) were added. 1.3 Mbit/s on the cable: USB 2.0 is nowhere near a limit.
+- **Power**: the phone charges from the Pi's USB (it asks 500 mA). The Pi reported `Undervoltage detected` when the phone was plugged in and twice more
+  under the soak (gears, screen and charging at once), each normal again within 6 s. The Pi 2's four ports share one power switch: charging cannot be cut
+  without cutting the data. A stronger supply or a powered hub is the cure; the Pi's overclock (`over_voltage=2`) makes it worse.
+
 ## Open
 
 - The encoder on a machine without NVIDIA: VAAPI through the factory's ffmpeg without X11 (the fallback of the headset) or a Rust encoder later.
