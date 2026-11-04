@@ -208,6 +208,25 @@ fn size() -> (usize, usize) {
     }
 }
 
+/// At most `cols` visible characters of a line (its colour sequences kept, a terminal never wraps it).
+fn fit(line: &str, cols: usize) -> String {
+    let mut out = String::with_capacity(line.len());
+    let (mut n, mut esc) = (0, false);
+    for c in line.chars() {
+        if esc {
+            out.push(c);
+            esc = !c.is_ascii_alphabetic();
+        } else if c == '\x1b' {
+            out.push(c);
+            esc = true;
+        } else if n < cols {
+            out.push(c);
+            n += 1;
+        }
+    }
+    out + "\x1b[0m"
+}
+
 /// A key, or nothing within `ms` milliseconds.
 fn key(ms: i32) -> Option<Vec<u8>> {
     let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
@@ -264,11 +283,11 @@ fn frame(model: &str, id: &str, hz: u32, all: &mut [Sensor], scroll: &mut usize,
     let room = rows.saturating_sub(1).max(1);
     *scroll = (*scroll).min(body.len().saturating_sub(room));
     let mut out = String::from("\x1b[?2026h\x1b[H");
-    out += &head;
+    out += &fit(&head, cols);
     out += "\x1b[K";
     for l in body.iter().skip(*scroll).take(room) {
         out += "\r\n";
-        out += l;
+        out += &fit(l, cols);
         out += "\x1b[K";
     }
     out += "\x1b[J\x1b[?2026l";
