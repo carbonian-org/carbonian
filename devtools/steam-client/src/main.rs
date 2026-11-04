@@ -4,6 +4,7 @@
 
 mod conf;
 mod install;
+mod launch;
 mod library;
 mod steamcmd;
 mod sys;
@@ -190,6 +191,10 @@ fn run(args: &[String]) -> Result<(), String> {
     if dry {
         println!("{}", plan.shell());
         return Ok(());
+    }
+    if plan.x11 {
+        let st = launch::run_x11(&plan)?;
+        return if st.success() { Ok(()) } else { Err(format!("{} ended: {st}", plan.exe.display())) };
     }
     let e = std::os::unix::process::CommandExt::exec(&mut plan.command());
     Err(format!("{}: {e}", plan.exe.display()))

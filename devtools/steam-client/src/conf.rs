@@ -5,8 +5,14 @@
 //!   library DIR       where games go, in Steam's layout: DIR/common/<game>, DIR/appmanifest_<appid>.acf
 //!                     (default ~/steamapps)
 //!   steamcmd PATH     SteamCMD (default /usr/games/steamcmd)
+//!
+//! And per game (APPID as `list` shows it), as Steam's launch options:
+//!   x11 APPID         the game needs X: it runs inside an Xwayland of its own, fullscreen, closed with the game
+//!   env APPID NAME=VALUE    one more environment variable (repeatable)
+//!   args APPID ARGS   arguments after its own (split at spaces, "quotes" keep one)
 
 use crate::vdf;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -17,6 +23,15 @@ pub struct Conf {
     pub account: Option<String>,
     pub library: PathBuf,
     pub steamcmd: PathBuf,
+    pub games: HashMap<u32, GameConf>,
+}
+
+/// One game's launch options.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GameConf {
+    pub x11: bool,
+    pub env: Vec<(String, String)>,
+    pub args: String,
 }
 
 fn home() -> PathBuf {
@@ -51,7 +66,7 @@ fn expand(v: &str) -> PathBuf {
 
 impl Default for Conf {
     fn default() -> Conf {
-        Conf { account: None, library: home().join("steamapps"), steamcmd: PathBuf::from("/usr/games/steamcmd") }
+        Conf { account: None, library: home().join("steamapps"), steamcmd: PathBuf::from("/usr/games/steamcmd"), games: HashMap::new() }
     }
 }
 
@@ -84,6 +99,25 @@ impl Conf {
                 ("account", _) => problems.push(bad("account: letters, digits and _ only")),
                 ("library", v) => self.library = expand(v),
                 ("steamcmd", v) => self.steamcmd = expand(v),
+                ("x11" | "env" | "args", v) => {
+                    let (id, rest) = v.split_once(char::is_whitespace).map_or((v, ""), |(a, b)| (a, b.trim()));
+                    let Ok(id) = id.parse::<u32>() else {
+                        problems.push(bad(&format!("{key}: {id:?} is not an appid")));
+                        continue;
+                    };
+                    let g = self.games.entry(id).or_default();
+                    match key {
+                        "x11" if rest.is_empty() => g.x11 = true,
+                        "x11" => problems.push(bad("x11: only the appid")),
+                        "env" => match rest.split_once('=') {
+                            Some((n, val)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+                                g.env.push((n.to_owned(), val.to_owned()));
+                            }
+                            _ => problems.push(bad("env: APPID NAME=VALUE")),
+                        },
+                        _ => rest.clone_into(&mut g.args),
+                    }
+                }
                 _ => problems.push(bad(&format!("unknown key {key:?}"))),
             }
         }
@@ -117,6 +151,7 @@ mod tests {
         );
         assert_eq!(c.account.as_deref(), Some("someone_1"));
         assert_eq!(c.library, Path::new("/games/steam"));
+
         assert_eq!(
             p,
             [
@@ -125,5 +160,14 @@ mod tests {
                 "steam.conf:6: account: letters, digits and _ only"
             ]
         );
+
+        let mut c2 = Conf::default();
+        let mut p2 = Vec::new();
+        c2.apply(Path::new("s"), "x11 427520\nenv 427520 SDL_X=1\nargs 427520 --a \"b c\"\nx11 nope\nenv 1 =x\n", &mut p2);
+        let g = &c2.games[&427_520];
+        assert!(g.x11);
+        assert_eq!(g.env, [("SDL_X".to_owned(), "1".to_owned())]);
+        assert_eq!(g.args, "--a \"b c\"");
+        assert_eq!(p2, ["s:4: x11: \"nope\" is not an appid", "s:5: env: APPID NAME=VALUE"]);
     }
 }

@@ -173,6 +173,8 @@ pub struct Plan {
     pub exe: PathBuf,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Inside an Xwayland of its own (steam.conf `x11 APPID`).
+    pub x11: bool,
 }
 
 impl Plan {
@@ -180,6 +182,9 @@ impl Plan {
     #[must_use]
     pub fn shell(&self) -> String {
         let mut s = format!("cd {} &&", sh_quote(&self.dir.display().to_string()));
+        if self.x11 {
+            s.push_str(" Xwayland :N -fullscreen -terminate & env -u WAYLAND_DISPLAY DISPLAY=:N SDL_VIDEO_DRIVER=x11 SDL_VIDEODRIVER=x11");
+        }
         for (k, v) in &self.env {
             let _ = write!(s, " {k}={}", sh_quote(v));
         }
@@ -251,13 +256,14 @@ pub fn plan(conf: &Conf, game: &Game) -> Result<Plan, String> {
     }
     let dir = if launch.workingdir.is_empty() { root.clone() } else { rel(&launch.workingdir) };
     let id = game.appid.to_string();
-    Ok(Plan {
-        dir,
-        exe,
-        args: split_args(&launch.arguments),
-        // What Steam sets for a game it starts; Steamworks reads the appid from them.
-        env: vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)],
-    })
+    let own = conf.games.get(&game.appid).cloned().unwrap_or_default();
+    let mut args = split_args(&launch.arguments);
+    args.extend(split_args(&own.args));
+    // What Steam sets for a game it starts; Steamworks reads the appid from them (without them a game may
+    // ask to be restarted through Steam, and quit).
+    let mut env = vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)];
+    env.extend(own.env);
+    Ok(Plan { dir, exe, args, env, x11: own.x11 })
 }
 
 #[cfg(test)]

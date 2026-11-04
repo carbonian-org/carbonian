@@ -195,7 +195,15 @@ impl App {
                 return;
             }
         };
-        let mut cmd = plan.command();
+        // `run` itself, which starts the game as steam.conf says (its own Xwayland, when it needs X).
+        let mut cmd = match std::env::current_exe() {
+            Ok(me) => {
+                let mut c = std::process::Command::new(me);
+                c.args(["run", &game.appid.to_string()]);
+                c
+            }
+            Err(_) => plan.command(),
+        };
         // Its own process group: quitting this screen, or closing its terminal, leaves the game running.
         cmd.stdin(Stdio::null()).stdout(out).stderr(err).process_group(0);
         match cmd.spawn() {
