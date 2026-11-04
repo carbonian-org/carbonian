@@ -3,6 +3,8 @@
 # A package with src/*.c is compiled for Cortex-A7 with the cross gcc into usr/lib/carbonian.
 # carbonian-desktop is built per platform (desktop-deb.sh armhf).
 # A package with a file "rust" is a Rust program: rust-deb.sh pi2 builds it (armv7, Cortex-A7).
+# A package with a file "bundle" carries Debian's files (bundle-deb.sh; built only for its control's
+# Architecture: carbonian-xcontainer, amd64, is skipped here).
 # Usage: build.sh [carbonian-release|carbonian-theme|carbonian-splash ...]
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
@@ -19,6 +21,7 @@ for P in "$@"; do
     continue
   fi
   if [ -f $D/$P/rust ]; then sh $D/rust-deb.sh pi2 $P; continue; fi
+  if [ -f $D/$P/bundle ]; then sh $D/bundle-deb.sh pi2 $P; continue; fi
   V=$(awk '/^Version:/{print $2}' $D/$P/DEBIAN/control)
   A=$(awk '/^Architecture:/{print $2}' $D/$P/DEBIAN/control)
   # Architecture: all, already in the pool (published for x86 first): the very same file
