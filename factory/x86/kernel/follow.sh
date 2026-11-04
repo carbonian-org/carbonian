@@ -37,7 +37,9 @@ echo "kernel.org: $V; config from $deb_img; carbonian: ${ours:-none}"
 # any carbonian revision of Debian's version is up to date (a --force made ...carbonian2: the daily run rebuilt
 # ...carbonian1 after it, which the archive refused, from 01/11 to 02/11)
 # a new config.carbonian is a rebuild too (release = push): its hash is kept with the last kernel built
-cfg=$(sha256sum < $HERE/config.carbonian | cut -c1-16)
+# PACKAGING: raise it when the packages change without config.carbonian (their scripts below): a rebuild too
+PACKAGING=2   # 2: the headers package runs /etc/kernel/header_postinst.d (DKMS) and the image recommends it, 04/11
+cfg=$( (cat $HERE/config.carbonian; echo "packaging $PACKAGING") | sha256sum | cut -c1-16)
 [ "$cfg" = "$(cat $K/config.sha 2>/dev/null)" ] || { [ -f $K/config.sha ] && echo "config.carbonian changed: rebuilding"; set -- --force; }
 case "$ours" in "${src_ver}carbonian"*) [ "${1:-}" = --force ] || { echo "up to date ($ours)"; exit 0; } ;; esac
 # --force on the same Debian version: the next carbonian revision, since the archive refuses a different
@@ -75,6 +77,25 @@ echo "building $rel ($want)"
 make -j"$(nproc)" bindeb-pkg LOCALVERSION=-carbonian KDEB_PKGVERSION="$want" INSTALL_MOD_STRIP=1 >/dev/null 2>$K/make.err || { tail -30 $K/make.err; exit 1; }
 cd $w
 img=$(ls linux-image-${rel}_*.deb); hdr=$(ls linux-headers-${rel}_*.deb)
+# the headers package runs /etc/kernel/header_postinst.d, as Debian's do: that is where DKMS builds its modules (the NVIDIA
+# driver) when the headers come after the image. bindeb-pkg gives it no scripts, so a kernel installed before its headers
+# booted without NVIDIA (PC Carbonian, 04/11)
+hd=$(mktemp -d -p $w); dpkg-deb -R "$hdr" $hd
+cat > $hd/DEBIAN/postinst <<EOS
+#!/bin/sh
+set -e
+if [ "\$1" = configure ] && [ -d /etc/kernel/header_postinst.d ]; then
+	DEB_MAINT_PARAMS="\$*" run-parts --report --exit-on-error --arg=$rel /etc/kernel/header_postinst.d
+fi
+exit 0
+EOS
+chmod 755 $hd/DEBIAN/postinst; dpkg-deb --root-owner-group -Zxz --build $hd "$hdr" >/dev/null; rm -rf $hd
+# the image recommends its headers: installed alone (not through linux-image-carbonian, which depends on both) it still
+# brings them, so DKMS has what it builds against
+id=$(mktemp -d -p $w); dpkg-deb -R "$img" $id
+sed -i "/^Depends:/a Recommends: linux-headers-$rel (= $want)" $id/DEBIAN/control
+grep -q '^Recommends:' $id/DEBIAN/control || echo "Recommends: linux-headers-$rel (= $want)" >> $id/DEBIAN/control
+dpkg-deb --root-owner-group -Zxz --build $id "$img" >/dev/null; rm -rf $id
 
 # the metapackage: the newest Carbonian kernel and its headers (DKMS modules, the NVIDIA driver)
 m=$w/meta; mkdir -p $m/DEBIAN
