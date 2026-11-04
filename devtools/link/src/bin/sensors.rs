@@ -9,6 +9,10 @@
 //! streams: the daemon switches each sensor off on the device when its last client goes. Without ID: the first device with sensors.
 //! Keys: q quit, j/k or the arrows scroll, g/G the top/the end.
 //!
+//! The touches come first, kept at the top: the app is told `touch on` and `events ID t` brings every finger (`t down|move|up|cancel
+//! ID X Y`, X and Y from 0 to 1 of the app's window); the fingers down now, where (also in the device's pixels), for how long, and the
+//! last events. Leaving says `touch off`, unless the device is a screen of the shell right now (carbonian-screend needs its touches).
+//!
 //! For now a list; a view per nature (a level for the accelerometer, a compass for the magnetometer, a meter for the light) is next.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -120,6 +124,65 @@ fn num(v: f64) -> String {
         format!("{v:>9.1}")
     } else {
         format!("{v:>9.3}")
+    }
+}
+
+/// The touches: the fingers down now and the last events.
+#[derive(Debug, Default)]
+struct Touch {
+    fingers: std::collections::BTreeMap<i32, (f32, f32, Option<Instant>, u64)>, // x, y, since, moves
+    count: u64,
+    rate: f64,
+    window: Option<(Instant, u64)>,
+    log: std::collections::VecDeque<String>,
+    state: String,
+}
+
+fn touches(id: String, t: Arc<Mutex<Touch>>, stop: Arc<AtomicBool>) {
+    let fail = |why: String| t.lock().unwrap().state = why;
+    let Ok(mut s) = UnixStream::connect(socket()) else { return fail("no daemon".into()) };
+    if writeln!(s, "events {id} t").is_err() {
+        return fail("no daemon".into());
+    }
+    s.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    let mut r = BufReader::new(s);
+    let mut line = String::new();
+    while !stop.load(Ordering::Relaxed) {
+        line.clear();
+        match r.read_line(&mut line) {
+            Ok(0) => return fail("the events ended".into()),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) => return fail(e.to_string()),
+        }
+        let l = line.trim_end();
+        if let Some(e) = l.strip_prefix("error ") {
+            return fail(e.to_string());
+        }
+        let w: Vec<&str> = l.split(' ').collect();
+        let [ "t", act, fid, x, y ] = w.as_slice() else { continue };
+        let (Ok(fid), Ok(x), Ok(y)) = (fid.parse::<i32>(), x.parse::<f32>(), y.parse::<f32>()) else { continue };
+        let now = Instant::now();
+        let mut g = t.lock().unwrap();
+        g.count += 1;
+        match *act {
+            "down" => {
+                g.fingers.insert(fid, (x, y, Some(now), 0));
+            }
+            "move" => {
+                let e = g.fingers.entry(fid).or_insert((x, y, Some(now), 0));
+                *e = (x, y, e.2, e.3 + 1);
+            }
+            "up" => {
+                g.fingers.remove(&fid);
+            }
+            _ => g.fingers.clear(), // cancel: the system took the gesture
+        }
+        if *act != "move" {
+            g.log.push_front(format!("{act:<6} #{fid}  {x:.3} {y:.3}"));
+            g.log.truncate(6);
+        }
+        g.state.clear();
     }
 }
 
@@ -239,7 +302,41 @@ fn key(ms: i32) -> Option<Vec<u8>> {
     (n > 0).then(|| b[..n].to_vec())
 }
 
-fn frame(model: &str, id: &str, hz: u32, all: &mut [Sensor], scroll: &mut usize, cols: usize, rows: usize) -> String {
+/// The touch block, kept at the top. `win`: the app's window in pixels, for the positions in pixels.
+fn touch_lines(t: &mut Touch, win: (f32, f32), now: Instant) -> Vec<String> {
+    match t.window {
+        Some((t0, c0)) if now.duration_since(t0) >= Duration::from_secs(1) => {
+            t.rate = (t.count - c0) as f64 / now.duration_since(t0).as_secs_f64();
+            t.window = Some((now, t.count));
+        }
+        None => t.window = Some((now, t.count)),
+        _ => {}
+    }
+    let mut v = vec![String::new()];
+    let what = if t.state.is_empty() { String::new() } else { format!("  \x1b[31m{}\x1b[0m", t.state) };
+    v.push(format!(
+        "\x1b[1;35mTouch\x1b[0m  {} down  \x1b[90m{} events, {:.0}/s{what}\x1b[0m",
+        t.fingers.len(),
+        t.count,
+        t.rate
+    ));
+    if t.fingers.is_empty() {
+        v.push("  \x1b[90mno finger on the screen\x1b[0m".into());
+    }
+    for (fid, (x, y, since, moves)) in &t.fingers {
+        let held = since.map_or(0.0, |s| now.duration_since(s).as_secs_f64());
+        v.push(format!(
+            "  finger #{fid:<2} x {x:6.3}  y {y:6.3}   {:5.0} {:5.0} px   held {held:5.1} s   {moves} moves",
+            x * win.0,
+            y * win.1
+        ));
+    }
+    let log: Vec<&str> = t.log.iter().map(String::as_str).collect();
+    v.push(format!("  \x1b[90mlast: {}\x1b[0m", if log.is_empty() { "-".into() } else { log.join("  |  ") }));
+    v
+}
+
+fn frame(model: &str, id: &str, hz: u32, all: &mut [Sensor], touch: &[String], scroll: &mut usize, (cols, rows): (usize, usize)) -> String {
     let now = Instant::now();
     let mut body: Vec<String> = Vec::new();
     let mut nature = None;
@@ -280,12 +377,12 @@ fn frame(model: &str, id: &str, hz: u32, all: &mut [Sensor], scroll: &mut usize,
         "\x1b[1m{model}\x1b[0m \x1b[90m{id}\x1b[0m  {} sensors, {live} reporting now, asked at {hz} Hz   \x1b[90mq quit  j/k scroll\x1b[0m",
         all.len()
     );
-    let room = rows.saturating_sub(1).max(1);
+    let room = rows.saturating_sub(1 + touch.len()).max(1);
     *scroll = (*scroll).min(body.len().saturating_sub(room));
     let mut out = String::from("\x1b[?2026h\x1b[H");
     out += &fit(&head, cols);
     out += "\x1b[K";
-    for l in body.iter().skip(*scroll).take(room) {
+    for l in touch.iter().chain(body.iter().skip(*scroll).take(room)) {
         out += "\r\n";
         out += &fit(l, cols);
         out += "\x1b[K";
@@ -335,6 +432,11 @@ fn main() {
     };
     let w: Vec<&str> = line.split(' ').collect();
     let (id, model) = (w[0].to_string(), w.get(1).copied().unwrap_or("?").to_string());
+    // the app's window now (`hello ID MODEL WxH ...`), for the touches in pixels
+    let win = ask(&format!("ctl {id} hello"))
+        .ok()
+        .and_then(|l| l.first().and_then(|h| h.split(' ').nth(3)).and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))))
+        .unwrap_or((1.0f32, 1.0f32));
     // its sensors: `sensor NAME VENDOR TYPE MIN_DELAY_US [MAX_RANGE] RESOLUTION`
     let info = ask(&format!("ctl {id} info")).unwrap_or_else(|e| {
         eprintln!("carbonian-sensors: {e}");
@@ -381,6 +483,15 @@ fn main() {
             std::thread::Builder::new().name("sensor".into()).stack_size(64 << 10).spawn(move || stream(id, idx, name, hz, all, stop))
         })
         .collect();
+    // the touches: switched on on the device, read in a thread of their own
+    let touch = Arc::new(Mutex::new(Touch::default()));
+    if let Err(e) = ask(&format!("ctl {id} touch on")) {
+        touch.lock().unwrap().state = e;
+    }
+    let touch_thread = {
+        let (id, t, stop) = (id.clone(), touch.clone(), stop.clone());
+        std::thread::Builder::new().name("touch".into()).stack_size(64 << 10).spawn(move || touches(id, t, stop))
+    };
     // SAFETY: a handler that only sets an atomic.
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
@@ -392,7 +503,8 @@ fn main() {
     let mut out = std::io::stdout();
     while !QUIT.load(Ordering::Relaxed) {
         let (cols, rows) = size();
-        let text = frame(&model, &id, hz, &mut all.lock().unwrap(), &mut scroll, cols, rows);
+        let tl = touch_lines(&mut touch.lock().unwrap(), win, Instant::now());
+        let text = frame(&model, &id, hz, &mut all.lock().unwrap(), &tl, &mut scroll, (cols, rows));
         if out.write_all(text.as_bytes()).and_then(|()| out.flush()).is_err() {
             break;
         }
@@ -411,6 +523,17 @@ fn main() {
     }
     drop(term);
     stop.store(true, Ordering::Relaxed);
+    // the touches off again, unless the device is a screen of the shell now (its daemon needs them)
+    let screen = std::process::Command::new("carbonian-ctl")
+        .args(["screen", "list"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.split(' ').nth(1) == Some(id.as_str())));
+    if !screen {
+        let _ = ask(&format!("ctl {id} touch off"));
+    }
+    if let Ok(t) = touch_thread {
+        let _ = t.join();
+    }
     for t in threads.into_iter().flatten() {
         let _ = t.join();
     }
