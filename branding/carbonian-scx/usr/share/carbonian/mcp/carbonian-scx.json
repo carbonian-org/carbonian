@@ -1,0 +1,5 @@
+{"package": "carbonian-scx", "tools": [
+ {"name": "scheduler_status", "title": "CPU scheduler", "tier": "read", "program": "systemctl", "partial": true, "timeout": 10,
+  "description": "The CPU scheduler (sched_ext, scx_bpfland): its service, whether it runs and since when. /etc/carbonian/scheduler.conf picks it (scheduler none: the kernel's own).",
+  "args": ["status", "--no-pager", "--lines=5", "carbonian-scx"], "input": {}}
+]}

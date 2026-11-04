@@ -1,0 +1,15 @@
+{"package": "carbonian-link", "tools": [
+ {"name": "device_list", "title": "Phones and tablets", "tier": "read", "program": "carbonian-device",
+  "description": "The Android devices on a USB cable that run the Carbonian app: id, model, window size, capabilities, codecs, where plugged.",
+  "args": ["list"], "input": {}},
+ {"name": "device_info", "title": "A device's details", "tier": "read", "program": "carbonian-device",
+  "description": "A device's identity, display, sensors and cameras (id as device_list gives it).",
+  "args": ["info", "{id}"], "input": {"id": {"type": "string"}}, "required": ["id"]},
+ {"name": "device_battery", "title": "A device's battery", "tier": "read", "program": "carbonian-device",
+  "description": "A device's battery.",
+  "args": ["battery", "{id}"], "input": {"id": {"type": "string"}}, "required": ["id"]},
+ {"name": "device_torch", "title": "A device's torch", "tier": "change", "program": "carbonian-device", "timeout": 70,
+  "description": "Light a device's torch for some seconds (camera: which one, if it has several).",
+  "args": ["torch", "{id}", "{camera}", "{seconds}"],
+  "input": {"id": {"type": "string"}, "camera": {"type": "string"}, "seconds": {"type": "integer", "minimum": 1, "maximum": 60}}, "required": ["id"]}
+]}

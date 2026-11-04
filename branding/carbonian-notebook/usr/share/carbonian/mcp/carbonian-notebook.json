@@ -1,0 +1,28 @@
+{
+ "package": "carbonian-notebook",
+ "tools": [
+  {
+   "name": "vr_figure",
+   "title": "A figure in VR",
+   "tier": "change",
+   "program": "carbonian-vr-figure",
+   "timeout": 60,
+   "paths": [
+    "file"
+   ],
+   "description": "Show an image (a plot: png, svg...) as a floating figure in the VR home (the home must be on).",
+   "args": [
+    "{file}"
+   ],
+   "input": {
+    "file": {
+     "type": "string",
+     "description": "an absolute path or ~/..."
+    }
+   },
+   "required": [
+    "file"
+   ]
+  }
+ ]
+}

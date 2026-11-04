@@ -1,0 +1,8 @@
+{"package": "carbonian-screen", "tools": [
+ {"name": "phone_screen_status", "title": "Phone screens: status", "tier": "read", "program": "carbonian-screen", "timeout": 15,
+  "description": "Phones and tablets as more screens: whether the service runs (status) or the devices that can be one (list).",
+  "args": ["{what}"], "input": {"what": {"type": "string", "enum": ["status", "list"]}}, "required": ["what"]},
+ {"name": "phone_screen", "title": "Phone screens: on or off", "tier": "change", "program": "carbonian-screen", "timeout": 30,
+  "description": "Use the phones and tablets plugged in as more screens (up), or stop (down).",
+  "args": ["{action}"], "input": {"action": {"type": "string", "enum": ["up", "down"]}}, "required": ["action"]}
+]}

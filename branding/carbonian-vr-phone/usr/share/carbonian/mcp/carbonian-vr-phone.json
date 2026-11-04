@@ -1,0 +1,11 @@
+{"package": "carbonian-vr-phone", "tools": [
+ {"name": "vr_phone_status", "title": "Phone VR: status", "tier": "read", "program": "carbonian-vr-phone", "timeout": 15,
+  "description": "The phone as a VR headset: the runtime's unit, the home, whether the app answers, the USB network.",
+  "args": ["status"], "input": {}},
+ {"name": "vr_phone", "title": "Phone VR: on or off", "tier": "change", "program": "carbonian-vr-phone", "timeout": 60,
+  "description": "Start the VR runtime with the phone as the headset (up), or stop it and give the headset runtime back (down).",
+  "args": ["{action}"], "input": {"action": {"type": "string", "enum": ["up", "down"]}}, "required": ["action"]},
+ {"name": "vr_phone_view", "title": "Phone VR: view", "tier": "change", "program": "carbonian-vr-phone", "timeout": 15,
+  "description": "The phone's picture flat or stereo (toggle: the other one); recenter puts the view straight ahead.",
+  "args": ["{action}", "{mode}"], "input": {"action": {"type": "string", "enum": ["view", "recenter"]}, "mode": {"type": "string", "enum": ["flat", "stereo", "toggle"]}}, "required": ["action"]}
+]}

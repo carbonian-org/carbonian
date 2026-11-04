@@ -1,0 +1,5 @@
+{"package": "carbonian-galleries", "tools": [
+ {"name": "galleries", "title": "Plot galleries", "tier": "read", "program": "carbonian-gallery",
+  "description": "The galleries of plots in the palette (ggplot2, matplotlib, 3D): their names; path: where the notebooks are, to copy from.",
+  "args": ["{path:--path}"], "input": {"path": {"type": "boolean"}}}
+]}

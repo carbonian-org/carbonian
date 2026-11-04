@@ -1,0 +1,14 @@
+{"package": "carbonian-voice", "tools": [
+ {"name": "voice_state", "title": "Voice: state", "tier": "read", "program": "carbonian-voice",
+  "description": "Whether the local voice core runs, and how it listens: ok ptt (push to talk), ok auto, ok muted; an error when it is not running.",
+  "args": ["state"], "input": {}},
+ {"name": "voice_mute", "title": "Voice: mute", "tier": "change", "program": "carbonian-voice",
+  "description": "The voice agent deaf (a meeting) or listening again; it holds with the voice closed too, and the Stream Deck's key shows it. It does not mute the microphone for other programs.",
+  "args": ["mute", "{state}"], "input": {"state": {"type": "string", "enum": ["on", "off", "toggle"]}}},
+ {"name": "voice_open", "title": "Voice: open", "tier": "change", "program": "carbonian-voice", "detach": true,
+  "description": "Open the voice's box in a window (it starts the local models: about 6.6 GB of the GPU while it runs).",
+  "args": ["open"], "input": {}},
+ {"name": "voice_quit", "title": "Voice: close", "tier": "change", "program": "carbonian-voice",
+  "description": "Close the voice core and its models (frees the GPU).",
+  "args": ["quit"], "input": {}}
+]}
