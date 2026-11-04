@@ -5,8 +5,9 @@
 //!   library DIR       where games go, in Steam's layout: DIR/common/<game>, DIR/appmanifest_<appid>.acf
 //!                     (default ~/steamapps)
 //!   steamcmd PATH     SteamCMD (default /usr/games/steamcmd)
-//!   window WxH        the size of the X screen a game marked x11 gets, a window (default 1920x1080; no
-//!                     fullscreen for now: the shell's Alt+Tab cannot leave a fullscreen window yet)
+//!   window WxH        the size of the X screen a game marked x11 gets, a window (default: half the area of
+//!                     the shell's active monitor, each side x 0.707; no fullscreen for now: the shell's
+//!                     Alt+Tab cannot leave a fullscreen window yet)
 //!
 //! And per game (APPID as `list` shows it), as Steam's launch options:
 //!   x11 APPID         the game needs X: it runs inside an Xwayland of its own (a window), closed with the game
@@ -26,8 +27,8 @@ pub struct Conf {
     pub library: PathBuf,
     pub steamcmd: PathBuf,
     pub games: HashMap<u32, GameConf>,
-    /// The X screen of an x11 game: a window this size.
-    pub window: (u32, u32),
+    /// The X screen of an x11 game: a window this size (None: half the monitor's area).
+    pub window: Option<(u32, u32)>,
 }
 
 /// One game's launch options.
@@ -70,7 +71,7 @@ fn expand(v: &str) -> PathBuf {
 
 impl Default for Conf {
     fn default() -> Conf {
-        Conf { account: None, library: home().join("steamapps"), steamcmd: PathBuf::from("/usr/games/steamcmd"), games: HashMap::new(), window: (1920, 1080) }
+        Conf { account: None, library: home().join("steamapps"), steamcmd: PathBuf::from("/usr/games/steamcmd"), games: HashMap::new(), window: None }
     }
 }
 
@@ -104,7 +105,7 @@ impl Conf {
                 ("library", v) => self.library = expand(v),
                 ("steamcmd", v) => self.steamcmd = expand(v),
                 ("window", v) => match v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
-                    Some((w, h)) if (320..=16384).contains(&w) && (200..=16384).contains(&h) => self.window = (w, h),
+                    Some((w, h)) if (320..=16384).contains(&w) && (200..=16384).contains(&h) => self.window = Some((w, h)),
                     _ => problems.push(bad("window: WxH, e.g. 1920x1080")),
                 },
                 ("x11" | "env" | "args", v) => {

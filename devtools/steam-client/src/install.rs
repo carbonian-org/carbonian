@@ -135,6 +135,31 @@ fn link_manifest(conf: &Conf, game: &Game) -> Result<(), String> {
     std::os::unix::fs::symlink(&target, &link).map_err(|e| format!("{}: {e}", link.display()))
 }
 
+/// Half the area of the shell's active monitor (each side x sqrt(1/2), even numbers), as `carbonian-ctl
+/// display` gives it ("ok extend screens=1 virtual=0 *DP-1:on@2560x1440": the `*` one); 1920x1080 without it.
+#[must_use]
+pub fn half_monitor() -> (u32, u32) {
+    let out = std::process::Command::new("carbonian-ctl")
+        .arg("display")
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    monitor_of(&out).map_or((1920, 1080), |(w, h)| (half_side(w), half_side(h)))
+}
+
+fn half_side(v: u32) -> u32 {
+    ((f64::from(v) * std::f64::consts::FRAC_1_SQRT_2) as u32) & !1
+}
+
+/// The active monitor's size in `carbonian-ctl display`'s answer: the `*` output, else the first one on.
+fn monitor_of(out: &str) -> Option<(u32, u32)> {
+    let outputs: Vec<&str> = out.split_whitespace().filter(|w| w.contains(":on@")).collect();
+    let pick = outputs.iter().find(|w| w.starts_with('*')).or_else(|| outputs.first())?;
+    let (w, h) = pick.split_once('@')?.1.split_once('x')?;
+    Some((w.parse().ok()?, h.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()?))
+}
+
 /// "2.1 GB"
 #[must_use]
 pub fn human(bytes: u64) -> String {
@@ -157,6 +182,14 @@ mod tests {
         let p = progress(" Update state (0x61) downloading, progress: 45.12 (1234 / 5678)").unwrap();
         assert_eq!((p.what.as_str(), p.percent, p.done, p.total), ("downloading", 45.12, 1234, 5678));
         assert!(progress("Success! App '427520' fully installed.").is_none());
+    }
+
+    #[test]
+    fn monitor_halves() {
+        assert_eq!(monitor_of("ok extend screens=1 virtual=0 *DP-1:on@2560x1440"), Some((2560, 1440)));
+        assert_eq!(monitor_of("ok extend screens=2 virtual=0 HDMI-A-1:on@1920x1080 *DP-1:on@3840x2160"), Some((3840, 2160)));
+        assert_eq!(monitor_of("error: no shell"), None);
+        assert_eq!((half_side(2560), half_side(1440)), (1810, 1018));
     }
 
     #[test]
@@ -266,7 +299,8 @@ pub fn plan(conf: &Conf, game: &Game) -> Result<Plan, String> {
     // ask to be restarted through Steam, and quit).
     let mut env = vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)];
     env.extend(own.env);
-    Ok(Plan { dir, exe, args, env, x11: own.x11.then_some(conf.window) })
+    let window = conf.window.unwrap_or_else(half_monitor);
+    Ok(Plan { dir, exe, args, env, x11: own.x11.then_some(window) })
 }
 
 #[cfg(test)]
