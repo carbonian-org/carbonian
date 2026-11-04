@@ -410,10 +410,6 @@ fn main() {
                 println!("usage: carbonian-sensors [ID] [--hz N]   every sensor of a device on the cable, live (q quits)");
                 return;
             }
-            "--version" => {
-                println!("carbonian-sensors {}", env!("CARGO_PKG_VERSION"));
-                return;
-            }
             x if id.is_none() && !x.starts_with('-') => id = Some(x.to_string()),
             x => {
                 eprintln!("carbonian-sensors: unknown argument {x}");
