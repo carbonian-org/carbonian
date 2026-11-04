@@ -114,6 +114,51 @@ fn handle(reg: Arc<Registry>, stream: UnixStream) {
                 }
             }
         }
+        "stream" if rest.split_whitespace().nth(1) == Some("camera") => {
+            // stream ID camera CAMERA [FPS]: a camera of the device on for as long as the connection lives; each H.264 unit it sends comes back as [4 bytes of length][flags][8 bytes of
+            // time in us][the unit] (flags: 1 key frame, 2 codec config: the parameter sets, to be put before the first key frame)
+            let w: Vec<&str> = rest.split_whitespace().collect();
+            let (id, cam, fps) = (w[0], w.get(2).copied().unwrap_or("0"), w.get(3).and_then(|f| f.parse::<f32>().ok()).unwrap_or(15.0));
+            let Some(dev) = reg.get(id) else {
+                say(&mut out, "error no such device\n");
+                return;
+            };
+            if !(1.0..=60.0).contains(&fps) {
+                say(&mut out, "error a rate from 1 to 60 frames a second\n");
+                return;
+            }
+            let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+            dev.subscribe_frames(2, tx.clone());
+            let kind = format!("camera {cam}");
+            let lease = match dev.lease(&kind, fps) {
+                Ok(l) => l,
+                Err(e) => {
+                    say(&mut out, &format!("{e}\n"));
+                    return;
+                }
+            };
+            if !say(&mut out, "ok\n") {
+                dev.release(&kind, lease);
+                return;
+            }
+            let mut eof = reader.into_inner();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 64];
+                while eof.read(&mut b).unwrap_or(0) > 0 {}
+                let _ = tx.send(Vec::new()); // an empty frame is the end
+            });
+            while let Ok(f) = rx.recv() {
+                if f.is_empty() {
+                    break;
+                }
+                let mut m = (f.len() as u32).to_be_bytes().to_vec();
+                m.extend_from_slice(&f);
+                if out.write_all(&m).is_err() {
+                    break;
+                }
+            }
+            dev.release(&kind, lease);
+        }
         "stream" => {
             // a thing switched on on the device for as long as this connection lives (reference counted: dev.lease), its lines coming back
             let w: Vec<&str> = rest.split_whitespace().collect();
@@ -201,6 +246,42 @@ mod tests {
             v.push(l);
         }
         v
+    }
+
+    #[test]
+    fn a_camera_stream_is_leased_and_its_frames_come_back_whole() {
+        let reg = Registry::new();
+        let path = start(&reg);
+        let (dev, fake) = fake_dev("d2", vec![("camera 0 on 1280x720 15", vec!["ok"]), ("camera 0 off", vec!["ok"])]);
+        reg.add(dev.clone());
+        let mut c = UnixStream::connect(&path).unwrap();
+        c.write_all(b"stream d2 camera 0 15\n").unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        let mut ok = String::new();
+        r.read_line(&mut ok).unwrap();
+        assert_eq!(ok.trim(), "ok");
+        dev.on_frame(2, &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x67]); // codec config
+        dev.on_frame(2, &[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0x65]); // a key frame
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            let mut len = [0u8; 4];
+            std::io::Read::read_exact(&mut r, &mut len).unwrap();
+            let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+            std::io::Read::read_exact(&mut r, &mut f).unwrap();
+            got.push(f);
+        }
+        assert_eq!((got[0][0], got[1][0]), (2, 1));
+        drop(r);
+        drop(c); // the client leaves: the camera goes off on the device
+        for _ in 0..100 {
+            if fake.sent.lock().unwrap().iter().any(|(ch, p)| *ch == 0 && String::from_utf8_lossy(p).trim() == "camera 0 off") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let lines: Vec<String> = fake.sent.lock().unwrap().iter().filter(|(c, _)| *c == 0).map(|(_, p)| String::from_utf8_lossy(p).trim().to_string()).collect();
+        assert_eq!(lines, vec!["camera 0 on 1280x720 15".to_string(), "camera 0 off".to_string()]);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

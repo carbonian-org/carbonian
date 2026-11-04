@@ -5,6 +5,7 @@
 //!   codec h264|hevc        what the picture will be (the Dell chose among the codecs above and its encoders)
 //!   size WxH               the picture's size (the next picture decodes that)
 //!   fit contain|cover|stretch
+//!   camera ID on WxH FPS   a camera's H.264 on channel 2 (needs the camera permission: asked on the first try) / camera ID off
 //!   torch CAMERA on|off    the flash of a camera (ids from `info`)
 //!   keys on|off            the buttons (volume, back...): `k NAME down|up`
 //!   battery on|off         `b LEVEL STATUS TEMP PLUGGED` now and when it changes
@@ -37,7 +38,7 @@ pub fn handle_line(sh: &Shared, line: &str) -> (String, bool) {
             wh,
             if ww >= wh { "landscape" } else { "portrait" },
             sh.codecs.get_or_init(crate::decoder::probe),
-            sh.caps.get_or_init(|| if crate::info::has_flash() { "screen,info,sensors,keys,battery,torch".into() } else { "screen,info,sensors,keys,battery".into() })
+            sh.caps.get_or_init(|| if crate::info::has_flash() { "screen,info,sensors,keys,battery,camera,torch".into() } else { "screen,info,sensors,keys,battery,camera".into() })
         )),
         ["info"] => out.push_str(&crate::info::lines(sh)),
         ["codec", v] => match *v {
@@ -86,6 +87,26 @@ pub fn handle_line(sh: &Shared, line: &str) -> (String, bool) {
             if *v == "on" {
                 crate::aoa::battery_event(true);
             }
+            out.push_str("ok\n");
+        }
+        ["camera", cam, "on", size, fps] => {
+            let wh = size.split_once('x').and_then(|(w, h)| Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?)));
+            match (wh, fps.parse::<i32>()) {
+                (Some((w, h)), Ok(fps)) if w >= 160 && h >= 120 && w <= 3840 && h <= 2160 && (1..=60).contains(&fps) => {
+                    if !crate::aoa::camera_permission(true) {
+                        out.push_str("error camera permission: allow it on the device, then ask again\n");
+                    } else {
+                        match crate::camera::start(cam, w, h, fps) {
+                            Ok(()) => out.push_str("ok\n"),
+                            Err(e) => out.push_str(&format!("error {e}\n")),
+                        }
+                    }
+                }
+                _ => out.push_str("error camera ID on WxH FPS\n"),
+            }
+        }
+        ["camera", _, "off"] => {
+            crate::camera::stop();
             out.push_str("ok\n");
         }
         ["torch", cam, v @ ("on" | "off")] => match crate::aoa::torch(cam, *v == "on") {
@@ -168,4 +189,5 @@ pub fn session_over(sh: &Shared) {
     sh.keys_on.store(false, Ordering::Relaxed);
     sh.battery_on.store(false, Ordering::Relaxed);
     crate::sensors::off_all();
+    crate::camera::stop();
 }

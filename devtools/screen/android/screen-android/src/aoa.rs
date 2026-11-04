@@ -9,7 +9,7 @@ use crate::state::{self, Shared};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io::Write;
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 type Env = *mut *const *const c_void;
 type Obj = *mut c_void;
@@ -36,7 +36,9 @@ const GET_STATIC_METHOD_ID: usize = 113;
 const CALL_STATIC_OBJECT_METHOD: usize = 114;
 const NEW_STRING_UTF: usize = 167;
 const GET_ARRAY_LENGTH: usize = 171;
+const NEW_OBJECT_ARRAY: usize = 172;
 const GET_OBJECT_ARRAY_ELEMENT: usize = 173;
+const SET_OBJECT_ARRAY_ELEMENT: usize = 174;
 const EXCEPTION_CHECK: usize = 228;
 
 #[repr(C)]
@@ -162,6 +164,31 @@ pub fn torch(camera: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The camera permission: true if granted. If not and `ask`, the system's dialog is raised (Activity.requestPermissions: the answer comes as a callback this app does not have,
+/// so the caller says "allow it, then ask again"). Only on the worker thread.
+pub fn camera_permission(ask: bool) -> bool {
+    let (env, activity) = JENV.with(|c| c.get());
+    if env.is_null() || activity.is_null() {
+        return false;
+    }
+    let j = Jni { env, activity };
+    let _f = Frame::new(&j);
+    unsafe {
+        let check = j.method(j.class_of(j.activity), c"checkSelfPermission", c"(Ljava/lang/String;)I");
+        let granted = jfn!(j, CALL_INT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> i32)(j.env, j.activity, check, j.string(c"android.permission.CAMERA")) == 0;
+        if j.failed("checkSelfPermission") || granted || !ask {
+            return granted;
+        }
+        let sc = j.find_class(c"java/lang/String");
+        let arr = jfn!(j, NEW_OBJECT_ARRAY, unsafe extern "C" fn(Env, i32, Obj, Obj) -> Obj)(j.env, 1, sc, std::ptr::null_mut());
+        jfn!(j, SET_OBJECT_ARRAY_ELEMENT, unsafe extern "C" fn(Env, Obj, i32, Obj))(j.env, arr, 0, j.string(c"android.permission.CAMERA"));
+        let req = j.method(j.class_of(j.activity), c"requestPermissions", c"([Ljava/lang/String;I)V");
+        jfn!(j, CALL_OBJECT_METHOD, unsafe extern "C" fn(Env, Obj, Obj, ...) -> Obj)(j.env, j.activity, req, arr, 7i32);
+        j.failed("requestPermissions");
+        false
+    }
+}
+
 static LAST_BATTERY: std::sync::Mutex<[i32; 4]> = std::sync::Mutex::new([-1; 4]);
 
 /// `b LEVEL STATUS TEMP PLUGGED` to the Dell when it changed (or `force`d).
@@ -281,6 +308,15 @@ impl Out {
     }
 }
 
+static CUR_OUT: Mutex<Option<Arc<Out>>> = Mutex::new(None);
+
+/// A frame on a channel other than the control one (the camera's video, channel 2), if there is a session; dropped when the Dell is not reading.
+pub fn send_frame(ch: u8, payload: &[u8]) {
+    if let Some(o) = CUR_OUT.lock().unwrap().as_ref() {
+        o.frame(ch, payload);
+    }
+}
+
 /// What the touches go through: channel 0 frames.
 struct Ch0(Arc<Out>);
 
@@ -310,6 +346,7 @@ fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
     let mut rb = vec![0u8; 1 << 18];
     let mut lines: Vec<u8> = Vec::new();
     *sh.out.lock().unwrap() = Some(Box::new(Ch0(out.clone())) as Box<dyn Write + Send>);
+    *CUR_OUT.lock().unwrap() = Some(out.clone());
     let mut last_battery = std::time::Instant::now();
     'stream: loop {
         let mut pf = PollFd { fd, events: 1, revents: 0 };
@@ -371,6 +408,7 @@ fn serve(sh: &'static Shared, fd: c_int, alive: &dyn Fn() -> bool) {
         acc.drain(..pos);
     }
     *sh.out.lock().unwrap() = None;
+    *CUR_OUT.lock().unwrap() = None;
     net::session_over(sh);
     drop(tx);
     if let Ok(d) = dec {

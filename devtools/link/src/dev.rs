@@ -48,6 +48,11 @@ impl Info {
     }
 }
 
+struct FrameSub {
+    ch: u8,
+    tx: Sender<Vec<u8>>,
+}
+
 struct Sub {
     prefixes: Vec<String>,
     tx: Sender<String>,
@@ -59,6 +64,7 @@ pub struct Dev {
     ctl_lock: Mutex<()>,
     pending: Mutex<Option<Sender<String>>>,
     subs: Mutex<Vec<Sub>>,
+    frame_subs: Mutex<Vec<FrameSub>>,
     lines: Mutex<Vec<u8>>,
     leases: Mutex<BTreeMap<String, Vec<(u64, f32)>>>,
     next_lease: std::sync::atomic::AtomicU64,
@@ -70,7 +76,7 @@ const UNSOLICITED: [&str; 4] = ["t", "k", "s", "b"];
 
 impl Dev {
     pub fn new(info: Info, out: Box<dyn Out>) -> Arc<Dev> {
-        Arc::new(Dev { info: Mutex::new(info), out, ctl_lock: Mutex::new(()), pending: Mutex::new(None), subs: Mutex::new(Vec::new()), lines: Mutex::new(Vec::new()), leases: Mutex::new(BTreeMap::new()), next_lease: std::sync::atomic::AtomicU64::new(1), gone: AtomicBool::new(false) })
+        Arc::new(Dev { info: Mutex::new(info), out, ctl_lock: Mutex::new(()), pending: Mutex::new(None), subs: Mutex::new(Vec::new()), frame_subs: Mutex::new(Vec::new()), lines: Mutex::new(Vec::new()), leases: Mutex::new(BTreeMap::new()), next_lease: std::sync::atomic::AtomicU64::new(1), gone: AtomicBool::new(false) })
     }
 
     pub fn id(&self) -> String {
@@ -96,7 +102,9 @@ impl Dev {
     /// A frame from the device (the transport's reader calls this).
     pub fn on_frame(&self, ch: u8, payload: &[u8]) {
         if ch != 0 {
-            return; // the other channels have no reader yet
+            // the picture of a camera (channel 2): whole frames to whoever asked for the channel; one that left is forgotten
+            self.frame_subs.lock().unwrap().retain(|s| s.ch != ch || s.tx.send(payload.to_vec()).is_ok());
+            return;
         }
         let mut buf = self.lines.lock().unwrap();
         buf.extend_from_slice(payload);
@@ -159,11 +167,17 @@ impl Dev {
         self.subs.lock().unwrap().push(Sub { prefixes, tx });
     }
 
+    /// The frames of a channel (2: a camera's H.264 units), whole, as the device sent them.
+    pub fn subscribe_frames(&self, ch: u8, tx: Sender<Vec<u8>>) {
+        self.frame_subs.lock().unwrap().push(FrameSub { ch, tx });
+    }
+
     /// What it takes to switch a thing on the device, and off: `kind` is `sensor NAME`, `keys` or `battery`. Several clients may want one thing: it is switched
     /// on for the first (at the highest rate asked), the rate follows who is left, it is switched off when the last lets go.
     fn lease_lines(kind: &str, hz: f32) -> (String, String) {
         match kind.split_once(' ') {
             Some(("sensor", name)) => (format!("sensor {name} on {hz}"), format!("sensor {name} off")),
+            Some(("camera", id)) => (format!("camera {id} on 1280x720 {}", hz.round().max(1.0) as u32), format!("camera {id} off")),
             _ => (format!("{kind} on"), format!("{kind} off")),
         }
     }
@@ -217,6 +231,7 @@ impl Dev {
     pub fn mark_gone(&self) {
         self.gone.store(true, Ordering::Relaxed);
         self.subs.lock().unwrap().clear(); // the receivers see the end
+        self.frame_subs.lock().unwrap().clear();
     }
 }
 

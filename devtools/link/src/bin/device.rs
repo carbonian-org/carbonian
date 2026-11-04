@@ -9,6 +9,7 @@
 //!   carbonian-device sensor ID NAME [HZ] a sensor's samples (10 Hz by default), switched on for as long as this runs
 //!   carbonian-device keys ID             its buttons, as they are pressed
 //!   carbonian-device battery ID          its battery now and when it changes
+//!   carbonian-device camera ID [CAMERA] [FPS]   its camera's H.264 video (Annex B) on the standard output (`| mpv -`, `> cam.h264`) until Ctrl-C; the camera goes off when this ends
 //!   carbonian-device torch ID [CAMERA] [SECONDS]   its flash on (the back camera, 0, by default) until Ctrl-C or SECONDS; off when this ends
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -36,6 +37,39 @@ fn talk(request: &str, until_end: bool) -> i32 {
         }
     }
     code
+}
+
+/// A camera's video: the units of the device's H.264 encoder as an Annex B stream on the standard output (the parameter sets first, then the units).
+fn camera(id: &str, cam: &str, fps: &str) -> i32 {
+    use std::io::Read;
+    let Ok(mut s) = UnixStream::connect(socket()) else {
+        eprintln!("carbonian-device: carbonian-linkd is not running");
+        return 1;
+    };
+    let _ = s.write_all(format!("stream {id} camera {cam} {fps}\n").as_bytes());
+    let mut first = Vec::new();
+    let mut b = [0u8; 1];
+    while s.read(&mut b).unwrap_or(0) == 1 && b[0] != b'\n' {
+        first.push(b[0]);
+    }
+    if first != b"ok" {
+        eprintln!("{}", String::from_utf8_lossy(&first));
+        return 1;
+    }
+    let mut out = std::io::stdout().lock();
+    loop {
+        let mut len = [0u8; 4];
+        if s.read_exact(&mut len).is_err() {
+            return 0;
+        }
+        let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+        if s.read_exact(&mut f).is_err() || f.len() < 9 {
+            return 0;
+        }
+        if out.write_all(&f[9..]).is_err() || out.flush().is_err() {
+            return 0; // whoever reads the video left: the connection ends, the camera goes off
+        }
+    }
 }
 
 /// The flash, held on for as long as this runs (the daemon switches it off when the connection ends, whatever ends it).
@@ -99,12 +133,13 @@ fn main() {
         Some("ctl") if a.len() >= 3 => talk(&format!("ctl {} {}", a[1], a[2..].join(" ")), true),
         Some("sensors") if a.len() == 2 => sensors(&a[1]),
         Some("sensor") if a.len() >= 3 => talk(&format!("stream {} sensor {} {}", a[1], a[2], a.get(3).map(String::as_str).unwrap_or("10")), false),
+        Some("camera") if a.len() >= 2 => camera(&a[1], a.get(2).map(String::as_str).unwrap_or("0"), a.get(3).map(String::as_str).unwrap_or("15")),
         Some("torch") if a.len() >= 2 => torch(&a[1], a.get(2).map(String::as_str).unwrap_or("0"), a.get(3).and_then(|s| s.parse().ok())),
         Some("keys") if a.len() == 2 => talk(&format!("stream {} keys", a[1]), false),
         Some("battery") if a.len() == 2 => talk(&format!("stream {} battery", a[1]), false),
         Some("events") if a.len() >= 2 => talk(&format!("events {}", a[1..].join(" ")), false),
         _ => {
-            eprintln!("usage: carbonian-device list | info ID | watch | ctl ID LINE... | events ID [WORD...] | sensors ID | sensor ID NAME [HZ] | keys ID | battery ID | torch ID [CAMERA] [SECONDS]");
+            eprintln!("usage: carbonian-device list | info ID | watch | ctl ID LINE... | events ID [WORD...] | sensors ID | sensor ID NAME [HZ] | keys ID | battery ID | torch ID [CAMERA] [SECONDS] | camera ID [CAMERA] [FPS]");
             2
         }
     };

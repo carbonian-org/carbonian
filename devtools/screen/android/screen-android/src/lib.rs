@@ -1,6 +1,7 @@
 //! Carbonian Screen for Android: a phone or tablet as another screen of the desktop (docs/screen.md). A NativeActivity against the NDK's C API (no Java,
 //! no crates): the Dell's picture (H.264 on :7710) decoded in hardware and shown over the whole window, the touches sent back on :7711.
 mod aoa;
+mod camera;
 mod decoder;
 mod info;
 mod ffi;
