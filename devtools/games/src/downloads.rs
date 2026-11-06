@@ -32,6 +32,11 @@ impl Speed {
         }
     }
 
+    /// Another phase than the download: the window is emptied, the speed reads 0.
+    pub fn reset(&mut self) {
+        self.samples.clear();
+    }
+
     /// Bytes per second over the window; 0 until two samples are apart.
     #[must_use]
     pub fn rate(&self, now: Instant) -> u64 {

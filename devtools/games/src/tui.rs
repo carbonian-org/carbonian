@@ -441,7 +441,12 @@ impl App {
             Event::Line(l) => {
                 if let Some(j) = &mut self.job {
                     if let Some(p) = install::progress(&l) {
-                        j.speed.sample(Instant::now(), p.done);
+                        // only the download itself has a network speed: verifying or committing counts disk bytes in jumps
+                        if p.what.contains("download") {
+                            j.speed.sample(Instant::now(), p.done);
+                        } else {
+                            j.speed.reset();
+                        }
                         j.progress = Some(p);
                     } else if !l.trim().is_empty() {
                         l.trim().clone_into(&mut j.last);
@@ -451,10 +456,14 @@ impl App {
             Event::Done(r) => {
                 if let Some(j) = self.job.take() {
                     self.refresh_state(j.appid);
+                    let size = match self.states.get(&j.appid) {
+                        Some(State::Installed { bytes, .. }) => *bytes,
+                        _ => j.progress.as_ref().map_or(0, |p| p.done),
+                    };
                     self.records.push(Record {
                         name: j.name.clone(),
                         outcome: r.clone(),
-                        bytes: j.progress.as_ref().map_or(0, |p| p.total),
+                        bytes: size,
                         elapsed: j.started.elapsed(),
                     });
                     self.message = match r {
