@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn words_keep_quotes() {
         assert_eq!(words(r#"df "Dwarf Fortress (classic)" ~/games/df ./df -x"#), ["df", "Dwarf Fortress (classic)", "~/games/df", "./df", "-x"]);
-        assert!(words("   ").is_empty());
+        assert_eq!(words("   "), Vec::<String>::new());
     }
 
     #[test]
