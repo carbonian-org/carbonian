@@ -5,6 +5,7 @@
 
 mod conf;
 mod cover;
+mod downloads;
 mod install;
 mod launch;
 mod setup;

@@ -7,16 +7,17 @@
 
 use crate::conf::{self, Conf};
 use crate::cover;
+use crate::downloads::{self, Net, Record, Speed};
 use crate::install::{self, Progress, State};
 use crate::library::{Game, Runs};
 use crate::sys;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Key {
@@ -80,6 +81,8 @@ struct Job {
     pid: Option<u32>,
     progress: Option<Progress>,
     last: String,
+    started: Instant,
+    speed: Speed,
 }
 
 #[derive(Debug)]
@@ -93,6 +96,15 @@ struct App {
     sel: usize,
     top: usize,
     job: Option<Job>,
+    /// Games waiting for the one download at a time to finish, in the order they were asked.
+    queue: VecDeque<Game>,
+    /// Downloads that ended in this session.
+    records: Vec<Record>,
+    /// The downloads panel (`d`) instead of the list.
+    panel: bool,
+    qsel: usize,
+    net: Net,
+    last_draw: Instant,
     message: String,
     quit_armed: bool,
     running: HashMap<u32, (String, Child)>,
@@ -185,12 +197,17 @@ impl App {
     }
 
     fn start_install(&mut self, game: &Game, tx: &Sender<Event>) {
-        if let Some(j) = &self.job {
-            self.message = format!("one install at a time: {} is installing", j.name);
-            return;
-        }
         if game.runs != Runs::Native {
             self.message = format!("{}: only native Linux games for now ({})", game.name, game.runs.label());
+            return;
+        }
+        if let Some(j) = &self.job {
+            if j.appid == game.appid || self.queue.iter().any(|g| g.appid == game.appid) {
+                self.message = format!("{} is already {}", game.name, if j.appid == game.appid { "downloading" } else { "in the queue" });
+            } else {
+                self.queue.push_back(game.clone());
+                self.message = format!("{} queued (#{}): [d] shows the downloads", game.name, self.queue.len());
+            }
             return;
         }
         self.job = Some(Job {
@@ -199,6 +216,8 @@ impl App {
             pid: None,
             progress: None,
             last: "starting SteamCMD".into(),
+            started: Instant::now(),
+            speed: Speed::default(),
         });
         self.message.clear();
         let (conf, game, tx) = (self.conf.clone(), game.clone(), tx.clone());
@@ -282,6 +301,9 @@ impl App {
     fn key(&mut self, k: &Key, tx: &Sender<Event>, rows: usize) -> bool {
         let visible = self.visible();
         let page = rows.max(1);
+        if self.panel {
+            return self.panel_key(k);
+        }
         if self.searching {
             match k {
                 Key::Esc => {
@@ -316,6 +338,7 @@ impl App {
                     self.start_game(&g);
                 }
             }
+            Key::Char('d') => self.panel = true,
             Key::Char('i') => {
                 if let Some(&i) = visible.get(self.sel) {
                     let g = self.games[i].clone();
@@ -325,6 +348,58 @@ impl App {
             _ => return self.move_key(k, visible.len(), page),
         }
         false
+    }
+
+    /// Keys in the downloads panel: back, cancel the running one, take a queued one out.
+    fn panel_key(&mut self, k: &Key) -> bool {
+        match k {
+            Key::CtrlC => return self.quit(),
+            Key::Esc | Key::Char('d' | 'q') | Key::Tab => self.panel = false,
+            Key::Up | Key::Char('k') => self.qsel = self.qsel.saturating_sub(1),
+            Key::Down | Key::Char('j') => self.qsel = (self.qsel + 1).min(self.queue.len().saturating_sub(1)),
+            Key::Char('x') | Key::Backspace => {
+                if self.qsel < self.queue.len() {
+                    if let Some(g) = self.queue.remove(self.qsel) {
+                        self.message = format!("{} taken out of the queue", g.name);
+                    }
+                    self.qsel = self.qsel.min(self.queue.len().saturating_sub(1));
+                }
+            }
+            Key::Char('c') => {
+                if let Some(pid) = self.job.as_ref().and_then(|j| j.pid) {
+                    sys::terminate(pid);
+                    self.message = "download stopped: install resumes it later".into();
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// The next queued game starts when no download runs.
+    fn pump(&mut self, tx: &Sender<Event>) {
+        if self.job.is_none()
+            && let Some(g) = self.queue.pop_front()
+        {
+            self.start_install(&g, tx);
+        }
+    }
+
+    /// Once a second while a download runs or the panel is open: the speeds are read; true to redraw.
+    fn tick(&mut self) -> bool {
+        if self.job.is_none() && !self.panel {
+            return false;
+        }
+        let now = Instant::now();
+        if now.duration_since(self.last_draw) < Duration::from_secs(1) {
+            return false;
+        }
+        self.last_draw = now;
+        self.net.tick(now);
+        if let Some(j) = &mut self.job {
+            j.speed.tick(now);
+        }
+        true
     }
 
     fn move_key(&mut self, k: &Key, n: usize, page: usize) -> bool {
@@ -350,7 +425,8 @@ impl App {
             return true;
         }
         self.quit_armed = true;
-        self.message = format!("{} is installing: q again stops it (install resumes it later)", job.name);
+        let waiting = if self.queue.is_empty() { String::new() } else { format!(" and {} in the queue are dropped", self.queue.len()) };
+        self.message = format!("{} is installing: q again stops it{waiting} (install resumes it later)", job.name);
         false
     }
 
@@ -364,6 +440,7 @@ impl App {
             Event::Line(l) => {
                 if let Some(j) = &mut self.job {
                     if let Some(p) = install::progress(&l) {
+                        j.speed.sample(Instant::now(), p.done);
                         j.progress = Some(p);
                     } else if !l.trim().is_empty() {
                         l.trim().clone_into(&mut j.last);
@@ -373,6 +450,12 @@ impl App {
             Event::Done(r) => {
                 if let Some(j) = self.job.take() {
                     self.refresh_state(j.appid);
+                    self.records.push(Record {
+                        name: j.name.clone(),
+                        outcome: r.clone(),
+                        bytes: j.progress.as_ref().map_or(0, |p| p.total),
+                        elapsed: j.started.elapsed(),
+                    });
                     self.message = match r {
                         Ok(()) => format!("{} installed in {}", j.name, self.conf.library.display()),
                         Err(e) => format!("{}: {e}", j.name),
@@ -448,7 +531,73 @@ impl App {
         out
     }
 
+    /// The downloads panel: the running one with its bar, speed, time left and graph, the queue, the ones that ended,
+    /// and what the network itself receives (all programs, not only this one).
+    fn draw_panel(&mut self, cols: usize, rows: usize) -> String {
+        let now = Instant::now();
+        let mut lines: Vec<String> = Vec::new();
+        let net = downloads::human_rate(self.net.rate());
+        lines.push(format!("\x1b[1m{}\x1b[0m", fit(&format!(" Downloads · network {net} · {} [d] back", self.conf.library.display()), cols)));
+        lines.push(String::new());
+        match &self.job {
+            Some(j) => {
+                let rate = j.speed.rate(now);
+                let (pct, done, total, what) = j.progress.as_ref().map_or((0.0, 0, 0, j.last.clone()), |p| (p.percent, p.done, p.total, p.what.clone()));
+                lines.push(format!("\x1b[36m {}\x1b[0m  {what}", j.name));
+                let width = cols.saturating_sub(24).clamp(10, 60);
+                lines.push(format!(" {} {pct:5.1}%", downloads::bar(pct, width)));
+                let eta = downloads::eta(done, total, rate).map_or("…".into(), downloads::human_duration);
+                lines.push(format!(
+                    " {} / {} · {} (peak {}) · left {eta} · elapsed {}",
+                    install::human(done),
+                    install::human(total),
+                    downloads::human_rate(rate),
+                    downloads::human_rate(j.speed.peak()),
+                    downloads::human_duration(j.started.elapsed().as_secs())
+                ));
+                let hist = j.speed.history();
+                lines.push(format!(" \x1b[32m{}\x1b[0m  last {} s", downloads::sparkline(&hist, 60.min(cols.saturating_sub(14)), 1_000_000), hist.len()));
+            }
+            None => lines.push("\x1b[2m no download running: [i] on a game in the list\x1b[0m".into()),
+        }
+        lines.push(String::new());
+        lines.push(format!("\x1b[1m{}\x1b[0m", fit(&format!(" Queue ({})", self.queue.len()), cols)));
+        for (i, g) in self.queue.iter().enumerate() {
+            let mark = if i == self.qsel { "\x1b[7m▌" } else { " " };
+            lines.push(format!("{mark} {:>2}. {}\x1b[0m", i + 1, fit(&g.name, cols.saturating_sub(8))));
+        }
+        if self.queue.is_empty() {
+            lines.push("\x1b[2m empty: [i] on more games adds them here\x1b[0m".into());
+        }
+        lines.push(String::new());
+        lines.push(format!("\x1b[1m{}\x1b[0m", fit(&format!(" Done in this session ({})", self.records.len()), cols)));
+        for r in self.records.iter().rev() {
+            let (mark, colour) = if r.outcome.is_ok() { ("✓", "32") } else { ("✗", "31") };
+            let detail = match &r.outcome {
+                Ok(()) => format!("{} in {} (average {})", install::human(r.bytes), downloads::human_duration(r.elapsed.as_secs()), downloads::human_rate(r.average())),
+                Err(e) => e.clone(),
+            };
+            lines.push(format!(" \x1b[{colour}m{mark}\x1b[0m {}  {detail}", r.name));
+        }
+        let mut f = String::from("\x1b[?25l\x1b[H");
+        let body = rows.saturating_sub(3);
+        for (n, l) in lines.iter().take(body).enumerate() {
+            let _ = n;
+            // each line is cleared to its end, not padded: it has colour codes in it
+            let _ = write!(f, "{l}\x1b[K\r\n");
+        }
+        for _ in lines.len().min(body)..body {
+            let _ = write!(f, "\x1b[K\r\n");
+        }
+        let _ = write!(f, "\x1b[36m{}\x1b[K\r\n", fit(&format!(" {}", self.message), cols));
+        let _ = write!(f, "\x1b[0m\x1b[2m{}\x1b[0m", fit(" ↑↓ queue  x take out of the queue  c stop the running one  d/Esc back", cols));
+        f
+    }
+
     fn draw(&mut self, cols: usize, rows: usize) -> String {
+        if self.panel {
+            return self.draw_panel(cols, rows);
+        }
         let list_rows = rows.saturating_sub(4);
         let (list_w, _) = self.layout(cols);
         let visible = self.visible();
@@ -511,19 +660,21 @@ impl App {
         let status = match &self.job {
             Some(j) => match &j.progress {
                 Some(p) if p.total > 0 => format!(
-                    " {}: {} {:.1}% ({} / {})",
+                    " {}: {} {:.1}% ({} / {}) {}{}",
                     j.name,
                     p.what,
                     p.percent,
                     install::human(p.done),
-                    install::human(p.total)
+                    install::human(p.total),
+                    downloads::human_rate(j.speed.rate(Instant::now())),
+                    if self.queue.is_empty() { String::new() } else { format!(" · {} queued", self.queue.len()) }
                 ),
                 _ => format!(" {}: {}", j.name, j.last),
             },
             None => format!(" {}", self.message),
         };
         let _ = write!(f, "\x1b[36m{}\x1b[0m\r\n", fit(&status, cols));
-        let help = " ↑↓ move  Enter run  / search  i install  Tab native/installed/all  q quit";
+        let help = " ↑↓ move  Enter run  / search  i install  d downloads  Tab native/installed/all  q quit";
         let _ = write!(f, "\x1b[2m{}\x1b[0m", fit(help, cols));
         f
     }
@@ -549,6 +700,12 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
         sel: 0,
         top: 0,
         job: None,
+        queue: VecDeque::new(),
+        records: Vec::new(),
+        panel: false,
+        qsel: 0,
+        net: Net::default(),
+        last_draw: Instant::now(),
         message: String::new(),
         quit_armed: false,
         running: HashMap::new(),
@@ -599,7 +756,8 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
         let e = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(e) => e,
             Err(RecvTimeoutError::Timeout) => {
-                dirty = app.reap();
+                let ended = app.reap();
+                dirty = app.tick() || ended;
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -612,7 +770,10 @@ pub fn run(conf: Conf, games: Vec<Game>) -> Result<(), String> {
                 }
             }
             Event::InputClosed => break,
-            other => app.event(other),
+            other => {
+                app.event(other);
+                app.pump(&tx);
+            }
         }
     }
     drop(screen);

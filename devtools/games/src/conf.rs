@@ -157,8 +157,8 @@ impl Conf {
             return self.account.clone();
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let homes = std::iter::once(steam_home()).chain(home.map(|h| h.join("Steam")));
-        homes.filter_map(|h| remembered_account(&h)).next()
+        let mut homes = std::iter::once(steam_home()).chain(home.map(|h| h.join("Steam")));
+        homes.find_map(|h| remembered_account(&h))
     }
 }
 

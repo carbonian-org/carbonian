@@ -30,7 +30,18 @@ run the game (in the background; its output in
 .IR ~/.cache/carbonian/games/logs/ APPID .log )
 .TP
 .B i
-install it
+install it; while a download runs the game joins the queue, and the next one starts when the running one ends
+.TP
+.B d
+the downloads panel: the running download with its bar, speed, time left and a graph of the last minute, the
+network's receive rate (all programs), the queue, and the downloads that ended in this session.
+In it,
+.B x
+takes the selected game out of the queue,
+.B c
+stops the running download (the queue goes on; install resumes it later) and
+.B d
+or Esc go back
 .TP
 .B /
 search (Esc clears it)
