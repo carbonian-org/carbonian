@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "carbonian-games"
-version = "0.3.1"
+version = "0.3.3"
 dependencies = [
  "carbonian-sixel",
  "zune-jpeg",

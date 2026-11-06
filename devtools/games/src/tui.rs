@@ -183,6 +183,7 @@ impl App {
                     matches!(self.states.get(&g.appid), Some(State::Installed { .. } | State::Partial))
                         || self.running.contains_key(&g.appid)
                         || self.job.as_ref().is_some_and(|j| j.appid == g.appid)
+                        || self.queue.iter().any(|q| q.appid == g.appid)
                 }
             })
             .filter(|(_, g)| q.is_empty() || g.name.to_lowercase().contains(&q) || g.appid.to_string().contains(&q))
@@ -640,6 +641,10 @@ impl App {
                     j.progress.as_ref().map_or("installing".into(), |p| format!("{} {:.0}%", p.what, p.percent)),
                     "36",
                 ),
+                _ if self.queue.iter().any(|q| q.appid == g.appid) => {
+                    let n = self.queue.iter().position(|q| q.appid == g.appid).map_or(0, |p| p + 1);
+                    (format!("queued #{n}"), "35")
+                }
                 (_, Some(State::Installed { bytes, .. })) => (format!("installed {}", install::human(*bytes)), "32"),
                 (_, Some(State::Partial)) => ("partial".into(), "33"),
                 _ if g.runs != Runs::Native => (g.runs.label().into(), "2"),
