@@ -112,6 +112,9 @@ pub fn scale(src: &Rgb, tw: usize, th: usize) -> Rgb {
 /// The cover as a sixel picture at most `max_w` x `max_h` pixels; None when there is no cover.
 #[must_use]
 pub fn sixel(appid: u32, max_w: usize, max_h: usize) -> Option<Vec<u8>> {
+    if appid >= crate::local::BASE {
+        return None;   // a game outside Steam: no Steam art to fetch
+    }
     let data = fs::read(file(appid)?).ok()?;
     let img = decode(&data).ok()?;
     let (tw, th) = fit(img.w, img.h, max_w, max_h);

@@ -27,6 +27,9 @@ pub enum State {
 
 #[must_use]
 pub fn game_dir(conf: &Conf, game: &Game) -> PathBuf {
+    if game.local.is_some() {
+        return PathBuf::from(&game.installdir);   // outside the library: games.conf names the folder
+    }
     conf.library.join("common").join(&game.installdir)
 }
 
@@ -40,6 +43,15 @@ fn manifest_relative(game: &Game) -> PathBuf {
 
 #[must_use]
 pub fn state(conf: &Conf, game: &Game) -> State {
+    if let Some(version) = &game.local {
+        let dir = game_dir(conf, game);
+        let program = game.launch.first().map_or(PathBuf::new(), |l| dir.join(l.executable.trim_start_matches(['/', '.']).trim_start_matches('/')));
+        return if program.is_file() {
+            State::Installed { bytes: crate::local::folder_size(&dir), build: version.clone() }
+        } else {
+            State::Absent
+        };
+    }
     let path = conf.library.join(manifest_relative(game));
     let Ok(text) = fs::read_to_string(&path) else {
         return if game_dir(conf, game).exists() { State::Partial } else { State::Absent };
@@ -91,6 +103,9 @@ pub fn install(
     line: &mut dyn FnMut(&str),
     started: &mut dyn FnMut(u32),
 ) -> Result<(), String> {
+    if game.local.is_some() {
+        return Err(format!("{} is not a Steam game: games.conf names its folder, and nothing downloads it", game.name));
+    }
     if game.installdir.is_empty() || game.installdir.contains('/') || game.installdir.starts_with('.') {
         return Err(format!("{}: Steam gives no usable install folder ({:?})", game.name, game.installdir));
     }
@@ -131,6 +146,9 @@ pub fn install(
 /// # Errors
 /// Not installed, or a folder name that would leave the library (refused, nothing removed).
 pub fn uninstall(conf: &Conf, game: &Game) -> Result<u64, String> {
+    if game.local.is_some() {
+        return Err(format!("{} is not a Steam game: remove its folder and its `local` line yourself", game.name));
+    }
     if game.installdir.is_empty() || game.installdir.contains('/') || game.installdir.starts_with('.') {
         return Err(format!("{}: no usable install folder ({:?})", game.name, game.installdir));
     }
@@ -319,7 +337,7 @@ pub fn plan(conf: &Conf, game: &Game) -> Result<Plan, String> {
     args.extend(split_args(&own.args));
     // What Steam sets for a game it starts; Steamworks reads the appid from them (without them a game may
     // ask to be restarted through Steam, and quit).
-    let mut env = vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)];
+    let mut env = if game.local.is_some() { Vec::new() } else { vec![("SteamAppId".into(), id.clone()), ("SteamGameId".into(), id)] };
     env.extend(own.env);
     let window = conf.window.unwrap_or_else(half_monitor);
     Ok(Plan { dir, exe, args, env, x11: own.x11.then_some(window) })

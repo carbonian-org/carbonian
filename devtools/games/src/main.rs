@@ -10,6 +10,7 @@ mod install;
 mod launch;
 mod setup;
 mod library;
+mod local;
 mod steamcmd;
 mod sys;
 mod tui;
@@ -102,7 +103,7 @@ fn refresh() -> Result<(), String> {
 
 /// The games `refresh` kept, or the hint to run it.
 fn games() -> Result<Vec<Game>, String> {
-    library::load()?.ok_or_else(|| "no games known yet: carbonian-games refresh".to_owned())
+    library::with_local(library::load()?, &conf()).ok_or_else(|| "no games known yet: carbonian-games refresh".to_owned())
 }
 
 fn list(args: &[String]) -> Result<(), String> {
@@ -129,7 +130,7 @@ fn list(args: &[String]) -> Result<(), String> {
 
 fn screen() -> Result<(), String> {
     let conf = conf();
-    let games = match library::load()? {
+    let games = match library::with_local(library::load()?, &conf) {
         Some(g) => g,
         None => library::refresh(&conf, &mut |what| eprintln!("steamcmd: {what}..."))?,
     };
@@ -140,6 +141,12 @@ fn screen() -> Result<(), String> {
 fn resolve<'a>(games: &'a [Game], what: &str) -> Result<&'a Game, String> {
     if let Ok(id) = what.parse::<u32>()
         && let Some(g) = games.iter().find(|g| g.appid == id)
+    {
+        return Ok(g);
+    }
+    // a game outside Steam by its games.conf ID
+    if local::valid_id(what)
+        && let Some(g) = games.iter().find(|g| g.local.is_some() && g.appid == local::appid(what))
     {
         return Ok(g);
     }
@@ -224,7 +231,7 @@ fn update(args: &[String]) -> Result<(), String> {
     let games = games()?;
     let todo: Vec<&Game> = match args {
         [what] => vec![resolve(&games, what)?],
-        [] => games.iter().filter(|g| matches!(install::state(&conf, g), install::State::Installed { .. })).collect(),
+        [] => games.iter().filter(|g| g.local.is_none() && matches!(install::state(&conf, g), install::State::Installed { .. })).collect(),
         _ => return Err("usage: update [GAME]".into()),
     };
     if todo.is_empty() {
@@ -307,7 +314,9 @@ fn info(args: &[String]) -> Result<(), String> {
     if let Ok(plan) = install::plan(&conf, g) {
         let _ = writeln!(t, "  starts as   {}", plan.shell());
     }
-    let _ = writeln!(t, "  store       https://store.steampowered.com/app/{}", g.appid);
+    if g.local.is_none() {
+        let _ = writeln!(t, "  store       https://store.steampowered.com/app/{}", g.appid);
+    }
     let _ = std::io::stdout().lock().write_all(t.as_bytes());
     Ok(())
 }

@@ -15,7 +15,12 @@
 //!   x11 APPID         the game needs X: it runs inside an Xwayland of its own (a window), closed with the game
 //!   env APPID NAME=VALUE    one more environment variable (repeatable)
 //!   args APPID ARGS   arguments after its own (split at spaces, "quotes" keep one)
+//!
+//! And games outside Steam (APPID in the three lines above may be their ID instead):
+//!   local ID "Name" DIR PROGRAM [ARGS]   a game in DIR (PROGRAM is relative to it), listed and run like the others
+//!   version ID TEXT                      its version, shown where a Steam game shows its build
 
+use crate::local::{self, LocalGame};
 use crate::vdf;
 use std::collections::HashMap;
 use std::fs;
@@ -30,6 +35,8 @@ pub struct Conf {
     pub steamcmd: Option<PathBuf>,
     pub runtime: Option<PathBuf>,
     pub games: HashMap<u32, GameConf>,
+    /// Games outside Steam, in the order the file names them.
+    pub local: Vec<LocalGame>,
     /// The X screen of an x11 game: a window this size (None: half the monitor's area).
     pub window: Option<(u32, u32)>,
 }
@@ -80,7 +87,7 @@ fn expand(v: &str) -> PathBuf {
 
 impl Default for Conf {
     fn default() -> Conf {
-        Conf { account: None, library: home().join("steamapps"), steamcmd: None, runtime: None, games: HashMap::new(), window: None }
+        Conf { account: None, library: home().join("steamapps"), steamcmd: None, runtime: None, games: HashMap::new(), local: Vec::new(), window: None }
     }
 }
 
@@ -118,10 +125,32 @@ impl Conf {
                     Some((w, h)) if (320..=16384).contains(&w) && (200..=16384).contains(&h) => self.window = Some((w, h)),
                     _ => problems.push(bad("window: WxH, e.g. 1920x1080")),
                 },
+                ("local", v) => match local::words(v).as_slice() {
+                    [id, name, dir, program, args @ ..] if local::valid_id(id) => {
+                        self.local.retain(|g| &g.id != id);
+                        self.local.push(LocalGame {
+                            id: id.clone(),
+                            name: name.clone(),
+                            dir: expand(dir),
+                            program: program.clone(),
+                            args: args.join(" "),
+                            version: String::new(),
+                        });
+                    }
+                    _ => problems.push(bad("local: ID \"Name\" DIR PROGRAM [ARGS] (ID: letters, digits, - and _)")),
+                },
+                ("version", v) => match v.split_once(char::is_whitespace) {
+                    Some((id, text)) if self.local.iter().any(|g| g.id == id) => {
+                        if let Some(g) = self.local.iter_mut().find(|g| g.id == id) {
+                            text.trim().clone_into(&mut g.version);
+                        }
+                    }
+                    _ => problems.push(bad("version: ID TEXT, after the `local` line of that ID")),
+                },
                 ("x11" | "env" | "args", v) => {
                     let (id, rest) = v.split_once(char::is_whitespace).map_or((v, ""), |(a, b)| (a, b.trim()));
-                    let Ok(id) = id.parse::<u32>() else {
-                        problems.push(bad(&format!("{key}: {id:?} is not an appid")));
+                    let Some(id) = id.parse::<u32>().ok().or_else(|| local::valid_id(id).then(|| local::appid(id))) else {
+                        problems.push(bad(&format!("{key}: {id:?} is not an appid or a local ID")));
                         continue;
                     };
                     let g = self.games.entry(id).or_default();
@@ -189,6 +218,25 @@ mod tests {
     }
 
     #[test]
+    fn local_games_and_their_options() {
+        let mut c = Conf::default();
+        let mut p = Vec::new();
+        c.apply(
+            Path::new("s"),
+            "local df \"Dwarf Fortress (classic)\" /games/df ./df -x\nversion df 0.47.05\nx11 df\nenv df A=1\nlocal bad id\nversion nope 1\n",
+            &mut p,
+        );
+        assert_eq!(c.local.len(), 1);
+        let g = c.local[0].game();
+        assert_eq!((g.name.as_str(), g.installdir.as_str(), g.local.as_deref()), ("Dwarf Fortress (classic)", "/games/df", Some("0.47.05")));
+        assert_eq!((g.launch[0].executable.as_str(), g.launch[0].arguments.as_str()), ("./df", "-x"));
+        let own = &c.games[&g.appid];
+        assert!(own.x11);
+        assert_eq!(own.env, [("A".to_owned(), "1".to_owned())]);
+        assert_eq!(p.len(), 2, "{p:?}");
+    }
+
+    #[test]
     fn keys_and_problems() {
         let mut c = Conf::default();
         let mut p = Vec::new();
@@ -211,11 +259,11 @@ mod tests {
 
         let mut c2 = Conf::default();
         let mut p2 = Vec::new();
-        c2.apply(Path::new("s"), "x11 427520\nenv 427520 SDL_X=1\nargs 427520 --a \"b c\"\nx11 nope\nenv 1 =x\n", &mut p2);
+        c2.apply(Path::new("s"), "x11 427520\nenv 427520 SDL_X=1\nargs 427520 --a \"b c\"\nx11 no pe\nenv 1 =x\n", &mut p2);
         let g = &c2.games[&427_520];
         assert!(g.x11);
         assert_eq!(g.env, [("SDL_X".to_owned(), "1".to_owned())]);
         assert_eq!(g.args, "--a \"b c\"");
-        assert_eq!(p2, ["s:4: x11: \"nope\" is not an appid", "s:5: env: APPID NAME=VALUE"]);
+        assert_eq!(p2, ["s:4: x11: only the appid", "s:5: env: APPID NAME=VALUE"]);
     }
 }

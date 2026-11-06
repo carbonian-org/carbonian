@@ -105,8 +105,18 @@ the game's cover, in sixel, on this terminal.
 .BI uninstall " game"
 removes the game's folder and its manifest.
 .PP
+Games outside Steam named by
+.B local
+lines in
+.BR games.conf (5)
+are listed, started and shown by
+.B info
+and
+.B status
+like the others; they are never downloaded, updated or removed.
+.PP
 .I game
-is an appid or a name; a part of the name that only one game has is enough.
+is an appid, a name or a local ID; a part of the name that only one game has is enough.
 .SH FILES
 .TP
 .IR /etc/carbonian/games.conf ", " ~/.config/carbonian/games.conf

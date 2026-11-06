@@ -48,6 +48,8 @@ pub struct Game {
     pub runs: Runs,
     pub installdir: String,
     pub launch: Vec<Launch>,
+    /// A game outside Steam (games.conf `local`): its version. None for a Steam game.
+    pub local: Option<String>,
 }
 
 impl Game {
@@ -93,6 +95,7 @@ impl Game {
             runs,
             installdir: app.text("config/installdir").unwrap_or("").to_owned(),
             launch,
+            local: None,
         })
     }
 }
@@ -204,6 +207,18 @@ pub fn load() -> Result<Option<Vec<Game>>, String> {
         .collect();
     sort(&mut games);
     Ok(Some(games))
+}
+
+/// The Steam games the cache kept and the ones games.conf names (`local`), in the list's order.
+pub fn with_local(steam: Option<Vec<Game>>, conf: &Conf) -> Option<Vec<Game>> {
+    let local: Vec<Game> = conf.local.iter().map(crate::local::LocalGame::game).collect();
+    if steam.is_none() && local.is_empty() {
+        return None;
+    }
+    let mut games = steam.unwrap_or_default();
+    games.extend(local);
+    sort(&mut games);
+    Some(games)
 }
 
 fn sort(games: &mut [Game]) {

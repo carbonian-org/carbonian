@@ -51,6 +51,26 @@ one more environment variable; repeatable.
 .TP
 .BI args " appid arguments"
 arguments after the game's own (split at spaces; "double quotes" keep one).
+.PP
+Games outside Steam sit in the same list and start the same way:
+.TP
+.BI local " id " """name""" " dir program " [ arguments ]
+a game in
+.IR dir ;
+.I program
+is relative to it. The
+.I id
+is a word (letters, digits,
+.B \-
+and
+.BR _ )
+that the commands take in place of an appid, and so do the three lines above.
+Nothing downloads, updates or removes it.
+.TP
+.BI version " id text"
+its version, shown where a Steam game shows its build (after its
+.B local
+line).
 .SH EXAMPLES
 .nf
 # Factorio 2.x on NVIDIA: no Vulkan driver, or its first shader fails on Wayland
@@ -59,6 +79,11 @@ args 427520 \-\-window\-size maximized
 
 # Papers, Please: Unity 2020.3 knows only X11
 x11 239030
+
+# Dwarf Fortress 0.47 from Bay 12 (not on Steam); X only, so x11
+local df "Dwarf Fortress (classic)" ~/games/df_linux ./df
+version df 0.47.05
+x11 df
 .fi
 .SH SEE ALSO
 .BR carbonian\-games (1),
