@@ -10,3 +10,11 @@ xserver-common  usr/lib/xorg/protocol.txt var/lib/xkb/README.compiled
 libxfont2       usr/lib/@MA@/libXfont2.so.2*
 libxcvt0        usr/lib/@MA@/libxcvt.so.0*
 libfontenc1     usr/lib/@MA@/libfontenc.so.1*
+# X client libraries only Xwayland (GLX, and xkbcomp) uses: in the bundle too, so the system gets none of
+# them (factory/x11-closure.sh: a fresh install pulls no X11 library x11-allow.conf does not list)
+libgl1          usr/lib/@MA@/libGL.so.1*
+libglx0         usr/lib/@MA@/libGLX.so.0*
+libglx-mesa0    usr/lib/@MA@/libGLX_mesa.so.0*
+libxcb-glx0     usr/lib/@MA@/libxcb-glx.so.0*
+libxxf86vm1     usr/lib/@MA@/libXxf86vm.so.1*
+libxkbfile1     usr/lib/@MA@/libxkbfile.so.1*
