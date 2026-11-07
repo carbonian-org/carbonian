@@ -133,7 +133,10 @@ fn clap_cmd(args: &[String]) -> Result<(), String> {
     let secs: f64 = args.iter().position(|a| a == "--secs").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(4.0);
     let eng = clap::start("test", kind)?;
     for p in &eng.params {
-        println!("{:>5}  {:<28} {:<14} {} .. {} (default {})", p.id, p.name, p.module, p.min, p.max, p.default);
+        println!("{:>5}  {:<28} {:<14} {} .. {} (default {}, now {:.4})  [{}]", p.id, p.name, p.module, p.min, p.max, p.default, p.value, p.samples.join(" | "));
+        if !p.choices.is_empty() {
+            println!("       choices: {}", p.choices.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" | "));
+        }
     }
     let now = std::time::Instant::now() + std::time::Duration::from_millis(200);
     for (i, key) in [48i16, 55, 60, 64].into_iter().enumerate() {

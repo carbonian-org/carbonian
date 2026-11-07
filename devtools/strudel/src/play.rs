@@ -189,12 +189,23 @@ fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String
             for action in crate::maps::control_params(&engine.kind, control, v) {
                 match action {
                     crate::maps::Action::Param(name, value) => {
+                        if std::env::var_os("STRUDEL_TRACE").is_some() {
+                            eprintln!("param {name} = {value:.4} ({})", engine.param(&name).map_or("no such parameter", |_| "sent"));
+                        }
                         if let Some(p) = engine.param(&name) {
                             engine.send(at, crate::clap::Ev::Param { id: p.id, value: p.min + value * (p.max - p.min) });
                         }
                     }
                     crate::maps::Action::Word(name, word) => {
-                        if let Some(ev) = crate::clap::Ev::word(&name, &word) {
+                        // a plugin that lists its choices by name is told the value; ours read the word itself (SysEx)
+                        if std::env::var_os("STRUDEL_TRACE").is_some() {
+                            eprintln!("word {name} = {word} -> {:?}", engine.choice(&name, &word));
+                        }
+                        if let Some(p) = engine.param(&name).filter(|p| !p.choices.is_empty()) {
+                            if let Some(v) = engine.choice(&name, &word) {
+                                engine.send(at, crate::clap::Ev::Param { id: p.id, value: v });
+                            }
+                        } else if let Some(ev) = crate::clap::Ev::word(&name, &word) {
                             engine.send(at, ev);
                         }
                     }

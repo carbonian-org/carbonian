@@ -12,6 +12,12 @@ enum Scale {
     Log(f64, f64),
     /// a choice by index 0..=max
     Steps(f64),
+    /// a frequency in Hz as semitones from 440 Hz, `lo` to `hi` over 0..1 (Surge's filter cutoff: -60 to 70)
+    Semitones(f64, f64),
+    /// the value is the parameter's norm raised to this power (Surge's volume: an amplitude is norm cubed)
+    Root(f64),
+    /// a time in seconds as 2 to the power from `lo` to `hi` over 0..1, and 0 below the shortest (Surge's envelopes: -8 to 5)
+    LogTime(f64, f64),
 }
 
 /// What a control does to a plugin.
@@ -49,6 +55,29 @@ const SYNTH4D: &[Row] = &[
     row("pan", &["OSC*_PAN"], Scale::Lin(0.0, 1.0)),
     row("delay", &["DLY_MIX"], Scale::Lin(0.0, 1.0)),
     row("delayfeedback", &["DLY_FB"], Scale::Lin(0.0, 1.0)),
+];
+
+/// Surge XT (a third party's plugin): scene A, its first oscillator and first filter; the parameters are 0..1 with
+/// the plugin's own scaling, which the texts it gives for them show (`carbonian-strudel clap PLUGIN` lists them).
+const SURGE: &[Row] = &[
+    row("cutoff", &["A Filter 1 Cutoff"], Scale::Semitones(-60.0, 70.0)),
+    row("resonance", &["A Filter 1 Resonance"], Scale::Lin(0.0, 1.0)),
+    row("lpenv", &["A Filter 1 FEG Mod Amount"], Scale::Lin(-8.0, 8.0)),
+    row("pan", &["A Pan"], Scale::Lin(0.0, 1.0)),
+    row("gain", &["A Volume"], Scale::Root(3.0)),
+    row("attack", &["A Amp EG Attack"], Scale::LogTime(-8.0, 5.0)),
+    row("decay", &["A Amp EG Decay"], Scale::LogTime(-8.0, 5.0)),
+    row("sustain", &["A Amp EG Sustain"], Scale::Lin(0.0, 1.0)),
+    row("release", &["A Amp EG Release"], Scale::LogTime(-8.0, 5.0)),
+    row("lpattack", &["A Filter EG Attack"], Scale::LogTime(-8.0, 5.0)),
+    row("lpdecay", &["A Filter EG Decay"], Scale::LogTime(-8.0, 5.0)),
+    row("lpsustain", &["A Filter EG Sustain"], Scale::Lin(0.0, 1.0)),
+    row("lprelease", &["A Filter EG Release"], Scale::LogTime(-8.0, 5.0)),
+    row("detune", &["A Osc 1 Pitch"], Scale::Lin(-7.0, 7.0)),
+    row("shape", &["A Osc 1 Shape"], Scale::Lin(-1.0, 1.0)),
+    // choices by name: the plugin says its names, the host finds the value (`ftype("lowpass 24")`, `s("sine")`)
+    Row { control: "ftype", params: &[], scale: Scale::Lin(0.0, 1.0), words: &[], word_param: Some("A Filter 1 Type") },
+    Row { control: "s", params: &[], scale: Scale::Lin(0.0, 1.0), words: &[], word_param: Some("A Osc 1 Type") },
 ];
 
 /// ObsSynth One: one oscillator, four engines.
@@ -92,6 +121,11 @@ fn norm(scale: Scale, x: f64) -> f64 {
         Scale::Lin(lo, hi) => (x - lo) / (hi - lo),
         Scale::Log(lo, hi) => (x.max(lo) / lo).ln() / (hi / lo).ln(),
         Scale::Steps(max) => x / max,
+        Scale::Semitones(lo, hi) => (12.0 * (x.max(1.0) / 440.0).log2() - lo) / (hi - lo),
+        Scale::Root(k) => x.max(0.0).powf(1.0 / k),
+        Scale::LogTime(lo, hi) => {
+            if x <= 0.0 { 0.0 } else { (x.log2() - lo) / (hi - lo) }
+        }
     };
     n.clamp(0.0, 1.0)
 }
@@ -104,6 +138,8 @@ pub fn control_params(kind: &str, control: &str, value: &Value) -> Vec<Action> {
         ONE
     } else if kind.contains("obssynth4d") {
         SYNTH4D
+    } else if kind.contains("surge") {
+        SURGE
     } else {
         return Vec::new();
     };
@@ -184,6 +220,16 @@ mod tests {
         assert_eq!(control_params("obssynthone", "s", &Value::Str("vcsl-cowbell".into())), vec![Action::Word("OSC_SMP_SAMPLE".to_owned(), "vcsl-cowbell".to_owned())]);
         assert_eq!(control_params("obssynthone", "preset", &Value::Str("Pluck".into())), vec![Action::Word("PROGRAM".to_owned(), "Pluck".to_owned())]);
         assert_eq!(control_params("obssynthone", "preset", &num(3.0)), vec![Action::Word("PROGRAM".to_owned(), "3".to_owned())]);
+    }
+
+    #[test]
+    fn surge_scalings_follow_the_plugins_own_texts() {
+        // its texts: cutoff 0.5 is 587.33 Hz, an envelope time at 0.5 is 353.6 ms, volume 0.75 is -7.47 dB (0.4219 of the amplitude)
+        assert!((first_norm(&control_params("surge xt.clap", "cutoff", &num(587.33))) - 0.5).abs() < 0.001);
+        assert!((first_norm(&control_params("surge xt.clap", "attack", &num(0.3536))) - 0.5).abs() < 0.001);
+        assert!((first_norm(&control_params("surge xt.clap", "gain", &num(0.4219))) - 0.75).abs() < 0.001);
+        assert_eq!(first_norm(&control_params("surge xt.clap", "release", &num(0.0))), 0.0);
+        assert!(control_params("surge xt.clap", "room", &num(0.3)).is_empty());
     }
 
     #[test]

@@ -61,6 +61,13 @@ pub enum Ev {
 
 #[derive(Clone, Debug)]
 pub struct ParamInfo {
+    /// the parameter's text at 0, 1/4, 1/2, 3/4 and 1 of its range, as the plugin says it (how a value is scaled)
+    pub samples: Vec<String>,
+    /// for a parameter that picks among named things (a filter type): where each name starts in its range, found by asking the
+    /// plugin for its text along the range (empty for the ones that are numbers)
+    pub choices: Vec<(f64, String)>,
+    /// what the parameter was when the plugin was loaded
+    pub value: f64,
     pub id: u32,
     pub name: String,
     pub module: String,
@@ -112,6 +119,19 @@ impl std::fmt::Debug for Engine {
 }
 
 impl Engine {
+    /// The value in a parameter's range that the plugin calls `word`: letters and digits only, case aside, a part of its text
+    /// will do (`lp24` finds "LP 24 dB"), the first in the plugin's own order when several match.
+    #[must_use]
+    pub fn choice(&self, param: &str, word: &str) -> Option<f64> {
+        let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let w = plain(word);
+        if w.is_empty() {
+            return None;
+        }
+        let p = self.param(param)?;
+        p.choices.iter().find(|(_, t)| plain(t).contains(&w)).map(|(v, _)| *v)
+    }
+
     /// An event for `at` (an earlier time plays as soon as it can).
     pub fn send(&self, at: Instant, ev: Ev) {
         if let Ok(mut q) = self.queue.lock() {
@@ -216,11 +236,19 @@ unsafe extern "C" fn host_extension(_h: *const clap_host, _id: *const c_char) ->
 }
 unsafe extern "C" fn host_nothing(_h: *const clap_host) {}
 
+/// A plugin asked for a call on the main thread (`clap_host.request_callback`): Surge, for one, does part of what a parameter
+/// change needs there. The run loop makes the call between two blocks.
+static MAIN_THREAD_CALL: AtomicBool = AtomicBool::new(false);
+unsafe extern "C" fn host_request_callback(_h: *const clap_host) {
+    MAIN_THREAD_CALL.store(true, Ordering::Relaxed);
+}
+
 fn cstr(buf: &[c_char]) -> String {
     // SAFETY: the plugin fills a nul-terminated name in a fixed array
     unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned()
 }
 
+#[allow(clippy::too_many_lines)] // the plugin's entry, its parameters with their texts and choices, its presets: one walk
 fn load(path: &Path) -> Result<(Loaded, Vec<ParamInfo>, Vec<String>), String> {
     // SAFETY: loading a plugin runs its initialisers; it is a library the user named
     let lib = unsafe { libloading::Library::new(path) }.map_err(|e| format!("{}: {e}", path.display()))?;
@@ -252,7 +280,7 @@ fn load(path: &Path) -> Result<(Loaded, Vec<ParamInfo>, Vec<String>), String> {
             get_extension: Some(host_extension),
             request_restart: Some(host_nothing),
             request_process: Some(host_nothing),
-            request_callback: Some(host_nothing),
+            request_callback: Some(host_request_callback),
         });
         let plugin = f.create_plugin.ok_or("no create")?(factory, &raw const *host, (*desc).id);
         if plugin.is_null() {
@@ -276,7 +304,37 @@ fn load(path: &Path) -> Result<(Loaded, Vec<ParamInfo>, Vec<String>), String> {
             for i in 0..count {
                 let mut info: clap_param_info = std::mem::zeroed();
                 if x.get_info.is_some_and(|g| g(plugin, i, &raw mut info)) {
+                    let mut samples = Vec::new();
+                    if let Some(to_text) = x.value_to_text {
+                        for k in 0..=4 {
+                            let mut buf = [0 as c_char; CLAP_NAME_SIZE];
+                            let v = info.min_value + (info.max_value - info.min_value) * f64::from(k) / 4.0;
+                            if to_text(plugin, info.id, v, buf.as_mut_ptr(), CLAP_NAME_SIZE as u32) {
+                                samples.push(cstr(&buf));
+                            }
+                        }
+                    }
+                    let mut choices: Vec<(f64, String)> = Vec::new();
+                    if samples.first().is_some_and(|t| t.chars().next().is_some_and(char::is_alphabetic)) && let Some(to_text) = x.value_to_text {
+                        for k in 0..=256 {
+                            let mut buf = [0 as c_char; CLAP_NAME_SIZE];
+                            let v = info.min_value + (info.max_value - info.min_value) * f64::from(k) / 256.0;
+                            if to_text(plugin, info.id, v, buf.as_mut_ptr(), CLAP_NAME_SIZE as u32) {
+                                let t = cstr(&buf);
+                                if choices.last().is_none_or(|(_, last)| *last != t) {
+                                    choices.push((v, t));
+                                }
+                            }
+                        }
+                    }
+                    let mut value = info.default_value;
+                    if let Some(get) = x.get_value {
+                        get(plugin, info.id, &raw mut value);
+                    }
                     params.push(ParamInfo {
+                        samples,
+                        choices,
+                        value,
                         id: info.id,
                         name: cstr(&info.name),
                         module: cstr(&info.module),
@@ -452,6 +510,12 @@ fn run(loaded: &Loaded, engine: &Engine) -> Result<(), String> {
         right.fill(0.0);
         // SAFETY: see above
         unsafe { process(loaded.plugin, &raw const p) };
+        if MAIN_THREAD_CALL.swap(false, Ordering::Relaxed)
+            // SAFETY: the plugin is alive, and no other call into it is running (this loop is its only caller)
+            && let Some(on_main) = unsafe { (*loaded.plugin).on_main_thread }
+        {
+            unsafe { on_main(loaded.plugin) };
+        }
         if debug && !events.is_empty() {
             eprintln!("[clap] block {frames}: {} events", events.len());
         }
@@ -511,6 +575,17 @@ pub fn start(nick: &str, kind: &str) -> Result<Arc<Engine>, String> {
     let eng = Arc::new(Engine { name: nick.to_owned(), kind: kind.to_lowercase(), params, programs, queue: Mutex::new(BinaryHeap::new()), seq: AtomicU64::new(0), stop: AtomicBool::new(false) });
     if let Ok(mut all) = ENGINES.lock() {
         all.get_or_insert_with(HashMap::new).insert(nick.to_owned(), eng.clone());
+    }
+    // STRUDEL_INIT="Name=value;Name=value": parameters set once at the start, by number or by the plugin's own words (for trying a
+    // plugin out: a name with spaces cannot be said in a program)
+    if let Ok(init) = std::env::var("STRUDEL_INIT") {
+        for pair in init.split(';') {
+            let Some((name, value)) = pair.split_once('=') else { continue };
+            let v = value.trim().parse::<f64>().ok().or_else(|| eng.choice(name.trim(), value.trim()));
+            if let (Some(p), Some(v)) = (eng.param(name.trim()), v) {
+                eng.send(Instant::now(), Ev::Param { id: p.id, value: v });
+            }
+        }
     }
     let for_thread = eng.clone();
     std::thread::spawn(move || {
