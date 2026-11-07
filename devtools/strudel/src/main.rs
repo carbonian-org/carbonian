@@ -60,6 +60,10 @@ fn query(args: &[String]) -> Result<(), String> {
         })
         .collect();
     lines.sort();
+    // STRUDEL_STEPS=1: the step count first, as tests/diff-steps.sh compares it
+    if std::env::var_os("STRUDEL_STEPS").is_some() {
+        println!("steps: {}", prog.pattern.steps().map_or("undef".to_owned(), Frac::show));
+    }
     for (_, l) in lines {
         println!("{l}");
     }

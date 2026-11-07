@@ -259,7 +259,7 @@ impl P<'_> {
                 break;
             }
         }
-        Ok(if parts.len() == 1 { parts.remove(0) } else { Pattern::stack(parts) })
+        Ok(if parts.len() == 1 { parts.remove(0).with_steps(Some(Frac::ONE)) } else { Pattern::stack(parts) })
     }
 
     fn atom(&mut self) -> Pattern {
@@ -277,15 +277,18 @@ fn cat_steps(steps: Vec<Step>) -> Pattern {
     if steps.is_empty() {
         return Pattern::silence();
     }
-    if steps.len() == 1 {
+    // the step count of a sequence is how many steps it has (their weights, when there are any)
+    let total = steps.iter().fold(Frac::ZERO, |a, s| a + s.weight);
+    let counted = if steps.iter().all(|s| s.weight == Frac::ONE) { Frac::int(i64::try_from(steps.len()).unwrap_or(0)) } else { total };
+    let result = if steps.len() == 1 {
         // one step is the step itself (a cat of one would cut it at every cycle)
-        return steps.into_iter().next().map_or_else(Pattern::silence, |s| s.pat);
-    }
-    if steps.iter().all(|s| s.weight == Frac::ONE) {
+        steps.into_iter().next().map_or_else(Pattern::silence, |s| s.pat)
+    } else if steps.iter().all(|s| s.weight == Frac::ONE) {
         Pattern::fastcat(steps.into_iter().map(|s| s.pat).collect())
     } else {
         Pattern::timecat(steps.into_iter().map(|s| (s.weight, s.pat)).collect())
-    }
+    };
+    result.with_steps(Some(counted))
 }
 
 fn fast_by(pat: &Pattern, factor: Factor, slow: bool) -> Pattern {

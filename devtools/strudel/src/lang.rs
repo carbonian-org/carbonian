@@ -214,7 +214,7 @@ impl Parser {
             // `add.out(...)`: the operator and where the structure comes from
             if self.peek() == Some(&Tok::P('.'))
                 && let Some((Tok::Ident(how), _)) = self.t.get(self.i + 1)
-                && ["in", "out", "mix", "squeeze", "squeezeout", "reset", "restart"].contains(&how.as_str())
+                && ["in", "out", "mix", "squeeze", "squeezeout", "reset", "restart", "poly"].contains(&how.as_str())
                 && self.t.get(self.i + 2).is_some_and(|(t, _)| *t == Tok::P('('))
             {
                 name = format!("{name}.{how}");
@@ -600,7 +600,6 @@ fn call(name: &str, args: &[Obj]) -> Result<Obj, String> {
                 .collect();
             Pattern::timecat(steps).slow(Frac::from_f64(total))
         }
-        "timecat" | "timeCat" | "stepcat" => Pattern::timecat(weighted(args)?.into_iter().map(|(w, p)| (Frac::from_f64(w), p)).collect()),
         c if PARTIALS.contains(&c) => return Ok(Obj::Partial(vec![(name.to_owned(), args.to_vec())])),
         "silence" => Pattern::silence(),
         "s" | "sound" => one()?.fmap(sound_control),
@@ -652,7 +651,52 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
         steps.push((name.to_owned(), args.to_vec()));
         return Ok(Obj::Partial(steps));
     }
-    method_inner(recv, name, args).map_err(|e| if e.starts_with('.') { e } else { format!(".{name}(): {e}") })
+    let rs = match recv {
+        Obj::Str(_, usize::MAX) => None, // `Math`, not a pattern
+        _ => recv.pattern().ok().and_then(|p| p.steps()),
+    };
+    method_inner(recv, name, args)
+        .map(|o| match o {
+            Obj::Pat(out) => Obj::Pat(steps_rule(name, rs, args, out)),
+            other => other,
+        })
+        .map_err(|e| if e.starts_with('.') { e } else { format!(".{name}(): {e}") })
+}
+
+/// The step count a method leaves its result with, as Strudel's definitions give it: most keep the receiver's, some scale
+/// it, some drop it (those that are joins or pick among patterns).
+fn steps_rule(name: &str, rs: Option<Frac>, args: &[Obj], out: Pattern) -> Pattern {
+    let factor = |i: usize| match args.get(i) {
+        Some(Obj::Num(n)) => Some(Frac::from_f64(*n)),
+        _ => None,
+    };
+    let first_is_number = matches!(args.first(), Some(Obj::Num(_)));
+    let steps = match name {
+        // these keep the receiver's step count whatever the implementation made of it (Strudel's `register` flag)
+        "bypass" | "chunk" | "chunkBack" | "chunkback" | "degrade" | "degradeBy" | "early" | "fast" | "fastChunk" | "fastchunk" | "inv" | "invert" | "iter" | "iterBack" | "iterback"
+        | "late" | "linger" | "palindrome" | "repeatCycles" | "rev" | "scale" | "slowChunk" | "slowchunk" | "undegrade" | "undegradeBy" | "seed" => rs,
+        // these have no step count afterwards: joins, choices
+        "every" | "lastOf" | "firstOf" | "sometimes" | "sometimesBy" | "often" | "rarely" | "almostNever" | "almostAlways" | "someCycles" | "someCyclesBy" | "pick" | "pickmod"
+        | "pickRestart" | "pickmodRestart" | "pickReset" | "pickmodReset" | "inhabit" | "inhabitmod" | "pickSqueeze" | "pickmodSqueeze" | "pickF"
+        | "pickmodF" | "squeeze" | "voicings" | "arp" | "bite" | "isobite" | "cyclestruct" | "cycleStruct" | "ribbon" | "rib" | "beat" | "into" | "chunkInto" | "chunkinto"
+        | "chunkBackInto" | "chunkbackinto" | "compress" | "compressSpan" | "compressspan" | "fastGap" | "fastgap" | "brak" | "when" | "press" | "pressBy" | "revv" | "shuffle"
+        | "scramble" | "reset" | "restart" | "juxFlip" | "juxflip" | "flux" | "juxFlipBy" | "juxflipby" | "fluxBy" | "fluxby" => None,
+        "juxBy" | "juxby" | "hurry" | "transpose" | "trans" | "scaleTranspose" | "scaleTrans" | "strans" if !first_is_number => None,
+        // `add.squeeze` and the like: a join drops the count, the others keep what the alignment made
+        n if n.contains('.') => match n.rsplit('.').next() {
+            Some("squeeze" | "squeezeout" | "reset" | "restart") => None,
+            _ => out.steps().or(rs),
+        },
+        "ply" | "plyWith" | "plywith" | "plyForEach" | "plyforeach" | "chop" | "striate" => rs.zip(factor(0)).map(|(a, b)| a * b),
+        "zoom" | "zoomArc" | "zoomarc" => rs.zip(factor(0).zip(factor(1))).map(|(a, (s, e))| a * (e - s)),
+        "segment" | "seg" => factor(0),
+        "loopAt" | "loopat" => rs.zip(factor(0)).map(|(a, b)| a / b),
+        "slice" | "splice" => args.get(1).and_then(|a| a.pattern().ok()).and_then(|p| p.steps()),
+        "struct" | "structAll" => args.first().and_then(|a| a.pattern().ok()).and_then(|p| p.steps()),
+        // everything else: what the implementation gave it, or the receiver's
+        _ => out.steps().or(rs),
+    };
+    out.with_steps(steps)
 }
 
 #[allow(clippy::too_many_lines)] // one arm for each method of the language
@@ -688,6 +732,18 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
     }
     let p = recv.pattern()?;
     let arg = |i: usize| args.get(i).ok_or_else(|| format!(".{name}() needs an argument"));
+    // the slices of `shrink` and `grow`, as a list of patterns
+    if matches!(name, "shrinklist" | "s_taperlist" | "growlist") {
+        let (amount, times) = match arg(0)? {
+            Obj::List(items) => (items.first().ok_or("an amount")?.number()?, items.get(1).map(Obj::number).transpose()?.map(|t| t as i64)),
+            other => (other.number()?, None),
+        };
+        let mut list = ext::shrinklist(&p, Frac::from_f64(if name == "growlist" { -amount } else { amount }), times);
+        if name == "growlist" {
+            list.reverse();
+        }
+        return Ok(Obj::List(list.into_iter().map(Obj::Pat).collect()));
+    }
     Ok(Obj::Pat(match name {
         "fast" => patterned(arg(0)?, &p, Pattern::fast)?,
         "slow" => patterned(arg(0)?, &p, Pattern::slow)?,
@@ -759,7 +815,8 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
                 let shifted = p.late(time * Frac::int(i));
                 layers.push(apply_n(&f, vec![Obj::Pat(shifted), Obj::Num(i as f64)])?.pattern()?);
             }
-            Pattern::stack(layers).split_queries()
+            let steps = Pattern::lcm_steps(&layers);
+            Pattern::stack(layers).split_queries().with_steps(steps)
         }
         "echo" | "stut" => {
             let times = arg(0)?.number()? as i64;
@@ -770,8 +827,9 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
                     let g = feedback.powi(i as i32);
                     p.late(time * Frac::int(i)).fmap(move |v| v.union(&Value::control("gain", Value::Num(g))))
                 })
-                .collect();
-            Pattern::stack(layers).split_queries()
+                .collect::<Vec<_>>();
+            let steps = Pattern::lcm_steps(&layers);
+            Pattern::stack(layers).split_queries().with_steps(steps)
         }
         "transpose" | "trans" => match arg(0)? {
             Obj::Num(n) => {

@@ -107,6 +107,18 @@ pub(super) fn op_how(op: &str, how: &str, p: &Pattern, other: &Pattern) -> Optio
                 p.fmap(move |a| f(a, &b))
             })
         }
+        "poly" => {
+            // the other pattern is fitted to each step of this one: extended by this one's steps over its own
+            let (other, own) = (other.clone(), p.steps());
+            Pattern::bind_outer(p, move |b| {
+                let (b, f) = (b.clone(), f.clone());
+                let inner = other.fmap(move |a| f(a, &b));
+                match (own, inner.steps()) {
+                    (Some(o), Some(i)) if !i.is_zero() => expand(&inner.fast(o / i), o / i),
+                    _ => inner,
+                }
+            })
+        }
         "reset" | "restart" => {
             let p = p.clone();
             Pattern::bind_reset(other, how == "restart", move |b| {
@@ -202,6 +214,188 @@ fn fade_gain(p: f64) -> f64 {
     if p < 0.5 { 1.0 } else { 1.0 - (p - 0.5) / 0.5 }
 }
 
+/// `[weight, pattern]` or a pattern (whose weight is its step count, or 1) as stepcat takes them.
+fn step_items(args: &[Obj]) -> Result<Vec<(Frac, Pattern)>, String> {
+    let list: Vec<Obj> = match args {
+        [Obj::List(items)] if !matches!(items.first(), Some(Obj::Num(_))) => items.clone(),
+        other => other.to_vec(),
+    };
+    list.iter()
+        .map(|a| match a {
+            Obj::List(pair) if pair.len() == 2 => Ok((fr(pair[0].number()?), pair[1].pattern()?)),
+            other => {
+                let p = other.pattern()?;
+                Ok((p.steps().unwrap_or(Frac::ONE), p))
+            }
+        })
+        .collect()
+}
+
+/// Patterns joined one after the other, each as wide as its weight (Strudel's `stepcat`); the result has the total as its steps.
+pub(super) fn stepcat(items: Vec<(Frac, Pattern)>) -> Pattern {
+    match items.len() {
+        0 => Pattern::nothing(),
+        1 => {
+            let (w, p) = items.into_iter().next().unwrap_or((Frac::ZERO, Pattern::nothing()));
+            p.with_steps(Some(w))
+        }
+        _ => {
+            let total = items.iter().fold(Frac::ZERO, |a, (w, _)| a + *w);
+            let mut begin = Frac::ZERO;
+            let mut pats = Vec::new();
+            for (w, p) in items {
+                if w.is_zero() {
+                    continue;
+                }
+                let end = begin + w;
+                pats.push(p.compress(begin / total, end / total));
+                begin = end;
+            }
+            Pattern::stack(pats).with_steps(Some(total))
+        }
+    }
+}
+
+fn gap(steps: Frac) -> Pattern {
+    Pattern::silence().with_steps(Some(steps))
+}
+
+/// The pattern with `target` steps a cycle (`pace`).
+fn pace(p: &Pattern, target: Frac) -> Pattern {
+    match p.steps() {
+        None => p.clone(),
+        Some(s) if s.is_zero() => Pattern::nothing(),
+        Some(s) => p.fast(target / s).with_steps(Some(target)),
+    }
+}
+
+fn take(p: &Pattern, i: Frac) -> Pattern {
+    let Some(steps) = p.steps() else { return Pattern::nothing() };
+    if steps <= Frac::ZERO || i.is_zero() {
+        return Pattern::nothing();
+    }
+    let flip = i < Frac::ZERO;
+    let frac = (if flip { Frac::ZERO - i } else { i }) / steps;
+    if frac <= Frac::ZERO {
+        return Pattern::nothing();
+    }
+    if frac >= Frac::ONE {
+        return p.clone();
+    }
+    if flip { p.zoom(Frac::ONE - frac, Frac::ONE) } else { p.zoom(Frac::ZERO, frac) }
+}
+
+fn drop_steps(p: &Pattern, i: Frac) -> Pattern {
+    let Some(steps) = p.steps() else { return Pattern::nothing() };
+    if i < Frac::ZERO { take(p, steps + i) } else { take(p, Frac::ZERO - (steps - i)) }
+}
+
+fn expand(p: &Pattern, factor: Frac) -> Pattern {
+    p.clone().with_steps(p.steps().map(|s| s * factor))
+}
+
+/// The slices `shrink` and `grow` play (Strudel's `shrinklist`).
+pub(super) fn shrinklist(p: &Pattern, amount: Frac, times: Option<i64>) -> Vec<Pattern> {
+    let Some(steps) = p.steps() else { return vec![p.clone()] };
+    let times = times.unwrap_or_else(|| steps.floor_i64());
+    if times == 0 || amount.is_zero() {
+        return vec![p.clone()];
+    }
+    let mut ranges = Vec::new();
+    if amount > Frac::ZERO {
+        let seg = Frac::ONE / steps * amount;
+        for i in 0..times {
+            let s = seg * Frac::int(i);
+            if s > Frac::ONE {
+                break;
+            }
+            ranges.push((s, Frac::ONE));
+        }
+    } else {
+        let seg = Frac::ONE / steps * (Frac::ZERO - amount);
+        for i in 0..times {
+            let e = Frac::ONE - seg * Frac::int(i);
+            if e < Frac::ZERO {
+                break;
+            }
+            ranges.push((Frac::ZERO, e));
+        }
+    }
+    ranges.into_iter().map(|(a, b)| p.zoom(a, b)).collect()
+}
+
+fn stack_with(pats: Vec<Pattern>, how: &str) -> Pattern {
+    match pats.len() {
+        0 => return Pattern::silence(),
+        1 => return pats.into_iter().next().unwrap_or_else(Pattern::silence),
+        _ => {}
+    }
+    let Some(steps) = pats.iter().filter_map(Pattern::steps).reduce(Frac::max) else { return Pattern::stack(pats) };
+    let padded = pats
+        .into_iter()
+        .map(|p| {
+            let have = p.steps().unwrap_or(steps);
+            if have == steps {
+                return p;
+            }
+            match how {
+                "left" => stepcat(vec![(have, p), (steps - have, gap(steps - have))]),
+                "right" => stepcat(vec![(steps - have, gap(steps - have)), (have, p)]),
+                _ => {
+                    let g = gap((steps - have) / Frac::int(2));
+                    stepcat(vec![((steps - have) / Frac::int(2), g.clone()), (have, p), ((steps - have) / Frac::int(2), g)])
+                }
+            }
+        })
+        .collect();
+    Pattern::stack(padded)
+}
+
+pub(super) fn stack_by(how: &str, pats: Vec<Pattern>) -> Pattern {
+    let steps = pats.iter().filter_map(Pattern::steps).reduce(Frac::max);
+    let result = match how {
+        "repeat" => polymeter(&pats, steps),
+        "expand" => Pattern::stack(pats),
+        h => stack_with(pats, h),
+    };
+    result.with_steps(steps)
+}
+
+/// Patterns with different step counts played at the same step rate (`polymeter`): each one sped up or slowed down so a step
+/// is the same length in all of them.
+fn polymeter(pats: &[Pattern], steps: Option<Frac>) -> Pattern {
+    let with: Vec<&Pattern> = pats.iter().filter(|p| p.steps().is_some()).collect();
+    if with.is_empty() {
+        return Pattern::silence();
+    }
+    let steps = steps.unwrap_or_else(|| with.iter().filter_map(|p| p.steps()).reduce(Frac::lcm).unwrap_or(Frac::ONE));
+    if steps.is_zero() {
+        return Pattern::nothing();
+    }
+    Pattern::stack(with.iter().map(|p| pace(p, steps)).collect()).with_steps(Some(steps))
+}
+
+fn tour(this: &Pattern, many: &[Pattern]) -> Pattern {
+    let mut all: Vec<Pattern> = Vec::new();
+    for i in 0..many.len() {
+        let cut = many.len() - i;
+        all.extend(many[..cut].iter().cloned());
+        all.push(this.clone());
+        all.extend(many[cut..].iter().cloned());
+    }
+    all.push(this.clone());
+    all.extend(many.iter().cloned());
+    stepcat(all.into_iter().map(|p| (p.steps().unwrap_or(Frac::ONE), p)).collect())
+}
+
+fn zip(pats: Vec<Pattern>) -> Pattern {
+    let pats: Vec<Pattern> = pats.into_iter().filter(|p| p.steps().is_some()).collect();
+    let steps = pats.iter().filter_map(Pattern::steps).reduce(Frac::lcm);
+    let Some(steps) = steps else { return Pattern::silence() };
+    let zipped = Pattern::slowcat(pats.iter().map(|p| p.slow(p.steps().unwrap_or(Frac::ONE))).collect());
+    zipped.fast(steps).with_steps(Some(steps))
+}
+
 const NOT_MINE: &str = "\u{0}not here";
 
 fn fr(x: f64) -> Frac {
@@ -252,8 +446,9 @@ fn pure_bool(b: bool) -> Pattern {
 
 /// `x.late(p)` with `p` a pattern of times.
 fn late_by(x: &Pattern, times: &Pattern) -> Pattern {
+    let steps = x.steps();
     let x = x.clone();
-    Pattern::bind_inner(times, move |v| x.late(fr(num_of(v))))
+    Pattern::bind_inner(times, move |v| x.late(fr(num_of(v)))).with_steps(steps)
 }
 
 fn chunk(p: &Pattern, n: i64, f: Arc<dyn Fn(Pattern) -> Pattern + Send + Sync>, back: bool, fast: bool) -> Pattern {
@@ -456,7 +651,15 @@ fn method_inner(p: &Pattern, name: &str, args: &[Obj]) -> Result<Pattern, String
             let outs: Vec<Pattern> = fns.iter().map(|f| f(p.clone())).collect();
             pick_with(outs, &idx, name == "pickmodF", "inner")
         }
-        "in" | "out" | "mix" | "squeeze" | "squeezeout" => op_how("set", name, &p, &arg(0)?.pattern()?).ok_or("not an alignment")?,
+        "ratio" => p.fmap(|v| match v {
+            // `"3:2"`: the first number over the others
+            Value::Str(t) if t.contains(':') => {
+                let nums: Vec<f64> = t.split(':').filter_map(|x| x.parse().ok()).collect();
+                nums.split_first().map_or_else(|| v.clone(), |(first, rest)| Value::Num(rest.iter().fold(*first, |a, n| a / n)))
+            }
+            other => other.clone(),
+        }),
+        "in" | "out" | "mix" | "squeeze" | "squeezeout" | "poly" => op_how("set", name, &p, &arg(0)?.pattern()?).ok_or("not an alignment")?,
         "structAll" => op_how("keep", "out", &p, &arg(0)?.pattern()?).ok_or("bad")?,
         "maskAll" => op_how("keep", "in", &p, &arg(0)?.pattern()?).ok_or("bad")?,
         "resetAll" => op_how("keep", "reset", &p, &arg(0)?.pattern()?).ok_or("bad")?,
@@ -671,6 +874,51 @@ fn method_inner(p: &Pattern, name: &str, args: &[Obj]) -> Result<Pattern, String
             };
             p.app_left(&list.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
         }
+
+        "pace" | "steps" => reg(args, 1, move |a| pace(&p, fr(a[0])))?,
+        "take" | "s_add" => reg(args, 1, move |a| take(&p, fr(a[0])))?,
+        "drop" | "s_sub" => reg(args, 1, move |a| drop_steps(&p, fr(a[0])))?,
+        "expand" | "s_expand" => reg(args, 1, move |a| expand(&p, fr(a[0])))?,
+        "contract" | "s_contract" => reg(args, 1, move |a| expand(&p, Frac::ONE / fr(a[0])))?,
+        "extend" | "s_extend" => reg(args, 1, move |a| expand(&p.fast(fr(a[0])), fr(a[0])))?,
+        "replicate" => reg(args, 1, move |a| expand(&p.repeat_cycles(fr(a[0])).fast(fr(a[0])), fr(a[0])))?,
+        "shrink" | "s_taper" | "grow" => {
+            let (amount, times) = match arg(0)? {
+                Obj::List(items) => (items.first().ok_or("an amount")?.number()?, items.get(1).map(Obj::number).transpose()?.map(|t| t as i64)),
+                other => (other.number()?, None),
+            };
+            let list = if name == "grow" {
+                let mut l = shrinklist(&p, Frac::ZERO - fr(amount), times);
+                l.reverse();
+                l
+            } else {
+                shrinklist(&p, fr(amount), times)
+            };
+            let total = list.iter().filter_map(Pattern::steps).fold(Frac::ZERO, |a, b| a + b);
+            stepcat(list.into_iter().map(|x| (x.steps().unwrap_or(Frac::ONE), x)).collect()).with_steps(Some(total))
+        }
+        "tour" | "s_tour" => tour(&p, &choices(args)?),
+        "polymeter" | "s_polymeter" | "pm" => {
+            let mut all = vec![p];
+            all.extend(choices(args)?);
+            polymeter(&all, None)
+        }
+        "zip" | "s_zip" => {
+            let mut all = vec![p];
+            all.extend(choices(args)?);
+            zip(all)
+        }
+        "stackLeft" | "stackRight" | "stackCenter" | "stackCentre" | "stackRepeat" => {
+            let mut all = vec![p];
+            all.extend(choices(args)?);
+            let how = match name {
+                "stackLeft" => "left",
+                "stackRight" => "right",
+                "stackRepeat" => "repeat",
+                _ => "center",
+            };
+            stack_by(how, all)
+        }
         "modulate" => p,
         _ => return Err(NOT_MINE.to_owned()),
     })
@@ -705,7 +953,7 @@ fn call_inner(name: &str, args: &[Obj]) -> Result<Pattern, String> {
             rand_fmap(move |x| Value::Bool(x < p))
         })?,
         "randrun" => reg(args, 1, |a| random::randrun(a[0] as i64))?,
-        "binary" => reg(args, 1, |a| binary_bits(a[0], (a[0].log2().floor() as i64 + 1).max(1)))?,
+        "binary" => reg(args, 1, |a| binary_bits(a[0], (a[0].log2().floor() as i64 + 1).max(1)).with_steps(None))?,
         "binaryN" => reg(args, 2, |a| binary_bits(a[0], a[1] as i64)).or_else(|_| reg(args, 1, |a| binary_bits(a[0], 16)))?,
         "choose" | "chooseIn" => {
             let xs = choices(args)?;
@@ -753,7 +1001,57 @@ fn call_inner(name: &str, args: &[Obj]) -> Result<Pattern, String> {
                 _ => 0.0,
             })
         }
-        "nothing" => Pattern::silence(),
+
+        "stepcat" | "timecat" | "timeCat" | "s_cat" => stepcat(step_items(args)?),
+        "stepalt" | "s_alt" => {
+            let groups: Vec<Vec<Pattern>> = args
+                .iter()
+                .map(|a| match a {
+                    Obj::List(items) => items.iter().map(Obj::pattern).collect::<Result<Vec<_>, _>>(),
+                    other => Ok(vec![other.pattern()?]),
+                })
+                .collect::<Result<_, _>>()?;
+            let cycles = groups.iter().map(|g| Frac::int(g.len() as i64)).reduce(Frac::lcm).unwrap_or(Frac::ONE).floor_i64();
+            let mut result = Vec::new();
+            for cycle in 0..cycles {
+                for g in &groups {
+                    result.push(if g.is_empty() { Pattern::silence() } else { g[usize::try_from(cycle).unwrap_or(0) % g.len()].clone() });
+                }
+            }
+            let result: Vec<Pattern> = result.into_iter().filter(|x| x.steps().is_some_and(|s| s > Frac::ZERO)).collect();
+            let total = result.iter().filter_map(Pattern::steps).fold(Frac::ZERO, |a, b| a + b);
+            stepcat(result.into_iter().map(|x| (x.steps().unwrap_or(Frac::ONE), x)).collect()).with_steps(Some(total))
+        }
+        "polymeter" | "s_polymeter" | "pm" => polymeter(&choices(args)?, None),
+        "zip" | "s_zip" => zip(choices(args)?),
+        "tour" | "s_tour" => {
+            let all = choices(args)?;
+            let (first, rest) = all.split_first().ok_or("a pattern")?;
+            tour(first, rest)
+        }
+        "stackLeft" | "stackRight" | "stackCenter" | "stackCentre" | "stackRepeat" => {
+            let how = match name {
+                "stackLeft" => "left",
+                "stackRight" => "right",
+                "stackRepeat" => "repeat",
+                _ => "center",
+            };
+            stack_by(how, choices(args)?)
+        }
+        "stackBy" => {
+            let by = arg(0)?.pattern()?;
+            let pats = choices(&args[1..])?;
+            let steps = pats.iter().filter_map(Pattern::steps).reduce(Frac::max);
+            Pattern::bind_inner(&by, move |v| {
+                let how = match v {
+                    Value::Str(w) => w.to_string(),
+                    _ => "expand".to_owned(),
+                };
+                stack_by(if how == "centre" { "center" } else { &how }, pats.clone())
+            })
+            .with_steps(steps)
+        }
+        "nothing" => Pattern::nothing(),
         "squeeze" => {
             let idx = arg(0)?.pattern()?;
             pick_with(choices(&args[1..])?, &idx, true, "squeeze")

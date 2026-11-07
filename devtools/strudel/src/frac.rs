@@ -18,6 +18,17 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
 }
 
 impl Frac {
+    /// The least common multiple of two fractions, as Strudel's `Fraction.lcm`: lcm of the numerators over gcd of the denominators.
+    #[must_use]
+    pub fn lcm(self, o: Frac) -> Frac {
+        if self.n == 0 || o.n == 0 {
+            return Frac::ZERO;
+        }
+        let (a, b) = (i128::from(self.n).abs(), i128::from(o.n).abs());
+        let l = a / gcd(a, b) * b;
+        Frac::make(l, gcd(i128::from(self.d), i128::from(o.d)).max(1))
+    }
+
     pub const ZERO: Frac = Frac { n: 0, d: 1 };
     pub const ONE: Frac = Frac { n: 1, d: 1 };
 

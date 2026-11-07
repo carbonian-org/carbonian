@@ -41,6 +41,9 @@ type Query = dyn Fn(Span) -> Vec<Hap> + Send + Sync;
 #[derive(Clone)]
 pub struct Pattern {
     q: Arc<Query>,
+    /// How many steps the pattern has in a cycle, when it has a count (Strudel's `_steps`, its "tactus"): the stepwise
+    /// functions (`take`, `pace`, `stepcat`...) work on it. Most operations leave it out.
+    steps: Option<Frac>,
 }
 
 impl std::fmt::Debug for Pattern {
@@ -51,7 +54,31 @@ impl std::fmt::Debug for Pattern {
 
 impl Pattern {
     pub fn new(q: impl Fn(Span) -> Vec<Hap> + Send + Sync + 'static) -> Pattern {
-        Pattern { q: Arc::new(q) }
+        Pattern { q: Arc::new(q), steps: None }
+    }
+
+    /// The step count, if there is one.
+    #[must_use]
+    pub fn steps(&self) -> Option<Frac> {
+        self.steps
+    }
+
+    #[must_use]
+    pub fn with_steps(mut self, steps: Option<Frac>) -> Pattern {
+        self.steps = steps;
+        self
+    }
+
+    /// The least common multiple of the step counts there are (None when no pattern has one).
+    #[must_use]
+    pub fn lcm_steps<'a>(pats: impl IntoIterator<Item = &'a Pattern>) -> Option<Frac> {
+        pats.into_iter().filter_map(Pattern::steps).reduce(Frac::lcm)
+    }
+
+    /// No events, no steps.
+    #[must_use]
+    pub fn nothing() -> Pattern {
+        Pattern::silence().with_steps(Some(Frac::ZERO))
     }
 
     #[must_use]
@@ -66,7 +93,7 @@ impl Pattern {
 
     #[must_use]
     pub fn silence() -> Pattern {
-        Pattern::new(|_| Vec::new())
+        Pattern::new(|_| Vec::new()).with_steps(Some(Frac::ONE))
     }
 
     /// A continuous value: a function of time, with no events of its own (`whole` is None). Asked over a span it
@@ -82,7 +109,7 @@ impl Pattern {
     #[must_use]
     pub fn segment(&self, n: Frac) -> Pattern {
         let steps = Pattern::pure(Value::Bool(true), Vec::new()).fast(n);
-        steps.app_left(self, |_, v| v.clone())
+        steps.app_left(self, |_, v| v.clone()).with_steps(Some(n))
     }
 
     /// Numbers mapped from 0..1 to `lo..hi` (controls and words are left as they are).
@@ -106,6 +133,7 @@ impl Pattern {
                 })
                 .collect()
         })
+        .with_steps(Some(Frac::ONE))
     }
 
     /// The query cut at cycle boundaries, each piece asked on its own (most operations need that).
@@ -121,18 +149,20 @@ impl Pattern {
         Pattern::new(move |span| {
             p.query(span).into_iter().map(|h| Hap { value: f(&h.value), ..h }).collect()
         })
+        .with_steps(self.steps)
     }
 
     /// Asks the pattern about other times (`qf`) and moves what it says back (`hf`).
     #[must_use]
     pub fn with_time(&self, qf: impl Fn(Frac) -> Frac + Send + Sync + 'static, hf: impl Fn(Frac) -> Frac + Send + Sync + 'static) -> Pattern {
         let p = self.clone();
-        Pattern::new(move |span| p.query(span.map(&qf)).iter().map(|h| h.with_time(&hf)).collect())
+        Pattern::new(move |span| p.query(span.map(&qf)).iter().map(|h| h.with_time(&hf)).collect()).with_steps(self.steps)
     }
 
     #[must_use]
     pub fn stack(pats: Vec<Pattern>) -> Pattern {
-        Pattern::new(move |span| pats.iter().flat_map(|p| p.query(span)).collect())
+        let steps = Pattern::lcm_steps(&pats);
+        Pattern::new(move |span| pats.iter().flat_map(|p| p.query(span)).collect()).with_steps(steps)
     }
 
     /// One pattern a cycle, in turn; each keeps its own time (the third cycle of `a` is its first cycle, not its third).
@@ -142,6 +172,7 @@ impl Pattern {
             return Pattern::silence();
         }
         let n = pats.len() as i64;
+        let steps = Pattern::lcm_steps(&pats);
         Pattern::new(move |span| {
             let cyc = span.begin.sam();
             let i = cyc.floor_i64().rem_euclid(n);
@@ -150,6 +181,7 @@ impl Pattern {
             p.query(span.map(|t| t - offset)).iter().map(|h| h.with_time(&|t| t + offset)).collect()
         })
         .split_queries()
+        .with_steps(steps)
     }
 
     /// Like `slowcat`, but each pattern runs on the clock of the whole (`every` needs that).
@@ -170,7 +202,10 @@ impl Pattern {
     #[must_use]
     pub fn fastcat(pats: Vec<Pattern>) -> Pattern {
         let n = pats.len();
-        Pattern::slowcat(pats).fast(Frac::int(i64::try_from(n).unwrap_or(1)))
+        let single = pats.len() == 1;
+        let result = Pattern::slowcat(pats).fast(Frac::int(i64::try_from(n).unwrap_or(1)));
+        // as Strudel's fastcat: a sequence of several has that many steps
+        if single { result } else { result.with_steps(Some(Frac::int(i64::try_from(n).unwrap_or(0)))) }
     }
 
     /// Steps of different weights in one cycle.
@@ -186,7 +221,7 @@ impl Pattern {
             pats.push(p.compress(at / total, (at + w) / total));
             at = at + w;
         }
-        Pattern::stack(pats)
+        Pattern::stack(pats).with_steps(Some(total))
     }
 
     #[must_use]
@@ -232,6 +267,7 @@ impl Pattern {
                 .collect()
         })
         .split_queries()
+        .with_steps(self.steps)
     }
 
     /// Squeezes each cycle into [begin, end] of the cycle, and nothing outside.
@@ -338,6 +374,7 @@ impl Pattern {
             }
             out
         })
+        .with_steps(self.steps)
     }
 
     /// Structure from `other`; each of its events takes the matching value of `self`, combined by `f` (Tidal's `|<`).
@@ -357,6 +394,7 @@ impl Pattern {
             }
             out
         })
+        .with_steps(other.steps)
     }
 
     /// Structure from both: events where the two overlap (Tidal's `|+|`).
@@ -383,6 +421,7 @@ impl Pattern {
             }
             out
         })
+        .with_steps(match (self.steps, other.steps) { (Some(a), Some(b)) => Some(a.lcm(b)), (a, b) => a.or(b) })
     }
 
     /// For each onset of `trigger` (where it is true) the pattern starts over from its beginning there (`restart`) or from
@@ -455,7 +494,7 @@ impl Pattern {
     #[must_use]
     pub fn struct_by(&self, bools: &Pattern) -> Pattern {
         let kept = bools.filter_values(truthy);
-        kept.app_left(self, |_, v| v.clone())
+        kept.app_left(self, |_, v| v.clone()).with_steps(bools.steps())
     }
 
     /// Events of `self` kept where `mask` is true; wholes stay as they are, parts are cut to the mask's.

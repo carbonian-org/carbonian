@@ -47,13 +47,14 @@ impl Pattern {
     #[must_use]
     pub fn filter_when(&self, test: impl Fn(Frac) -> bool + Send + Sync + 'static) -> Pattern {
         let p = self.clone();
-        Pattern::new(move |span| p.query(span).into_iter().filter(|h| h.whole.is_some_and(|w| test(w.begin))).collect())
+        Pattern::new(move |span| p.query(span).into_iter().filter(|h| h.whole.is_some_and(|w| test(w.begin))).collect()).with_steps(self.steps())
     }
 
     /// The whole from `outer`; the value and the part from what `make` gives, asked over the outer event's part
     /// (Strudel's outerJoin).
     #[must_use]
     pub fn bind_outer(outer: &Pattern, make: impl Fn(&Value) -> Pattern + Send + Sync + 'static) -> Pattern {
+        let outer_steps = outer.steps();
         let outer = outer.clone();
         Pattern::new(move |span| {
             outer
@@ -72,6 +73,7 @@ impl Pattern {
                 })
                 .collect()
         })
+        .with_steps(outer_steps)
     }
 
     /// Each outer event's whole is filled with the inner pattern, squeezed into it (Tidal's squeezeJoin).
@@ -152,7 +154,10 @@ impl Pattern {
             return Pattern::silence();
         }
         let d = e - s;
-        self.with_query_span(move |span| with_cycle(span, &|t| t * d + s)).with_hap_span(move |span| with_cycle(span, &|t| (t - s) / d)).split_queries()
+        self.with_query_span(move |span| with_cycle(span, &|t| t * d + s))
+            .with_hap_span(move |span| with_cycle(span, &|t| (t - s) / d))
+            .split_queries()
+            .with_steps(self.steps().map(|n| n * d))
     }
 
     /// Cycle `n` plays cycle `n / times` (floor) of the pattern: each of its cycles `times` times over.
@@ -169,6 +174,7 @@ impl Pattern {
             p.query(span.map(|t| t - delta)).into_iter().map(|h| Hap { whole: h.whole.map(|w| w.map(|t| t + delta)), part: h.part.map(|t| t + delta), ..h }).collect()
         })
         .split_queries()
+        .with_steps(self.steps())
     }
 
     /// Each cycle shifted by one more `1/times`: `iter`, or `iterBack` (later instead of earlier).
@@ -177,7 +183,7 @@ impl Pattern {
         if times <= 0 {
             return self.clone();
         }
-        Pattern::slowcat((0..times).map(|i| if back { self.late(Frac::new(i, times)) } else { self.early(Frac::new(i, times)) }).collect())
+        Pattern::slowcat((0..times).map(|i| if back { self.late(Frac::new(i, times)) } else { self.early(Frac::new(i, times)) }).collect()).with_steps(self.steps())
     }
 
     /// Repeats the first `t` of the pattern (or, for a negative `t`, the last) to fill the cycle.
@@ -247,6 +253,7 @@ impl Pattern {
                 Span::new(begin, begin + dur)
             })
             .collect();
+        let count = Frac::int(from.len() as i64);
         Pattern::new(move |span| {
             let cycle = span.begin.sam();
             let cycle_arc = Span::new(span.begin - cycle, span.end - cycle);
@@ -264,6 +271,7 @@ impl Pattern {
                 .collect()
         })
         .split_queries()
+        .with_steps(Some(count))
     }
 
     /// Booleans turned over (`invert`).

@@ -19,4 +19,5 @@ const lines = pattern.queryArc(Number(b), Number(e)).map((h) => {
   return `${w} | ${f(h.part.begin)} ${f(h.part.end)} | ${JSON.stringify(norm(h.value))}`;
 });
 lines.sort();
+if (process.env.STRUDEL_STEPS) console.log(`steps: ${pattern._steps === undefined ? 'undef' : pattern._steps.toFraction()}`);
 console.log(lines.join('\n'));
