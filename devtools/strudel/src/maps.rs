@@ -14,6 +14,15 @@ enum Scale {
     Steps(f64),
 }
 
+/// What a control does to a plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// A parameter's value, 0..1.
+    Param(String, f64),
+    /// A word for a parameter (a recording's name): the plugin reads it (SysEx).
+    Word(String, String),
+}
+
 struct Row {
     control: &'static str,
     /// the parameters it sets; a `*` stands for the oscillators 1 to 4
@@ -21,13 +30,16 @@ struct Row {
     scale: Scale,
     /// words that stand for a number (`engine("wt")`)
     words: &'static [(&'static str, f64)],
+    /// a word that is not one of `words` goes to this parameter as it is (`s("vcsl-cowbell")`: the sample engine's recording)
+    word_param: Option<&'static str>,
 }
 
 const fn row(control: &'static str, params: &'static [&'static str], scale: Scale) -> Row {
-    Row { control, params, scale, words: &[] }
+    Row { control, params, scale, words: &[], word_param: None }
 }
 
 const WAVES: &[(&str, f64)] = &[("sine", 0.0), ("sawtooth", 1.0), ("saw", 1.0), ("square", 2.0), ("triangle", 3.0), ("tri", 3.0), ("pulse", 4.0), ("noise", 5.0), ("white", 5.0)];
+const FILTERS: &[(&str, f64)] = &[("lp", 0.0), ("lowpass", 0.0), ("12db", 0.0), ("hp", 1.0), ("highpass", 1.0), ("bp", 2.0), ("bandpass", 2.0), ("notch", 3.0)];
 const ENGINES: &[(&str, f64)] = &[("std", 0.0), ("wt", 1.0), ("wavetable", 1.0), ("fm", 2.0), ("gr", 3.0), ("grain", 3.0), ("granular", 3.0), ("smp", 4.0), ("sample", 4.0)];
 
 /// ObsSynth4D: the four oscillators together (a program's `cutoff` is the voice's), the master delay.
@@ -41,10 +53,13 @@ const SYNTH4D: &[Row] = &[
 
 /// ObsSynth One: one oscillator, four engines.
 const ONE: &[Row] = &[
-    Row { control: "engine", params: &["OSC_PART_TYPE"], scale: Scale::Steps(4.0), words: ENGINES },
-    Row { control: "s", params: &["OSC_WAVE"], scale: Scale::Steps(5.0), words: WAVES },
+    Row { control: "engine", params: &["OSC_PART_TYPE"], scale: Scale::Steps(4.0), words: ENGINES, word_param: None },
+    Row { control: "s", params: &["OSC_WAVE"], scale: Scale::Steps(5.0), words: WAVES, word_param: Some("OSC_SMP_SAMPLE") },
     // the engine's main axis: the wavetable's frame, the grains' read point, the sample's start (one parameter), and the FM
     // index (0..20 over the same 0..1): `pos` is the big knob of whichever engine is playing
+    // ours: the preset by name or number (from 1), at the time of the note
+    Row { control: "preset", params: &[], scale: Scale::Lin(0.0, 1.0), words: &[], word_param: Some("PROGRAM") },
+    Row { control: "ftype", params: &["OSC_FILT_TYPE"], scale: Scale::Steps(3.0), words: FILTERS, word_param: None },
     row("pos", &["OSC_WT_MORPH", "OSC_FM_MOD_INDEX"], Scale::Lin(0.0, 1.0)),
     row("fmi", &["OSC_FM_MOD_INDEX"], Scale::Lin(0.0, 20.0)),
     row("fmh", &["OSC_FM_MOD_RATIO"], Scale::Log(0.1, 16.0)),
@@ -81,10 +96,10 @@ fn norm(scale: Scale, x: f64) -> f64 {
     n.clamp(0.0, 1.0)
 }
 
-/// What a program's control does to a plugin: (the parameter's name, its value in 0..1). Only what is known of the
-/// plugin: the others' controls are kept in the event and no more.
+/// What a program's control does to a plugin. Only what is known of the plugin: the others' controls are kept in the event
+/// and no more.
 #[must_use]
-pub fn control_params(kind: &str, control: &str, value: &Value) -> Vec<(String, f64)> {
+pub fn control_params(kind: &str, control: &str, value: &Value) -> Vec<Action> {
     let table = if kind.contains("obssynthone") {
         ONE
     } else if kind.contains("obssynth4d") {
@@ -93,13 +108,22 @@ pub fn control_params(kind: &str, control: &str, value: &Value) -> Vec<(String, 
         return Vec::new();
     };
     let Some(row) = table.iter().find(|r| r.control == control) else { return Vec::new() };
+    // a control that is only a word for the plugin (`preset("Pluck")`, `preset(3)`)
+    if row.params.is_empty() {
+        let text = match value {
+            Value::Str(s) => s.to_string(),
+            v => v.as_f64().map(|n| format!("{n}")).unwrap_or_default(),
+        };
+        return row.word_param.map(|p| Action::Word(p.to_owned(), text)).into_iter().collect();
+    }
     let x = match value {
         Value::Str(s) => {
             let w = s.to_lowercase();
             match row.words.iter().find(|(n, _)| *n == w) {
                 Some(&(_, i)) => i,
-                None => match s.parse::<f64>() {
-                    Ok(n) if row.words.is_empty() => n,
+                None => match (s.parse::<f64>(), row.word_param) {
+                    (Ok(n), _) if row.words.is_empty() => n,
+                    (_, Some(param)) => return vec![Action::Word(param.to_owned(), s.to_string())],
                     _ => return Vec::new(),
                 },
             }
@@ -116,7 +140,7 @@ pub fn control_params(kind: &str, control: &str, value: &Value) -> Vec<(String, 
             Some((a, b)) => (1..=4).map(|i| format!("{a}{i}{b}")).collect::<Vec<_>>(),
             None => vec![(*p).to_owned()],
         })
-        .map(|p| (p, n))
+        .map(|p| Action::Param(p, n))
         .collect()
 }
 
@@ -127,35 +151,57 @@ mod tests {
     fn num(x: f64) -> Value {
         Value::Num(x)
     }
+    fn param(name: &str, n: f64) -> Action {
+        Action::Param(name.to_owned(), n)
+    }
+    fn first_norm(a: &[Action]) -> f64 {
+        match &a[0] {
+            Action::Param(_, n) => *n,
+            Action::Word(..) => f64::NAN,
+        }
+    }
 
     #[test]
     fn a_cutoff_in_hz_is_on_the_log_scale() {
         let p = control_params("obssynth4d", "cutoff", &num(10_000.0));
         assert_eq!(p.len(), 4);
-        assert!((p[0].1 - 0.8997).abs() < 0.001, "10 kHz is the panel's default, 0.8997");
-        assert!(control_params("obssynth4d", "cutoff", &num(5.0))[0].1 >= 0.0);
+        assert!((first_norm(&p) - 0.8997).abs() < 0.001, "10 kHz is the panel's default, 0.8997");
+        assert!(first_norm(&control_params("obssynth4d", "cutoff", &num(5.0))) >= 0.0);
         assert!(control_params("obsdrums", "cutoff", &num(800.0)).is_empty());
     }
 
     #[test]
     fn one_takes_words_for_its_choices() {
-        assert_eq!(control_params("obssynthone", "engine", &Value::Str("wt".into())), vec![("OSC_PART_TYPE".to_owned(), 0.25)]);
-        assert_eq!(control_params("obssynthone", "engine", &Value::Str("grain".into()))[0].1, 0.75);
-        assert_eq!(control_params("obssynthone", "engine", &Value::Str("smp".into()))[0].1, 1.0);
-        assert_eq!(control_params("obssynthone", "s", &Value::Str("sawtooth".into()))[0].1, 0.2);
-        assert!(control_params("obssynthone", "s", &Value::Str("bd".into())).is_empty(), "a drum name is not a wave");
+        assert_eq!(control_params("obssynthone", "engine", &Value::Str("wt".into())), vec![param("OSC_PART_TYPE", 0.25)]);
+        assert_eq!(first_norm(&control_params("obssynthone", "engine", &Value::Str("grain".into()))), 0.75);
+        assert_eq!(first_norm(&control_params("obssynthone", "engine", &Value::Str("smp".into()))), 1.0);
+        assert_eq!(first_norm(&control_params("obssynthone", "s", &Value::Str("sawtooth".into()))), 0.2);
+        assert_eq!(first_norm(&control_params("obssynthone", "ftype", &Value::Str("hp".into()))), 1.0 / 3.0);
     }
 
     #[test]
-    fn pos_is_the_engines_position() {
-        assert_eq!(control_params("obssynthone", "pos", &num(0.38)), vec![("OSC_WT_MORPH".to_owned(), 0.38), ("OSC_FM_MOD_INDEX".to_owned(), 0.38)]);
-        assert_eq!(control_params("obssynthone", "pos", &num(3.0))[0].1, 1.0, "clamped");
+    fn a_word_that_is_not_a_wave_names_a_recording() {
+        assert_eq!(control_params("obssynthone", "s", &Value::Str("vcsl-cowbell".into())), vec![Action::Word("OSC_SMP_SAMPLE".to_owned(), "vcsl-cowbell".to_owned())]);
+        assert_eq!(control_params("obssynthone", "preset", &Value::Str("Pluck".into())), vec![Action::Word("PROGRAM".to_owned(), "Pluck".to_owned())]);
+        assert_eq!(control_params("obssynthone", "preset", &num(3.0)), vec![Action::Word("PROGRAM".to_owned(), "3".to_owned())]);
+    }
+
+    #[test]
+    fn pos_is_the_engines_main_axis() {
+        assert_eq!(control_params("obssynthone", "pos", &num(0.38)), vec![param("OSC_WT_MORPH", 0.38), param("OSC_FM_MOD_INDEX", 0.38)]);
+        assert_eq!(first_norm(&control_params("obssynthone", "pos", &num(3.0))), 1.0, "clamped");
         assert!(control_params("obssynth4d", "pos", &num(0.5)).is_empty(), "the 4D has four positions: not guessed");
     }
 
     #[test]
     fn delay_time_sets_both_sides() {
         let p = control_params("obssynthone", "delaytime", &num(0.375));
-        assert_eq!(p.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["GLB_DLY_L", "GLB_DLY_R"]);
+        assert_eq!(p.iter().map(|x| match x { Action::Param(n, _) => n.as_str(), Action::Word(n, _) => n.as_str() }).collect::<Vec<_>>(), ["GLB_DLY_L", "GLB_DLY_R"]);
+    }
+
+    #[test]
+    fn a_word_fits_a_sysex_event() {
+        assert!(crate::clap::Ev::word("OSC_SMP_SAMPLE", "vcsl-cowbell").is_some());
+        assert!(crate::clap::Ev::word("OSC_SMP_SAMPLE", &"x".repeat(60)).is_none(), "too long");
     }
 }

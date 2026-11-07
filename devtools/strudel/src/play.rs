@@ -185,9 +185,18 @@ fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String
         && let Value::Map(m) = &h.value
     {
         for (control, v) in m.iter() {
-            for (name, value) in crate::maps::control_params(&engine.kind, control, v) {
-                if let Some(p) = engine.param(&name) {
-                    engine.send(at, crate::clap::Ev::Param { id: p.id, value: p.min + value * (p.max - p.min) });
+            for action in crate::maps::control_params(&engine.kind, control, v) {
+                match action {
+                    crate::maps::Action::Param(name, value) => {
+                        if let Some(p) = engine.param(&name) {
+                            engine.send(at, crate::clap::Ev::Param { id: p.id, value: p.min + value * (p.max - p.min) });
+                        }
+                    }
+                    crate::maps::Action::Word(name, word) => {
+                        if let Some(ev) = crate::clap::Ev::word(&name, &word) {
+                            engine.send(at, ev);
+                        }
+                    }
                 }
             }
         }

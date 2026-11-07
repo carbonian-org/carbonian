@@ -49,6 +49,11 @@ For **ObsSynth One** (one oscillator, five engines) the table covers `engine("st
 `pos` (0..1: the engine's main axis: the wavetable's frame, the grains' read point, the sample's start, the FM index), `loop` (the sample engine), `fmi`, `fmh`, `gsize`, `gdensity`, `gspray`, `cutoff`, `resonance`, `hcutoff`, `attack`/`decay`/`sustain`/`release`,
 `lpattack`... `lprelease`, `lpenv`, `distort`, `delay`, `delayfeedback`, `delaytime`. `pos`, `engine`, `gsize`, `gdensity` and `gspray` are ours (Strudel has no control for them):
 
+A name a number cannot say goes to the plugin as a **SysEx** event, at the time of the note (the protocol is `docs/ONE_SYSEX.md` of the synth
+repository): `s("vcsl-cowbell")` (a word that is not a wave names a recording; with or without `.wav`), `preset("Pluck")` or `preset(3)` (the
+preset changes at that note), and `engine("smp")`, `ftype("hp")` (numbers, converted). The plugin lists the recordings when it opens, and a name
+it does not know is ignored.
+
     clap("one", "obssynthone", "Morph Pad")
     note("c3 e3 g3 c4").engine("wt").pos(sine.range(0, 1).slow(4)).cutoff(3000).to("one")
 

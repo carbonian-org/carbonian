@@ -7,7 +7,7 @@ use alsa::{Direction, ValueOr};
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::{
-    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_midi,
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_midi, clap_event_midi_sysex,
     clap_event_note, clap_event_param_value, clap_input_events, clap_output_events,
 };
 use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_param_info, clap_plugin_params};
@@ -29,6 +29,20 @@ use std::time::{Duration, Instant};
 const RATE: u32 = 48_000;
 const BLOCK: usize = 256;
 
+impl Ev {
+    /// `NAME VALUE` as a SysEx event; None when it does not fit or is not plain ASCII.
+    #[must_use]
+    pub fn word(name: &str, value: &str) -> Option<Ev> {
+        let line = format!("{name} {value}");
+        if line.len() > 62 || !line.is_ascii() {
+            return None;
+        }
+        let mut text = [0u8; 62];
+        text[..line.len()].copy_from_slice(line.as_bytes());
+        Some(Ev::Sysex { len: u8::try_from(line.len()).ok()?, text })
+    }
+}
+
 /// What a plugin can be told, at a time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ev {
@@ -38,6 +52,9 @@ pub enum Ev {
     Param { id: u32, value: f64 },
     /// Raw MIDI (controller changes, pitch bend).
     Midi([u8; 3]),
+    /// A word for the plugin, as SysEx (`F0 7D "NAME VALUE" F7`): a parameter's name and a value that is a name too (an engine,
+    /// a recording). The text is kept inline (62 bytes at most) so an event stays a plain value.
+    Sysex { len: u8, text: [u8; 62] },
     /// Every voice off, now.
     AllOff,
 }
@@ -292,6 +309,7 @@ struct Block {
     notes: Vec<clap_event_note>,
     params: Vec<clap_event_param_value>,
     midis: Vec<clap_event_midi>,
+    sysex: Vec<(Box<[u8]>, clap_event_midi_sysex)>,
     headers: Vec<*const clap_event_header>,
 }
 
@@ -315,7 +333,7 @@ fn header(size: usize, time: u32, ty: u16) -> clap_event_header {
 
 impl Block {
     fn build(events: &[(u32, Ev)]) -> Block {
-        let mut b = Block { notes: Vec::new(), params: Vec::new(), midis: Vec::new(), headers: Vec::new() };
+        let mut b = Block { notes: Vec::new(), params: Vec::new(), midis: Vec::new(), sysex: Vec::new(), headers: Vec::new() };
         // what goes in one vector first; pointers are taken after, when none of them can move
         let mut order: Vec<(u32, u8, usize)> = Vec::new();
         for &(time, ev) in events {
@@ -345,6 +363,20 @@ impl Block {
                         value,
                     });
                 }
+                Ev::Sysex { len, text } => {
+                    let mut bytes = vec![0xF0, 0x7D];
+                    bytes.extend_from_slice(&text[..usize::from(len)]);
+                    bytes.push(0xF7);
+                    let bytes = bytes.into_boxed_slice(); // its heap block does not move when the Box does
+                    order.push((time, 3, b.sysex.len()));
+                    let event = clap_event_midi_sysex {
+                        header: header(size_of::<clap_event_midi_sysex>(), time, CLAP_EVENT_MIDI_SYSEX),
+                        port_index: 0,
+                        buffer: bytes.as_ptr(),
+                        size: u32::try_from(bytes.len()).unwrap_or(0),
+                    };
+                    b.sysex.push((bytes, event));
+                }
                 Ev::Midi(data) => {
                     order.push((time, 2, b.midis.len()));
                     b.midis.push(clap_event_midi { header: header(size_of::<clap_event_midi>(), time, CLAP_EVENT_MIDI), port_index: 0, data });
@@ -355,6 +387,7 @@ impl Block {
             b.headers.push(match kind {
                 0 => &raw const b.notes[i].header,
                 1 => &raw const b.params[i].header,
+                3 => &raw const b.sysex[i].1.header,
                 _ => &raw const b.midis[i].header,
             });
         }

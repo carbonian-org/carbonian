@@ -123,6 +123,8 @@ The controls of a pattern become the plugin's parameters just before each note: 
 For \fBobssynthone\fR (one oscillator, five engines): \fBengine\fR (\fBstd wt fm grain smp\fR), \fBs\fR (a wave: \fBsine sawtooth square triangle pulse noise\fR), \fBpos\fR (0 to 1: the engine's main axis: a wavetable's
 frame, the grains' read point, the sample's start, the FM index), \fBloop\fR, \fBfmi\fR, \fBfmh\fR, \fBgsize\fR, \fBgdensity\fR, \fBgspray\fR, \fBcutoff\fR, \fBresonance\fR, \fBhcutoff\fR, \fBattack decay sustain release\fR, the filter envelope
 (\fBlpattack lpdecay lpsustain lprelease lpenv\fR), \fBdistort\fR, \fBdelay\fR, \fBdelayfeedback\fR and \fBdelaytime\fR. \fBpos\fR, \fBengine\fR, \fBgsize\fR, \fBgdensity\fR and \fBgspray\fR are controls of this program, not Strudel's.
+A word the plugin has to read (a recording's name in \fBs\fR(\fI"vcsl-cowbell"\fR), a preset in \fBpreset\fR(\fI"Pluck"\fR) or \fBpreset\fR(\fI3\fR), \fBftype\fR) goes
+to it as a SysEx event at the note's time; a name it does not know is ignored. \fBpreset\fR is a control of this program too.
 \fBuse\fR is for an instrument that is a program of its own (a window of its own, a MIDI port); \fBclap\fR for the engine inside. Both can be in one program.
 .SH ENVIRONMENT
 .TP

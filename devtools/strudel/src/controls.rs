@@ -503,7 +503,7 @@ pub fn control_key(name: &str) -> Option<&'static str> {
     }
     // ours too: the engine's position (a wavetable's frame, the grains' read point, the FM index) and the engine
     // itself, for the instruments that have several (ObsSynth One; see maps.rs)
-    if let Some(k) = ["pos", "engine", "gsize", "gdensity", "gspray"].iter().find(|k| **k == name) {
+    if let Some(k) = ["pos", "engine", "gsize", "gdensity", "gspray", "preset"].iter().find(|k| **k == name) {
         return Some(k);
     }
     CONTROLS.binary_search_by(|(n, _)| (*n).cmp(name)).ok().map(|i| CONTROLS[i].1)
