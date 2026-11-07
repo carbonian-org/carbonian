@@ -1116,6 +1116,11 @@ mod tests {
     }
 
     #[test]
+    fn to_names_the_instrument() {
+        assert_eq!(out("s(\"bd\").to(\"drums\")", 1), ["0-1 {\"s\":\"bd\",\"to\":\"drums\"}"]);
+    }
+
+    #[test]
     fn labels_and_tempo() {
         let p = run("setcpm(120/4)\n$: s(\"a\")\n_$: s(\"b\")\nx: s(\"c\")").unwrap();
         assert_eq!(p.cps, Some(0.5));

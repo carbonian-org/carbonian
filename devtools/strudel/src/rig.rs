@@ -55,14 +55,58 @@ struct Spawned {
     name: String,
     app: String,
     preset: Option<String>,
-    child: Child,
+    handle: Handle,
+}
+
+/// How an instrument was started: as a child of this program, or in a tmux window of its own (so that the shell docks
+/// its window there, in a space of its own, and not in the pane of the editor that asked for it).
+enum Handle {
+    Child(Child),
+    Window(String),
+}
+
+/// Runs `tmux` with these arguments; its output when it worked.
+fn tmux(args: &[&str]) -> Option<String> {
+    let out = Command::new("tmux").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The program in a new tmux window (named for the instrument, not selected), when there is a tmux to ask; its window id.
+fn start_in_window(name: &str, bin: &std::path::Path, args: &[String]) -> Option<String> {
+    let mut a: Vec<String> = ["new-window", "-d", "-P", "-F", "#{window_id}", "-n", name].map(str::to_owned).to_vec();
+    // the new pane gets the server's environment, not ours: the display and the runtime directory go along
+    for var in ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CARBONIAN_SYNTH_DIR"] {
+        if let Ok(v) = std::env::var(var) {
+            a.push("-e".into());
+            a.push(format!("{var}={v}"));
+        }
+    }
+    a.push(bin.to_string_lossy().into_owned());
+    a.extend(args.iter().cloned());
+    let refs: Vec<&str> = a.iter().map(String::as_str).collect();
+    tmux(&refs).filter(|id| id.starts_with('@'))
 }
 
 static SPAWNED: Mutex<Vec<Spawned>> = Mutex::new(Vec::new());
 
 fn stop(s: &mut Spawned) {
-    let _ = s.child.kill();
-    let _ = s.child.wait();
+    match &mut s.handle {
+        Handle::Child(c) => {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        Handle::Window(id) => {
+            let _ = tmux(&["kill-window", "-t", id]);
+        }
+    }
+}
+
+/// Whether what was started is still there.
+fn alive(s: &mut Spawned) -> bool {
+    match &mut s.handle {
+        Handle::Child(c) => c.try_wait().ok().flatten().is_none(),
+        Handle::Window(id) => tmux(&["list-windows", "-a", "-F", "#{window_id}"]).is_some_and(|l| l.lines().any(|w| w == id)),
+    }
 }
 
 /// Closes what this program started (the instruments it opened for a program are not left behind).
@@ -91,7 +135,7 @@ pub fn launch(list: &[Instrument]) -> Result<Vec<String>, String> {
         let mut replaced = None;
         if let Ok(mut all) = SPAWNED.lock() {
             // gone since (closed by hand)? forget it
-            all.retain_mut(|s| s.child.try_wait().ok().flatten().is_none());
+            all.retain_mut(alive);
             if let Some(i) = all.iter().position(|s| s.name == inst.name) {
                 if all[i].app == inst.app && all[i].preset == inst.preset {
                     continue;
@@ -112,15 +156,18 @@ pub fn launch(list: &[Instrument]) -> Result<Vec<String>, String> {
             }
         }
         let bin = find_binary(kind.app).ok_or_else(|| format!("{} is not in the PATH (or in $CARBONIAN_SYNTH_DIR)", kind.app))?;
-        let mut cmd = Command::new(bin);
-        if let Some(p) = &inst.preset {
-            cmd.arg(kind.preset_flag).arg(p);
-        }
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        let child = cmd.spawn().map_err(|e| format!("{}: {e}", kind.app))?;
+        let args: Vec<String> = inst.preset.iter().flat_map(|p| [kind.preset_flag.to_owned(), p.clone()]).collect();
+        // in a tmux window of its own when there is a tmux (the shell docks the window there); else as a child
+        let handle = if let Some(id) = start_in_window(kind.client, &bin, &args) {
+            Handle::Window(id)
+        } else {
+            let mut cmd = Command::new(&bin);
+            cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            Handle::Child(cmd.spawn().map_err(|e| format!("{}: {e}", kind.app))?)
+        };
         if let Ok(mut all) = SPAWNED.lock() {
-            all.push(Spawned { name: inst.name.clone(), app: inst.app.clone(), preset: inst.preset.clone(), child });
+            all.push(Spawned { name: inst.name.clone(), app: inst.app.clone(), preset: inst.preset.clone(), handle });
         }
         let until = Instant::now() + Duration::from_secs(8);
         while !client_exists(kind.client) {

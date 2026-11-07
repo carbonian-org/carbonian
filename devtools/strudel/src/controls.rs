@@ -497,5 +497,9 @@ pub const CONTROLS: &[(&str, &str)] = &[
 /// The key a control is stored under, or None when `name` is not a control.
 #[must_use]
 pub fn control_key(name: &str) -> Option<&'static str> {
+    // ours, not Strudel's: `.to("lead")` names the instrument a pattern goes to
+    if name == "to" {
+        return Some("to");
+    }
     CONTROLS.binary_search_by(|(n, _)| (*n).cmp(name)).ok().map(|i| CONTROLS[i].1)
 }
