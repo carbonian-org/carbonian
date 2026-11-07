@@ -138,8 +138,25 @@ pub fn run(shared: &Arc<Mutex<Shared>>, out: &Out) {
     }
 }
 
+/// A controller change in a value: (channel 0-15, controller, 0-127). `ccv` is 0..1, the way Strudel has it.
+#[must_use]
+pub fn cc_of(v: &Value) -> Option<(u8, u8, u8)> {
+    let ccn = v.get("ccn").and_then(Value::as_f64)?;
+    let ccv = v.get("ccv").and_then(Value::as_f64)?;
+    let channel = v.get("midichan").or_else(|| v.get("chan")).and_then(Value::as_f64).map_or(0, |c| (c as u8).saturating_sub(1).min(15));
+    Some((channel, ccn.round().clamp(0.0, 127.0) as u8, (ccv * 127.0).round().clamp(0.0, 127.0) as u8))
+}
+
 fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String> {
     let Some(w) = h.whole else { return Ok(()) };
+    if let Some((channel, controller, value)) = cc_of(&h.value) {
+        let secs = (w.begin.to_f64() - c0) / cps;
+        let to = match h.value.get("to") {
+            Some(Value::Str(s)) => Some(s.to_string()),
+            _ => None,
+        };
+        return out.cc(t0 + Duration::from_secs_f64(secs.max(0.0)), channel, controller, value, to.as_deref());
+    }
     let Some((channel, key, velocity)) = note_of(&h.value) else { return Ok(()) };
     let secs = (w.begin.to_f64() - c0) / cps;
     let at = t0 + Duration::from_secs_f64(secs.max(0.0));

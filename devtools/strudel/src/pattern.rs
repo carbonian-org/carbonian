@@ -67,6 +67,31 @@ impl Pattern {
         Pattern::new(|_| Vec::new())
     }
 
+    /// A continuous value: a function of time, with no events of its own (`whole` is None). Asked over a span it
+    /// answers with the value in the middle of it; `segment` turns it into steps.
+    #[must_use]
+    pub fn signal(f: impl Fn(Frac) -> f64 + Send + Sync + 'static) -> Pattern {
+        Pattern::new(move |span| {
+            vec![Hap { whole: None, part: span, value: Value::Num(f(span.begin + (span.end - span.begin) / Frac::int(2))), locs: Vec::new() }]
+        })
+    }
+
+    /// `n` steps a cycle, each with the value of `self` in the middle of it.
+    #[must_use]
+    pub fn segment(&self, n: Frac) -> Pattern {
+        let steps = Pattern::pure(Value::Bool(true), Vec::new()).fast(n);
+        steps.app_left(self, |_, v| v.clone())
+    }
+
+    /// Numbers mapped from 0..1 to `lo..hi` (controls and words are left as they are).
+    #[must_use]
+    pub fn range(&self, lo: f64, hi: f64) -> Pattern {
+        self.fmap(move |v| match v {
+            Value::Num(x) => Value::Num(lo + x * (hi - lo)),
+            other => other.clone(),
+        })
+    }
+
     /// One value, once a cycle.
     #[must_use]
     pub fn pure(v: Value, locs: Vec<(usize, usize)>) -> Pattern {

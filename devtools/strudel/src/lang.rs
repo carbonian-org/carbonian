@@ -298,7 +298,7 @@ pub struct Program {
 const CONTROLS: &[&str] = &[
     "gain", "velocity", "vel", "legato", "clip", "midichan", "bank", "orbit", "pan", "room", "size", "cutoff", "lpf", "hpf", "resonance", "sustain",
     "release", "attack", "decay", "speed", "shape", "delay", "delaytime", "delayfeedback", "crush", "coarse", "accelerate", "unit", "cc", "ccn", "ccv",
-    "program", "chan", "to",
+    "program", "chan", "to", "ccn", "ccv", "midibend",
 ];
 
 /// Reads and runs a program.
@@ -367,6 +367,7 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
         Expr::Ident(name) => match env.get(name) {
             Some(o) => Ok(o.clone()),
             None if name == "silence" => Ok(Obj::Pat(Pattern::silence())),
+            None if signal(name).is_some() => Ok(Obj::Pat(signal(name).unwrap_or_else(Pattern::silence))),
             None => Err(format!("{name} is not defined")),
         },
         Expr::Call(name, args) => {
@@ -379,6 +380,24 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
             method(&recv, name, &a)
         }
     }
+}
+
+/// The continuous signals, each 0..1 over a cycle: `sine`, `cosine`, `saw`, `isaw`, `tri`, `square`.
+fn signal(name: &str) -> Option<Pattern> {
+    use std::f64::consts::TAU;
+    let t = |x: Frac| x.to_f64();
+    Some(match name {
+        "sine" => Pattern::signal(move |x| (t(x) * TAU).sin().midpoint(1.0)),
+        "cosine" => Pattern::signal(move |x| (t(x) * TAU).cos().midpoint(1.0)),
+        "saw" => Pattern::signal(move |x| t(x).rem_euclid(1.0)),
+        "isaw" => Pattern::signal(move |x| 1.0 - t(x).rem_euclid(1.0)),
+        "tri" => Pattern::signal(move |x| {
+            let p = t(x).rem_euclid(1.0);
+            if p < 0.5 { p * 2.0 } else { 2.0 - p * 2.0 }
+        }),
+        "square" => Pattern::signal(move |x| if t(x).rem_euclid(1.0) < 0.5 { 0.0 } else { 1.0 }),
+        _ => return None,
+    })
 }
 
 fn pats(args: &[Obj]) -> Result<Vec<Pattern>, String> {
@@ -437,6 +456,8 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
         "early" => patterned(arg(0)?, &p, Pattern::early)?,
         "late" => patterned(arg(0)?, &p, Pattern::late)?,
         "rev" => p.rev(),
+        "segment" | "seg" => p.segment(Frac::from_f64(arg(0)?.number()?)),
+        "range" => p.range(arg(0)?.number()?, arg(1)?.number()?),
         "every" => {
             let n = arg(0)?.number()? as i64;
             let Obj::Lambda(param, body) = arg(1)? else { return Err(".every(n, f): f must be a function, x => x.rev()".into()) };
@@ -596,5 +617,36 @@ mod tests {
     fn errors_say_what_is_wrong() {
         assert!(run("s(\"bd\").nope()").unwrap_err().contains("nope"));
         assert!(run("s(\"bd").unwrap_err().contains("not closed"));
+    }
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::*;
+
+    #[test]
+    fn a_sine_sampled_in_steps() {
+        // the structure comes from the left: one event a cycle, cut in four parts (only one starts it), as in Strudel
+        let p = run("ccn(74).ccv(sine.segment(4))").unwrap().pattern;
+        let haps = p.query_arc(Frac::ZERO, Frac::ONE);
+        assert_eq!(haps.len(), 4);
+        assert_eq!(haps.iter().filter(|h| h.has_onset()).count(), 1);
+        // the way to automate: the steps first, the controller after
+        let r = run("ccv(sine.segment(4)).ccn(74)").unwrap().pattern;
+        assert_eq!(r.query_arc(Frac::ZERO, Frac::ONE).iter().filter(|h| h.has_onset()).count(), 4);
+        let q = run("ccn(\"74*4\").ccv(sine.segment(4))").unwrap().pattern;
+        let vals: Vec<f64> = q.query_arc(Frac::ZERO, Frac::ONE).iter().filter_map(|h| h.value.get("ccv").and_then(Value::as_f64)).collect();
+        assert_eq!(vals.len(), 4);
+        // the middle of the first quarter of a sine cycle: (sin(2pi * 1/8) + 1) / 2
+        assert!((vals[0] - (std::f64::consts::TAU / 8.0).sin().midpoint(1.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn range_and_shapes() {
+        let p = run("n(\"0*2\").add(0)").unwrap().pattern;
+        assert_eq!(p.query_arc(Frac::ZERO, Frac::ONE).len(), 2);
+        let s = run("saw.range(10, 20).segment(2)").unwrap().pattern;
+        let vals: Vec<f64> = s.query_arc(Frac::ZERO, Frac::ONE).iter().filter_map(|h| h.value.as_f64()).collect();
+        assert_eq!(vals, [12.5, 17.5]);
     }
 }

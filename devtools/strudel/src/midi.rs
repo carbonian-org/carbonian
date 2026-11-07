@@ -2,7 +2,7 @@
 //! to, with every note scheduled on the sequencer's queue at its exact time, so the timing is the kernel's and
 //! not this program's wake-ups.
 
-use alsa::seq::{Addr, ClientIter, EvNote, Event, EventType, PortCap, PortIter, PortSubscribe, PortType, Seq};
+use alsa::seq::{Addr, ClientIter, EvCtrl, EvNote, Event, EventType, PortCap, PortIter, PortSubscribe, PortType, Seq};
 use std::ffi::CString;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -17,6 +17,8 @@ pub struct Out {
     drums: i32,
     /// One port for each instrument a program named (`use("lead", ...)`), by that name.
     routes: Mutex<HashMap<String, i32>>,
+    /// The last value sent to each (port, channel, controller): a controller is sent only when its 7-bit value changes.
+    last_cc: Mutex<HashMap<(i32, u8, u8), u8>>,
     queue: i32,
     /// The moment the sequencer's clock read zero.
     t0: Instant,
@@ -42,7 +44,7 @@ impl Out {
         let queue = seq.alloc_queue().map_err(|x| e("queue", x))?;
         seq.control_queue(queue, EventType::Start, 0, None).map_err(|x| e("queue start", x))?;
         seq.drain_output().map_err(|x| e("queue start", x))?;
-        let out = Out { seq, port, drums, routes: Mutex::new(HashMap::new()), queue, t0: Instant::now() };
+        let out = Out { seq, port, drums, routes: Mutex::new(HashMap::new()), last_cc: Mutex::new(HashMap::new()), queue, t0: Instant::now() };
         if let Some(d) = dest {
             out.connect(d, out.port)?;
         }
@@ -122,6 +124,29 @@ impl Out {
         self.send(EventType::Noteon, on, at, port)?;
         let off = EvNote { channel, note, velocity: 0, off_velocity: 0, duration: 0 };
         self.send(EventType::Noteoff, off, at + len, port)
+    }
+
+    /// A controller change (`value` 0-127) at `at`, to the instrument `to` or the notes port. Nothing is sent when the
+    /// controller already has that value: a sine sweeping slowly is a few messages, not one per sample.
+    ///
+    /// # Errors
+    /// ALSA's.
+    pub fn cc(&self, at: Instant, channel: u8, controller: u8, value: u8, to: Option<&str>) -> Result<(), String> {
+        let routed = to.and_then(|n| self.routes.lock().ok().and_then(|r| r.get(n).copied()));
+        let port = routed.unwrap_or(self.port);
+        if let Ok(mut last) = self.last_cc.lock() {
+            if last.get(&(port, channel, controller)) == Some(&value) {
+                return Ok(());
+            }
+            last.insert((port, channel, controller), value);
+        }
+        let data = EvCtrl { channel, param: u32::from(controller), value: i32::from(value) };
+        let mut ev = Event::new(EventType::Controller, &data);
+        ev.set_source(port);
+        ev.set_subs();
+        ev.schedule_real(self.queue, false, at.saturating_duration_since(self.t0));
+        self.seq.event_output(&mut ev).map_err(|e| format!("ALSA sequencer: {e}"))?;
+        Ok(())
     }
 
     fn send(&self, kind: EventType, data: EvNote, at: Instant, port: i32) -> Result<(), String> {
