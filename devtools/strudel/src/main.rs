@@ -1,5 +1,6 @@
 //! carbonian-strudel: live coding patterns in the terminal (docs/strudel.md).
 
+mod controls;
 mod editor;
 mod frac;
 mod lang;
@@ -7,6 +8,7 @@ mod midi;
 mod mini;
 mod pattern;
 mod play;
+mod random;
 mod rig;
 mod scales;
 mod sys;
@@ -17,6 +19,24 @@ mod tui;
 mod value;
 
 use frac::Frac;
+
+/// Note names as MIDI numbers (the differential test compares numbers: the JavaScript side does the same).
+fn notes_as_numbers(v: &value::Value) -> value::Value {
+    use value::Value;
+    match v {
+        Value::Str(s) => lang::note_number(s).map_or_else(|| v.clone(), Value::Num),
+        Value::Map(m) => {
+            let mut out = (**m).clone();
+            if let Some(Value::Str(s)) = out.get("note").cloned()
+                && let Some(n) = lang::note_number(&s)
+            {
+                out.insert("note".to_owned(), Value::Num(n));
+            }
+            Value::Map(std::sync::Arc::new(out))
+        }
+        _ => v.clone(),
+    }
+}
 
 /// `query EXPR BEGIN END`: the events of the program between two cycles, one per line (what the differential
 /// test compares with the JavaScript engine).
@@ -32,7 +52,7 @@ fn query(args: &[String]) -> Result<(), String> {
             let w = h.whole_or_part();
             let whole = h.whole.map_or("~".into(), |w| format!("{} {}", w.begin.show(), w.end.show()));
             let _ = w;
-            (h.part.begin, format!("{whole} | {} {} | {}", h.part.begin.show(), h.part.end.show(), h.value.json()))
+            (h.part.begin, format!("{whole} | {} {} | {}", h.part.begin.show(), h.part.end.show(), notes_as_numbers(&h.value).json()))
         })
         .collect();
     lines.sort();

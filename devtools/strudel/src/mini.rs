@@ -22,6 +22,8 @@ struct P<'a> {
     s: &'a [u8],
     i: usize,
     base: usize,
+    /// Each `?` and `|` takes the next number, so two of them do not drop or pick the same way.
+    seed: u32,
 }
 
 enum Factor {
@@ -34,7 +36,7 @@ enum Factor {
 /// # Errors
 /// What is wrong and where (a byte position in the string).
 pub fn parse(src: &str, base: usize) -> Result<Pattern, String> {
-    let mut p = P { s: src.as_bytes(), i: 0, base };
+    let mut p = P { s: src.as_bytes(), i: 0, base, seed: 0 };
     let pat = p.stack(None)?;
     p.skip_ws();
     if p.i < p.s.len() {
@@ -73,11 +75,21 @@ impl P<'_> {
     /// Parts separated by commas, all at once.
     fn stack(&mut self, close: Option<u8>) -> Result<Pattern, String> {
         let mut parts = vec![self.sequence(close)?];
-        while self.peek() == Some(b',') {
+        let sep = self.peek().filter(|c| *c == b',' || *c == b'|');
+        while sep.is_some() && self.peek() == sep {
             self.i += 1;
             parts.push(self.sequence(close)?);
         }
-        Ok(if parts.len() == 1 { parts.remove(0) } else { Pattern::stack(parts) })
+        if parts.len() == 1 {
+            return Ok(parts.remove(0));
+        }
+        if sep == Some(b'|') {
+            // one of them, picked at random each cycle
+            let rand = crate::random::rand().early(Frac::from_f64(0.0001 * f64::from(self.seed))).segment(Frac::ONE);
+            self.seed += 3;
+            return Ok(crate::random::choose_in_with(&rand, parts));
+        }
+        Ok(Pattern::stack(parts))
     }
 
     fn sequence(&mut self, close: Option<u8>) -> Result<Pattern, String> {
@@ -91,7 +103,7 @@ impl P<'_> {
             self.skip_ws();
             match self.peek() {
                 None => break,
-                Some(c) if Some(c) == close || c == b',' => break,
+                Some(c) if Some(c) == close || c == b',' || c == b'|' => break,
                 Some(b'_') if self.standalone(self.i) => {
                     self.i += 1;
                     match steps.last_mut() {
@@ -135,7 +147,15 @@ impl P<'_> {
                         let (k, n, r) = self.euclid_args()?;
                         pat = pat.euclid(k, n, r);
                     }
-                    Some(b'?') => return Err("mini notation: `?` (random drop) is not supported yet".into()),
+                    Some(b'?') => {
+                        self.i += 1;
+                        let amount = if self.peek().is_some_and(|c| c.is_ascii_digit() || c == b'.') { self.number()? } else { 0.5 };
+                        let rand = crate::random::rand().early(Frac::from_f64(0.0001 * f64::from(self.seed)));
+                        // the reference parser takes three numbers for each `?` (its grammar tries a rule three
+                        // times), so the seeds of the question marks are 0, 3, 6...
+                        self.seed += 3;
+                        pat = crate::random::degrade_by_with(&pat, &rand, amount);
+                    }
                     _ => break,
                 }
             }

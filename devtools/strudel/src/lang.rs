@@ -12,6 +12,8 @@
 
 use crate::frac::Frac;
 use crate::mini;
+use crate::controls::control_key;
+use crate::random;
 use crate::pattern::Pattern;
 use crate::rig::Instrument;
 use crate::tonal::{self, Scale};
@@ -35,7 +37,9 @@ enum Expr {
     List(Vec<Expr>),
     Call(String, Vec<Expr>),
     Method(Box<Expr>, String, Vec<Expr>),
-    Lambda(String, Box<Expr>),
+    Lambda(Vec<String>, Box<Expr>),
+    /// `{ a: 1, b: x }`: kept as a list of its values (options to functions that do not matter here).
+    Object,
     Bin(char, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
 }
@@ -88,7 +92,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         } else if c == b'=' && b.get(i + 1) == Some(&b'>') {
             out.push((Tok::Arrow, i));
             i += 2;
-        } else if b"()[],.:;+-*/=".contains(&c) {
+        } else if b"()[]{},.:;+-*/=".contains(&c) {
             out.push((Tok::P(c as char), i));
             i += 1;
         } else {
@@ -137,6 +141,10 @@ impl Parser {
     }
 
     fn statement(&mut self) -> Result<Stmt, String> {
+        // `await samples(...)`: the await is nothing here
+        if self.peek() == Some(&Tok::Ident("await".to_owned())) {
+            self.i += 1;
+        }
         // `$:`, `_$:`, `name:`
         let (mut label, mut muted) = (None, false);
         if let (Some(Tok::Ident(name)), Some((Tok::P(':'), _))) = (self.peek().cloned(), self.t.get(self.i + 1)) {
@@ -193,8 +201,17 @@ impl Parser {
         }
         let mut e = self.primary()?;
         while self.eat('.') {
-            let Some(Tok::Ident(name)) = self.peek().cloned() else { return Err(format!("a method name was expected at {}", self.at())) };
+            let Some(Tok::Ident(mut name)) = self.peek().cloned() else { return Err(format!("a method name was expected at {}", self.at())) };
             self.i += 1;
+            // `add.out(...)`: the operator and where the structure comes from
+            if self.peek() == Some(&Tok::P('.'))
+                && let Some((Tok::Ident(how), _)) = self.t.get(self.i + 1)
+                && ["in", "out", "mix", "squeeze", "squeezeout", "reset", "restart"].contains(&how.as_str())
+                && self.t.get(self.i + 2).is_some_and(|(t, _)| *t == Tok::P('('))
+            {
+                name = format!("{name}.{how}");
+                self.i += 2;
+            }
             let args = if self.eat('(') { self.args()? } else { Vec::new() };
             e = Expr::Method(Box::new(e), name, args);
         }
@@ -235,7 +252,7 @@ impl Parser {
                 self.i += 1;
                 if self.peek() == Some(&Tok::Arrow) {
                     self.i += 1;
-                    return Ok(Expr::Lambda(name, Box::new(self.expr()?)));
+                    return Ok(Expr::Lambda(vec![name], Box::new(self.expr()?)));
                 }
                 if self.eat('(') {
                     let args = self.args()?;
@@ -244,10 +261,45 @@ impl Parser {
                 Ok(Expr::Ident(name))
             }
             Some(Tok::P('(')) => {
+                // `(x, i) => ...`
+                let mut j = self.i + 1;
+                let mut params = Vec::new();
+                while let Some((Tok::Ident(n), _)) = self.t.get(j) {
+                    params.push(n.clone());
+                    j += 1;
+                    match self.t.get(j) {
+                        Some((Tok::P(','), _)) => j += 1,
+                        _ => break,
+                    }
+                }
+                if !params.is_empty() && self.t.get(j).is_some_and(|(t, _)| *t == Tok::P(')')) && self.t.get(j + 1).is_some_and(|(t, _)| *t == Tok::Arrow) {
+                    self.i = j + 2;
+                    return Ok(Expr::Lambda(params, Box::new(self.expr()?)));
+                }
                 self.i += 1;
                 let e = self.expr()?;
                 self.want(')')?;
                 Ok(e)
+            }
+            Some(Tok::P('{')) => {
+                self.i += 1;
+                let mut values = Vec::new();
+                while !self.eat('}') {
+                    // `key: value`, `'key': value`, `...spread`, or a bare name
+                    if self.peek() == Some(&Tok::P('.')) {
+                        while self.eat('.') {}
+                    }
+                    let is_key = matches!(self.peek(), Some(Tok::Ident(_) | Tok::Str(..) | Tok::Num(_))) && self.t.get(self.i + 1).is_some_and(|(t, _)| *t == Tok::P(':'));
+                    if is_key {
+                        self.i += 2;
+                    }
+                    values.push(self.expr()?);
+                    if !self.eat(',') && self.peek() != Some(&Tok::P('}')) {
+                        return Err(format!("expected ',' or '}}' at {}", self.at()));
+                    }
+                }
+                let _ = values;
+                Ok(Expr::Object)
             }
             Some(Tok::P('[')) => {
                 self.i += 1;
@@ -275,9 +327,9 @@ enum Obj {
     Num(f64),
     Str(String, usize),
     List(Vec<Obj>),
-    Lambda(String, Box<Expr>, Env),
+    Lambda(Vec<String>, Box<Expr>, Env),
     /// A method waiting for its pattern: `early(1/8)` is `x => x.early(1/8)`.
-    Partial(String, Vec<Obj>),
+    Partial(Vec<(String, Vec<Obj>)>),
 }
 
 impl Obj {
@@ -308,11 +360,6 @@ pub struct Program {
     pub instruments: Vec<Instrument>,
 }
 
-const CONTROLS: &[&str] = &[
-    "gain", "velocity", "vel", "legato", "clip", "midichan", "bank", "orbit", "pan", "room", "size", "cutoff", "lpf", "hpf", "resonance", "sustain",
-    "release", "attack", "decay", "speed", "shape", "delay", "delaytime", "delayfeedback", "crush", "coarse", "accelerate", "unit", "cc", "ccn", "ccv",
-    "program", "chan", "to", "ccn", "ccv", "midibend", "color",
-];
 
 /// Reads and runs a program.
 ///
@@ -333,6 +380,12 @@ pub fn run(src: &str) -> Result<Program, String> {
         {
             let v = args.first().map(|a| eval(a, &env)).transpose()?.ok_or("setcps needs a number")?.number()?;
             cps = Some(if name == "setcpm" { v / 60.0 } else { v });
+            continue;
+        }
+        // setup calls of the browser (sample banks, the random generator, voicing ranges, hush) do nothing here
+        if let Expr::Call(name, _) = &s.expr
+            && ["samples", "useRNG", "setVoicingRange", "hush", "resetVoicings", "setDefaultVoicings", "registerVoicings", "addVoicings", "aliasBank", "soundAlias"].contains(&name.as_str())
+        {
             continue;
         }
         // `use("lead", "obssynthct1", "Harmonic Scan Lead")`: an instrument, not a pattern
@@ -368,17 +421,33 @@ pub fn run(src: &str) -> Result<Program, String> {
 type Env = HashMap<String, Obj>;
 
 /// Methods that can stand alone as a function of a pattern: `.every(2, early(1/8))`, `.apply(rev)`.
-const PARTIALS: &[&str] = &["fast", "slow", "early", "late", "rev", "add", "sub", "mul", "scale", "scaleTranspose", "struct", "mask", "segment", "range", "euclid"];
+const PARTIALS: &[&str] = &["transpose", "iter", "fast", "slow", "early", "late", "rev", "add", "sub", "mul", "scale", "scaleTranspose", "struct", "mask", "segment", "range", "euclid"];
 
 /// A function (a lambda, or a method waiting for its pattern) applied to a pattern.
 fn apply(f: &Obj, x: Obj) -> Result<Obj, String> {
+    apply_n(f, vec![x])
+}
+
+/// The same with several arguments: `(x, i) => ...` (the first is the pattern).
+fn apply_n(f: &Obj, mut args: Vec<Obj>) -> Result<Obj, String> {
     match f {
-        Obj::Lambda(param, body, captured) => {
+        Obj::Lambda(params, body, captured) => {
             let mut env = captured.clone();
-            env.insert(param.clone(), x);
+            for (p, a) in params.iter().zip(args) {
+                env.insert(p.clone(), a);
+            }
             eval(body, &env)
         }
-        Obj::Partial(name, args) => method(&x, name, args),
+        Obj::Partial(steps) => {
+            if args.is_empty() {
+                return Err("a function was expected".into());
+            }
+            let mut x = args.remove(0);
+            for (name, extra) in steps {
+                x = method(&x, name, extra)?;
+            }
+            Ok(x)
+        }
         _ => Err("a function was expected (x => x.rev())".into()),
     }
 }
@@ -387,6 +456,7 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
     match e {
         Expr::Num(n) => Ok(Obj::Num(*n)),
         Expr::Str(s, at) => Ok(Obj::Str(s.clone(), *at)),
+        Expr::Object => Ok(Obj::List(Vec::new())),
         Expr::List(items) => Ok(Obj::List(items.iter().map(|i| eval(i, env)).collect::<Result<_, _>>()?)),
         Expr::Lambda(p, body) => Ok(Obj::Lambda(p.clone(), body.clone(), env.clone())),
         Expr::Neg(x) => Ok(Obj::Num(-eval(x, env)?.number()?)),
@@ -402,7 +472,12 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
         Expr::Ident(name) => match env.get(name) {
             Some(o) => Ok(o.clone()),
             None if name == "silence" => Ok(Obj::Pat(Pattern::silence())),
-            None if PARTIALS.contains(&name.as_str()) => Ok(Obj::Partial(name.clone(), Vec::new())),
+            None if PARTIALS.contains(&name.as_str()) => Ok(Obj::Partial(vec![(name.clone(), Vec::new())])),
+            None if note_number(name).is_some() && name.len() <= 4 && name.chars().last().is_some_and(|c| c.is_ascii_digit()) => Ok(Obj::Str(name.clone(), 0)),
+            None if name == "rand" => Ok(Obj::Pat(random::rand())),
+            None if name == "r" => Ok(Obj::Pat(Pattern::silence())),
+            None if name == "Math" => Ok(Obj::Str("Math".into(), usize::MAX)),
+            None if name == "perlin" => Ok(Obj::Pat(random::perlin())),
             None if signal(name).is_some() => Ok(Obj::Pat(signal(name).unwrap_or_else(Pattern::silence))),
             None => Err(format!("{name} is not defined")),
         },
@@ -459,7 +534,7 @@ fn call(name: &str, args: &[Obj]) -> Result<Obj, String> {
     Ok(Obj::Pat(match name {
         "stack" => Pattern::stack(pats(args)?),
         "cat" | "slowcat" => Pattern::slowcat(pats(args)?),
-        "seq" | "fastcat" => Pattern::fastcat(pats(args)?),
+        "seq" | "fastcat" | "sequence" => Pattern::fastcat(pats(args)?),
         "chord" => one()?.fmap(|v| Value::control("chord", v.clone())),
         "arrange" => {
             let total: f64 = weighted(args)?.iter().map(|(w, _)| *w).sum();
@@ -470,13 +545,13 @@ fn call(name: &str, args: &[Obj]) -> Result<Obj, String> {
             Pattern::timecat(steps).slow(Frac::from_f64(total))
         }
         "timecat" | "timeCat" | "stepcat" => Pattern::timecat(weighted(args)?.into_iter().map(|(w, p)| (Frac::from_f64(w), p)).collect()),
-        c if PARTIALS.contains(&c) => return Ok(Obj::Partial(name.to_owned(), args.to_vec())),
+        c if PARTIALS.contains(&c) => return Ok(Obj::Partial(vec![(name.to_owned(), args.to_vec())])),
         "silence" => Pattern::silence(),
         "s" | "sound" => one()?.fmap(sound_control),
         "n" => one()?.fmap(|v| Value::control("n", v.clone())),
         "note" => one()?.fmap(|v| Value::control("note", v.clone())),
-        c if CONTROLS.contains(&c) => one()?.fmap({
-            let key = c.to_owned();
+        c if control_key(c).is_some() => one()?.fmap({
+            let key = control_key(c).unwrap_or(c).to_owned();
             move |v| Value::control(&key, v.clone())
         }),
         _ => return Err(format!("{name}() is not a function I know")),
@@ -505,6 +580,52 @@ fn patterned(arg: &Obj, recv: &Pattern, f: impl Fn(&Pattern, Frac) -> Pattern + 
 }
 
 fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
+    // a function chained: `transpose(7).late(0.1)` is `x => x.transpose(7).late(0.1)`
+    if let Obj::Partial(steps) = recv {
+        let mut steps = steps.clone();
+        steps.push((name.to_owned(), args.to_vec()));
+        return Ok(Obj::Partial(steps));
+    }
+    method_inner(recv, name, args).map_err(|e| if e.starts_with('.') { e } else { format!(".{name}(): {e}") })
+}
+
+#[allow(clippy::too_many_lines)] // one arm for each method of the language
+fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
+    // `Math.pow(.4, n)`, `Math.PI`
+    if let Obj::Str(m, usize::MAX) = recv
+        && m == "Math"
+    {
+        let n = |i: usize| args.get(i).ok_or_else(|| format!("Math.{name} needs a number")).and_then(Obj::number);
+        return Ok(Obj::Num(match name {
+            "PI" => std::f64::consts::PI,
+            "floor" => n(0)?.floor(),
+            "ceil" => n(0)?.ceil(),
+            "round" => n(0)?.round(),
+            "abs" => n(0)?.abs(),
+            "sqrt" => n(0)?.sqrt(),
+            "sin" => n(0)?.sin(),
+            "cos" => n(0)?.cos(),
+            "tan" => n(0)?.tan(),
+            "pow" => n(0)?.powf(n(1)?),
+            "min" => n(0)?.min(n(1)?),
+            "max" => n(0)?.max(n(1)?),
+            _ => return Err(format!("Math.{name} is not known")),
+        }));
+    }
+    // `add.out(x)`: an operator with the structure from the right (`in`: the left, the default; `mix`: both)
+    if let Some((op, how)) = name.split_once('.')
+        && ["add", "sub", "mul"].contains(&op)
+    {
+        let p = recv.pattern()?;
+        let other = args.first().ok_or_else(|| format!(".{name}() needs an argument"))?.pattern()?;
+        let op = op.to_owned();
+        let f = move |l: &Value, r: &Value| arith(&op, l, r);
+        return Ok(Obj::Pat(match how {
+            "out" => p.app_right(&other, f),
+            "mix" => p.app_both(&other, f),
+            _ => p.app_left(&other, f),
+        }));
+    }
     let p = recv.pattern()?;
     let arg = |i: usize| args.get(i).ok_or_else(|| format!(".{name}() needs an argument"));
     Ok(Obj::Pat(match name {
@@ -530,6 +651,128 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
                 return Err(e);
             }
             out
+        }
+        "degrade" => random::degrade_by_with(&p, &random::rand(), 0.5),
+        "degradeBy" => match arg(0)? {
+            Obj::Num(x) => random::degrade_by_with(&p, &random::rand(), *x),
+            other => random::degrade_by_pattern(&p, &other.pattern()?),
+        },
+        "undegradeBy" => random::undegrade_by(&p, arg(0)?.number()?),
+        "sometimesBy" => {
+            let f = arg(1)?.clone();
+            random::sometimes_by(&p, arg(0)?.number()?, |x| apply(&f, Obj::Pat(x)).and_then(|o| o.pattern()).unwrap_or_else(|_| Pattern::silence()))
+        }
+        "sometimes" | "often" | "rarely" | "almostNever" | "almostAlways" => {
+            let x = match name {
+                "sometimes" => 0.5,
+                "often" => 0.75,
+                "rarely" => 0.25,
+                "almostNever" => 0.1,
+                _ => 0.9,
+            };
+            let f = arg(0)?.clone();
+            random::sometimes_by(&p, x, |y| apply(&f, Obj::Pat(y)).and_then(|o| o.pattern()).unwrap_or_else(|_| Pattern::silence()))
+        }
+        "palindrome" => p.last_of(2, |x| x.rev()),
+        "lastOf" => {
+            let f = arg(1)?.clone();
+            let n = arg(0)?.number()? as i64;
+            let mut err = None;
+            let out = p.last_of(n, |x| match apply(&f, Obj::Pat(x.clone())).and_then(|o| o.pattern()) {
+                Ok(r) => r,
+                Err(e) => {
+                    err = Some(e);
+                    x
+                }
+            });
+            if let Some(e) = err {
+                return Err(e);
+            }
+            out
+        }
+        "echoWith" | "echowith" | "stutWith" | "stutwith" => {
+            let times = arg(0)?.number()? as i64;
+            let time = Frac::from_f64(arg(1)?.number()?);
+            let f = arg(2)?.clone();
+            let mut layers = Vec::new();
+            for i in 0..times {
+                let shifted = p.late(time * Frac::int(i));
+                layers.push(apply_n(&f, vec![Obj::Pat(shifted), Obj::Num(i as f64)])?.pattern()?);
+            }
+            Pattern::stack(layers).split_queries()
+        }
+        "echo" | "stut" => {
+            let times = arg(0)?.number()? as i64;
+            let time = Frac::from_f64(arg(1)?.number()?);
+            let feedback = arg(2)?.number()?;
+            let layers = (0..times)
+                .map(|i| {
+                    let g = feedback.powi(i as i32);
+                    p.late(time * Frac::int(i)).fmap(move |v| v.union(&Value::control("gain", Value::Num(g))))
+                })
+                .collect();
+            Pattern::stack(layers).split_queries()
+        }
+        "jux" | "juxBy" => {
+            let (by, f) = if name == "jux" { (1.0, arg(0)?.clone()) } else { (arg(0)?.number()?, arg(1)?.clone()) };
+            let pan = move |p: &Pattern, d: f64| {
+                p.fmap(move |v| {
+                    let cur = v.get("pan").and_then(Value::as_f64).unwrap_or(0.5);
+                    v.union(&Value::control("pan", Value::Num(cur + d)))
+                })
+            };
+            let right = apply(&f, Obj::Pat(pan(&p, by / 2.0)))?.pattern()?;
+            Pattern::stack(vec![pan(&p, -by / 2.0), right])
+        }
+        "transpose" => match arg(0)? {
+            Obj::Num(n) => {
+                let by = *n;
+                p.fmap(move |v| transpose_value(v, by))
+            }
+            other => {
+                let src = p.clone();
+                Pattern::bind_inner(&other.pattern()?, move |v| {
+                    let by = match v {
+                        Value::Num(n) => *n,
+                        Value::Str(t) => tonal::interval_text(t).unwrap_or(0.0),
+                        _ => 0.0,
+                    };
+                    src.fmap(move |x| transpose_value(x, by))
+                })
+            }
+        },
+        "iter" => {
+            let n = arg(0)?.number()? as i64;
+            Pattern::slowcat((0..n).map(|i| p.early(Frac::new(i, n))).collect())
+        }
+        "piano" => p.fmap(|v| v.union(&Value::control("s", Value::Str("piano".into())))),
+        "rootNotes" => {
+            let oct = arg(0)?.number()? as i32;
+            p.fmap(move |v| root_note(v, oct))
+        }
+        "chord" if args.is_empty() => p.fmap(|v| match v {
+            Value::Map(_) => v.clone(),
+            other => Value::control("chord", other.clone()),
+        }),
+        "chord" => p.app_left(&arg(0)?.pattern()?, |l, r| l.union(&Value::control("chord", r.clone()))),
+        "stack" => {
+            let mut all = vec![p.clone()];
+            for a in args {
+                all.push(a.pattern()?);
+            }
+            Pattern::stack(all)
+        }
+        "voicings" => {
+            let Obj::Str(dict, _) = arg(0)?.clone() else { return Err(".voicings(\"lefthand\"): a dictionary name".into()) };
+            let last: std::sync::Arc<std::sync::Mutex<Option<i32>>> = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let (low, high) = if dict == "lefthand" { (53, 69) } else { (50, 69) };
+            p.map_haps(move |h| {
+                let Value::Str(sym) = &h.value else { return vec![h] };
+                let Ok(mut last_top) = last.lock() else { return vec![h] };
+                let Some(v) = tonal::nearest_top(tonal::voicings_in_range(sym, &dict, low, high), *last_top) else { return Vec::new() };
+                *last_top = v.last().copied();
+                v.into_iter().map(|n| crate::pattern::Hap { value: Value::Num(f64::from(n)), ..h.clone() }).collect()
+            })
         }
         "layer" => Pattern::stack(args.iter().map(|f| apply(f, Obj::Pat(p.clone())).and_then(|o| o.pattern())).collect::<Result<_, _>>()?),
         "apply" => apply(arg(0)?, Obj::Pat(p.clone()))?.pattern()?,
@@ -569,7 +812,7 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
             let Obj::Str(d, _) = arg(0)?.clone() else { return Err(".dict(\"lefthand\"): a name".into()) };
             move |v| v.union(&Value::control("dict", Value::Str(d.clone().into())))
         }),
-        "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
+        "chop" | "restart" | "loopAt" | "hush" | "chunk" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
         | "fscope" | "markcss" => p,
         "anchor" | "mode" => {
             let key = name.to_owned();
@@ -592,12 +835,44 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
             let key = name.to_owned();
             p.app_left(&arg(0)?.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
         }
-        c if CONTROLS.contains(&c) => {
-            let key = c.to_owned();
+        c if control_key(c).is_some() => {
+            let key = control_key(c).unwrap_or(c).to_owned();
             p.app_left(&arg(0)?.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
         }
         _ => return Err(format!(".{name}() is not a method I know")),
     }))
+}
+
+/// `.transpose(7)`: a note (a number, a note name or a `note` control) moved by semitones.
+fn transpose_value(v: &Value, by: f64) -> Value {
+    match v {
+        Value::Num(x) => Value::Num(x + by),
+        Value::Str(s) => note_number(s).map_or_else(|| v.clone(), |m| Value::Num(m + by)),
+        Value::Map(m) => match m.get("note").and_then(|n| match n {
+            Value::Num(x) => Some(*x),
+            Value::Str(s) => note_number(s),
+            _ => None,
+        }) {
+            Some(x) => v.union(&Value::control("note", Value::Num(x + by))),
+            None => v.clone(),
+        },
+        Value::Bool(_) => v.clone(),
+    }
+}
+
+/// `chord("Cm7").rootNotes(2)`: the root of a chord symbol in an octave.
+fn root_note(v: &Value, oct: i32) -> Value {
+    let (sym, wrap) = match v {
+        Value::Str(s) => (s.to_string(), false),
+        Value::Map(m) => match m.get("chord") {
+            Some(Value::Str(s)) => (s.to_string(), true),
+            _ => return v.clone(),
+        },
+        _ => return v.clone(),
+    };
+    let len = 1 + sym.chars().skip(1).take_while(|c| *c == 'b' || *c == '#').count().min(1);
+    let midi = note_number(&format!("{}{oct}", &sym[..len.min(sym.len())])).unwrap_or(0.0);
+    if wrap { Value::control("note", Value::Num(midi)) } else { Value::Num(midi) }
 }
 
 /// `.scale("C:minor")`: numbers are steps of the scale, notes are pulled to the nearest note of it; the hap remembers
@@ -827,8 +1102,8 @@ mod signal_tests {
         let q = run("ccn(\"74*4\").ccv(sine.segment(4))").unwrap().pattern;
         let vals: Vec<f64> = q.query_arc(Frac::ZERO, Frac::ONE).iter().filter_map(|h| h.value.get("ccv").and_then(Value::as_f64)).collect();
         assert_eq!(vals.len(), 4);
-        // the middle of the first quarter of a sine cycle: (sin(2pi * 1/8) + 1) / 2
-        assert!((vals[0] - (std::f64::consts::TAU / 8.0).sin().midpoint(1.0)).abs() < 1e-9);
+        // a step takes the value at its start: the first quarter of a sine cycle starts at 0.5
+        assert!((vals[0] - 0.5).abs() < 1e-9);
     }
 
     #[test]
@@ -837,6 +1112,6 @@ mod signal_tests {
         assert_eq!(p.query_arc(Frac::ZERO, Frac::ONE).len(), 2);
         let s = run("saw.range(10, 20).segment(2)").unwrap().pattern;
         let vals: Vec<f64> = s.query_arc(Frac::ZERO, Frac::ONE).iter().filter_map(|h| h.value.as_f64()).collect();
-        assert_eq!(vals, [12.5, 17.5]);
+        assert_eq!(vals, [10.0, 15.0]);
     }
 }

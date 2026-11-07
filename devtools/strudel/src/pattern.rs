@@ -70,11 +70,11 @@ impl Pattern {
     }
 
     /// A continuous value: a function of time, with no events of its own (`whole` is None). Asked over a span it
-    /// answers with the value in the middle of it; `segment` turns it into steps.
+    /// answers with the value at the start of it (as Strudel's signals do); `segment` turns it into steps.
     #[must_use]
     pub fn signal(f: impl Fn(Frac) -> f64 + Send + Sync + 'static) -> Pattern {
         Pattern::new(move |span| {
-            vec![Hap { whole: None, part: span, value: Value::Num(f(span.begin + (span.end - span.begin) / Frac::int(2))), locs: Vec::new(), scale: None }]
+            vec![Hap { whole: None, part: span, value: Value::Num(f(span.begin)), locs: Vec::new(), scale: None }]
         })
     }
 
@@ -275,6 +275,17 @@ impl Pattern {
         .split_queries()
     }
 
+    /// `f` of the pattern on the last of every `n` cycles.
+    #[must_use]
+    pub fn last_of(&self, n: i64, mut f: impl FnMut(Pattern) -> Pattern) -> Pattern {
+        if n <= 0 {
+            return self.clone();
+        }
+        let mut pats: Vec<Pattern> = (1..n).map(|_| self.clone()).collect();
+        pats.push(f(self.clone()));
+        Pattern::slowcat_prime(pats)
+    }
+
     /// The pattern as it is on every `n`th cycle (counting from the first), `f` of it on the others' complement.
     #[must_use]
     pub fn every(&self, n: i64, mut f: impl FnMut(Pattern) -> Pattern) -> Pattern {
@@ -322,6 +333,51 @@ impl Pattern {
                         let mut locs = lh.locs.clone();
                         locs.extend(rh.locs.iter().copied());
                         out.push(Hap { whole: lh.whole, part, value: f(&lh.value, &rh.value), locs, scale: lh.scale.clone().or_else(|| rh.scale.clone()) });
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Structure from `other`; each of its events takes the matching value of `self`, combined by `f` (Tidal's `|<`).
+    #[must_use]
+    pub fn app_right(&self, other: &Pattern, f: impl Fn(&Value, &Value) -> Value + Send + Sync + 'static) -> Pattern {
+        let (l, r) = (self.clone(), other.clone());
+        Pattern::new(move |span| {
+            let mut out = Vec::new();
+            for rh in r.query(span) {
+                for lh in l.query(rh.whole_or_part()) {
+                    if let Some(part) = rh.part.intersect(lh.part) {
+                        let mut locs = lh.locs.clone();
+                        locs.extend(rh.locs.iter().copied());
+                        out.push(Hap { whole: rh.whole, part, value: f(&lh.value, &rh.value), locs, scale: lh.scale.clone().or_else(|| rh.scale.clone()) });
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Structure from both: events where the two overlap (Tidal's `|+|`).
+    #[must_use]
+    pub fn app_both(&self, other: &Pattern, f: impl Fn(&Value, &Value) -> Value + Send + Sync + 'static) -> Pattern {
+        let (l, r) = (self.clone(), other.clone());
+        Pattern::new(move |span| {
+            let mut out = Vec::new();
+            for lh in l.query(span) {
+                for rh in r.query(span) {
+                    let whole = match (lh.whole, rh.whole) {
+                        (Some(a), Some(b)) => match a.intersect(b) {
+                            Some(w) => Some(w),
+                            None => continue,
+                        },
+                        _ => None,
+                    };
+                    if let Some(part) = lh.part.intersect(rh.part) {
+                        let mut locs = lh.locs.clone();
+                        locs.extend(rh.locs.iter().copied());
+                        out.push(Hap { whole, part, value: f(&lh.value, &rh.value), locs, scale: lh.scale.clone().or_else(|| rh.scale.clone()) });
                     }
                 }
             }

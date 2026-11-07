@@ -92,6 +92,12 @@ impl Scale {
     }
 }
 
+/// An interval written as text (`5P`, `3m`), or a plain number of semitones.
+#[must_use]
+pub fn interval_text(text: &str) -> Option<f64> {
+    text.parse().ok().or_else(|| interval_semitones(text).map(f64::from))
+}
+
 /// Semitones of an interval such as `3m`, `9M`, `5d`, `13A`, `8P`.
 fn interval_semitones(text: &str) -> Option<i32> {
     let quality = text.chars().last()?;
@@ -149,6 +155,45 @@ pub fn voicing(symbol: &str, dict: Option<&str>, anchor: Option<&str>, mode: Opt
     let voicing = &voicings[best];
     let anchor_midi = anchor - diffs[best];
     Some(voicing.iter().map(|v| f64::from(anchor_midi - target(voicing) + v)).collect())
+}
+
+/// The voicings of a chord symbol a dictionary has, each placed in a range (low, high MIDI) wherever its bottom note
+/// can start: chord-voicings' `voicingsInRange`, as the older `.voicings()` uses it.
+#[must_use]
+pub fn voicings_in_range(symbol: &str, dict: &str, low: i32, high: i32) -> Vec<Vec<i32>> {
+    let Some(table) = DICTS.iter().find(|d| d.name == dict) else { return Vec::new() };
+    let root_len = 1 + symbol.chars().skip(1).take_while(|c| *c == 'b' || *c == '#').count();
+    let (root, rest) = symbol.split_at(root_len.min(symbol.len()));
+    let kind = rest.split('/').next().unwrap_or("");
+    let Some((pc, _)) = pitch_class(root) else { return Vec::new() };
+    let Some((_, entries)) = table.voicings.iter().find(|(s, _)| *s == kind) else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in *entries {
+        let Some(semis) = entry.split(' ').map(|i| i.parse().ok().or_else(|| interval_semitones(i))).collect::<Option<Vec<i32>>>() else { continue };
+        let first = semis[0];
+        let relative: Vec<i32> = semis.iter().map(|s| s - first).collect();
+        let bottom = (pc + first).rem_euclid(12);
+        for start in low..=high {
+            if start.rem_euclid(12) == bottom && start + relative[relative.len() - 1] <= high {
+                out.push(relative.iter().map(|r| start + r).collect());
+            }
+        }
+    }
+    out
+}
+
+/// The voicing whose top note is nearest the last one's (the first when there is no last).
+#[must_use]
+pub fn nearest_top(voicings: Vec<Vec<i32>>, last_top: Option<i32>) -> Option<Vec<i32>> {
+    let Some(last) = last_top else { return voicings.into_iter().next() };
+    let mut best: Option<Vec<i32>> = None;
+    for v in voicings {
+        let better = best.as_ref().is_none_or(|b| (last - v[v.len() - 1]).abs() < (last - b[b.len() - 1]).abs());
+        if better {
+            best = Some(v);
+        }
+    }
+    best
 }
 
 #[cfg(test)]
