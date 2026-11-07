@@ -33,12 +33,14 @@ pub struct Shared {
     /// The instruments the running program names; the player routes them when this changes.
     pub instruments: Vec<crate::rig::Instrument>,
     pub generation: u64,
+    /// Ask the player to silence everything now (the screen's stop, and leaving).
+    pub panic: bool,
 }
 
 impl Shared {
     #[must_use]
     pub fn new() -> Shared {
-        Shared { pattern: Pattern::silence(), cps: 0.5, playing: false, lit: Vec::new(), error: None, quit: false, instruments: Vec::new(), generation: 0 }
+        Shared { pattern: Pattern::silence(), cps: 0.5, playing: false, lit: Vec::new(), error: None, quit: false, instruments: Vec::new(), generation: 0, panic: false }
     }
 }
 
@@ -53,8 +55,9 @@ impl Default for Shared {
 pub fn note_of(v: &Value) -> Option<(u8, u8, u8)> {
     let (sound, note, n, gain, chan) = match v {
         Value::Map(_) => (v.get("s"), v.get("note"), v.get("n"), v.get("gain").or_else(|| v.get("velocity")).or_else(|| v.get("vel")), v.get("midichan").or_else(|| v.get("chan"))),
-        Value::Num(_) => (None, Some(v), None, None, None),
-        _ => return None,
+        // a bare number or note name (`"e5 g5"`, `seq("c3")`) is a note, as it is where Strudel's own player gets it
+        Value::Num(_) | Value::Str(_) => (None, Some(v), None, None, None),
+        Value::Bool(_) => return None,
     };
     let as_num = |x: &Value| match x {
         Value::Num(n) => Some(*n),
@@ -92,9 +95,13 @@ pub fn run(shared: &Arc<Mutex<Shared>>, out: &Out) {
             Err(_) => return,
         };
         if quit {
+            let _ = out.panic();
             return;
         }
         routes(shared, out, &mut routed_generation);
+        if shared.lock().is_ok_and(|mut s| std::mem::take(&mut s.panic)) {
+            let _ = out.panic();
+        }
         let now = Instant::now();
         if (new_cps - cps).abs() > f64::EPSILON {
             c0 += now.duration_since(t0).as_secs_f64() * cps;
@@ -198,6 +205,13 @@ mod tests {
     fn v(src: &str) -> Value {
         let p = crate::lang::run(src).unwrap();
         p.pattern.query_arc(Frac::ZERO, Frac::ONE).remove(0).value
+    }
+
+    #[test]
+    fn a_bare_note_name_is_a_note() {
+        assert_eq!(note_of(&Value::Str("e5".into())), Some((0, 76, 100)));
+        assert_eq!(note_of(&Value::Num(60.0)), Some((0, 60, 100)));
+        assert_eq!(note_of(&Value::Str("bd".into())), None);
     }
 
     #[test]

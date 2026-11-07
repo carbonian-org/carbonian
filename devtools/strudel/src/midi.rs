@@ -158,6 +158,38 @@ impl Out {
         Ok(())
     }
 
+    /// A panic: every sound off, now, on every channel of every port we have (all sound off, all notes off, and the
+    /// sustain pedal up). The notes still waiting in the queue for their own note-off would be lost when this program ends,
+    /// and a synth that never hears the off keeps the voice: the voices pile up from one program to the next.
+    ///
+    /// # Errors
+    /// ALSA's.
+    pub fn panic(&self) -> Result<(), String> {
+        let mut ports = vec![self.port, self.drums];
+        if let Ok(r) = self.routes.lock() {
+            ports.extend(r.values().copied());
+        }
+        for port in ports {
+            for channel in 0..16u8 {
+                for (controller, value) in [(120u32, 0), (123, 0), (64, 0)] {
+                    let data = EvCtrl { channel, param: controller, value };
+                    let mut ev = Event::new(EventType::Controller, &data);
+                    ev.set_source(port);
+                    ev.set_subs();
+                    ev.set_direct();
+                    self.seq.event_output(&mut ev).map_err(|e| format!("ALSA sequencer: {e}"))?;
+                }
+            }
+        }
+        if let Ok(mut last) = self.last_cc.lock() {
+            last.clear();
+        }
+        self.flush()?;
+        // the events go out of this process on their own: give them the moment they need before it can end
+        std::thread::sleep(Duration::from_millis(80));
+        Ok(())
+    }
+
     /// Sends what was queued.
     ///
     /// # Errors

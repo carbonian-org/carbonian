@@ -360,6 +360,9 @@ impl App {
                     s.playing
                 });
                 if let Some(p) = playing {
+                    if !p && let Ok(mut s) = self.shared.lock() {
+                        s.panic = true;
+                    }
                     self.say(if p { "running" } else { "stopped" }, false);
                 }
             }
