@@ -96,7 +96,6 @@ pub fn scope_lines(samples: &[i16], width: usize, height: usize) -> Vec<String> 
             }
         }
     }
-    const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
     (0..height)
         .map(|r| {
             (0..width)
@@ -125,6 +124,9 @@ pub struct Scope {
 }
 
 const KEEP: usize = 8000;
+
+/// The braille dots of a cell, by row and column.
+const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
 
 impl Scope {
     /// Starts the recording; None without pw-record.

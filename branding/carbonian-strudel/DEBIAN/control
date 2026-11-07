@@ -1,9 +1,9 @@
 Package: carbonian-strudel
-Version: 13.0+carbonian2
+Version: 13.0+carbonian3
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: libasound2t64
-Recommends: tmux, wl-clipboard
+Recommends: tmux, wl-clipboard, pipewire-bin
 Section: sound
 Priority: optional
 Description: live coding patterns in the terminal, played as MIDI
