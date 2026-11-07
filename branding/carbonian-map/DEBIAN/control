@@ -1,0 +1,15 @@
+Package: carbonian-map
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Section: utils
+Priority: optional
+Depends: python3
+Recommends: foot
+Description: an offline map in the terminal, that other programs can draw on
+ carbonian-map draws a map of the world, with São Paulo and the Cursino neighbourhood in detail, in
+ Braille characters in any terminal (the palette's own sixteen colours) or as a sixel image in the
+ palette's real colours. One Python 3 file with no dependencies, it never touches the network (the data is
+ Natural Earth, public domain, and OpenStreetMap, ODbL). Pins, routes, circles, GeoJSON and labels
+ can be drawn on the running map through a unix socket: carbonian-map pin home -23.55 -46.63 Home.
+ Settings: /etc/carbonian/map.conf and ~/.config/carbonian/map.conf (map.conf(5)).

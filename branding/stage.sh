@@ -15,6 +15,16 @@ rm -rf "$root/src"
 find "$root" -name __pycache__ -type d -prune -exec rm -rf {} +
 case $P in
   carbonian-theme) python3 "$D/palette/gen.py" --theme-root "$root" >/dev/null ;;
+  # the map lives in map/ (one source for the program, its data and its manual pages): the package is only its control file
+  carbonian-map)
+    M=$(dirname "$D")/map
+    install -D -m755 "$M/carbonian-map" "$root/usr/bin/carbonian-map"
+    mkdir -p "$root/usr/share/carbonian/map" "$root/etc/carbonian" "$root/usr/share/man/man1" "$root/usr/share/man/man5"
+    cp "$M"/data/* "$root/usr/share/carbonian/map/"
+    cp "$M/etc/carbonian/map.conf" "$root/etc/carbonian/map.conf"
+    gzip -9n -c "$M/man/carbonian-map.1" > "$root/usr/share/man/man1/carbonian-map.1.gz"
+    gzip -9n -c "$M/man/map.conf.5" > "$root/usr/share/man/man5/map.conf.5.gz"
+    ;;
 esac
 # a package with a file "android" carries an Android app: its APK is built into the tree (apk-build.sh; the marker itself stays out)
 if [ -f "$D/$P/android" ]; then

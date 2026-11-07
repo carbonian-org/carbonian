@@ -13,6 +13,9 @@ It is one Python 3 file with no dependencies (it runs on the Pi 2), it never tou
 can be **drawn on by other programs**: pins, routes, circles, GeoJSON, labels, moving and zooming the
 view, through a unix socket.
 
+Installed by the package `carbonian-map` (branding/carbonian-map: only its control file; branding/stage.sh takes the program, its data and
+its manual pages from `map/`).
+
 Source: `map/` in the carbonian repository (`map/carbonian-map`, `map/data/`, `map/etc/carbonian/map.conf`,
 tests in `map/test_carbonian_map.py`).
 
