@@ -455,6 +455,8 @@ pub fn run(src: &str) -> Result<Program, String> {
     Ok(Program { pattern, cps, instruments, claps })
 }
 
+mod ext;
+
 type Env = HashMap<String, Obj>;
 
 /// Methods that can stand alone as a function of a pattern: `.every(2, early(1/8))`, `.apply(rev)`.
@@ -509,6 +511,7 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
         Expr::Ident(name) => match env.get(name) {
             Some(o) => Ok(o.clone()),
             None if name == "silence" => Ok(Obj::Pat(Pattern::silence())),
+            None if name == "true" || name == "false" => Ok(Obj::Pat(Pattern::pure(Value::Bool(name == "true"), Vec::new()))),
             None if PARTIALS.contains(&name.as_str()) => Ok(Obj::Partial(vec![(name.clone(), Vec::new())])),
             None if note_number(name).is_some() && name.len() <= 4 && name.chars().last().is_some_and(|c| c.is_ascii_digit()) => Ok(Obj::Str(name.clone(), 0)),
             None if name == "rand" => Ok(Obj::Pat(random::rand())),
@@ -592,7 +595,10 @@ fn call(name: &str, args: &[Obj]) -> Result<Obj, String> {
             let key = control_key(c).unwrap_or(c).to_owned();
             move |v| Value::control(&key, v.clone())
         }),
-        _ => return Err(format!("{name}() is not a function I know")),
+        _ => match ext::call(name, args) {
+            Some(r) => r?,
+            None => return Err(format!("{name}() is not a function I know")),
+        },
     }))
 }
 
@@ -879,7 +885,7 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
             let Obj::Str(d, _) = arg(0)?.clone() else { return Err(".dict(\"lefthand\"): a name".into()) };
             move |v| v.union(&Value::control("dict", Value::Str(d.clone().into())))
         }),
-        "tune" | "csound" | "speak" | "chop" | "loopAt" | "hush" | "chunk" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
+        "tune" | "csound" | "speak" | "chop" | "loopAt" | "hush" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
         | "fscope" | "markcss" => p,
         "anchor" | "mode" => {
             let key = name.to_owned();
@@ -906,7 +912,10 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
             let key = control_key(c).unwrap_or(c).to_owned();
             p.app_left(&arg(0)?.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
         }
-        _ => return Err(format!(".{name}() is not a method I know")),
+        _ => match ext::method(&p, name, args) {
+            Some(r) => r?,
+            None => return Err(format!(".{name}() is not a method I know")),
+        },
     }))
 }
 

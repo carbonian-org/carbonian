@@ -7,6 +7,7 @@ mod frac;
 mod lang;
 mod maps;
 mod midi;
+mod ops;
 mod mini;
 mod pattern;
 mod play;
