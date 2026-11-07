@@ -223,6 +223,39 @@ pub fn control_params(kind: &str, control: &str, value: &Value, key: Option<i16>
     } else {
         return Vec::new();
     };
+    // ObsSynth One's modulation: `mod1("lfo1:pos:0.4")` is a route (a source, a destination, an amount from -1 to 1) and
+    // `lfo1("2:tri")` an LFO (its rate in Hz and its shape); a number alone is the amount, or the rate
+    if std::ptr::eq(table, ONE)
+        && let Some(n) = control.strip_prefix("mod").or_else(|| control.strip_prefix("lfo")).and_then(|d| d.parse::<usize>().ok())
+        && (1..=4).contains(&n)
+    {
+        let text = match value {
+            Value::Str(s) => s.to_string(),
+            other => other.as_f64().map(|x| format!("{x}")).unwrap_or_default(),
+        };
+        let parts: Vec<&str> = text.split(':').collect();
+        let (p, num) = (control.starts_with("mod"), |s: &str| s.parse::<f64>().ok());
+        let mut out = Vec::new();
+        if p {
+            if let [amount] = parts.as_slice() && let Some(a) = num(amount) {
+                out.push(Action::Param(format!("MOD{n}_AMT"), ((a + 1.0) / 2.0).clamp(0.0, 1.0)));
+            } else if let [src, dst, rest @ ..] = parts.as_slice() {
+                out.push(Action::Word(format!("MOD{n}_SRC"), (*src).to_owned()));
+                out.push(Action::Word(format!("MOD{n}_DST"), (*dst).to_owned()));
+                if let Some(a) = rest.first().and_then(|a| num(a)) {
+                    out.push(Action::Param(format!("MOD{n}_AMT"), ((a + 1.0) / 2.0).clamp(0.0, 1.0)));
+                }
+            }
+        } else if n <= 2 {
+            if let Some(rate) = parts.first().and_then(|r| num(r)) {
+                out.push(Action::Param(format!("LFO{n}_RATE"), norm(Scale::Log(0.01, 20.0), rate)));
+            }
+            if let Some(wave) = parts.get(1) {
+                out.push(Action::Word(format!("LFO{n}_WAVE"), (*wave).to_owned()));
+            }
+        }
+        return out;
+    }
     let Some(row) = table.iter().find(|r| r.control == control) else { return Vec::new() };
     // a control that is only a word for the plugin (`preset("Pluck")`, `preset(3)`)
     if row.params.is_empty() {
@@ -335,6 +368,15 @@ mod tests {
         assert_eq!(p.iter().map(|x| match x { Action::Param(n, _) => n.as_str(), Action::Word(n, _) | Action::Real(n, _) => n.as_str() }).collect::<Vec<_>>(), ["OP1_A", "OP2_A", "OP3_A", "OP4_A", "OP5_A"]);
         assert_eq!(control_params("obssynthct1", "cutoff", &num(300.0), None), vec![Action::Real("CUTOFF".to_owned(), 300.0)]);
         assert_eq!(first_norm(&control_params("obssynthct1", "s", &Value::Str("square".into()), None)), 2.0 / 3.0);
+    }
+
+    #[test]
+    fn one_routes_and_lfos() {
+        let words = |a: Vec<Action>| a.into_iter().map(|x| match x { Action::Word(n, w) => format!("{n}={w}"), Action::Param(n, v) => format!("{n}~{v:.2}"), Action::Real(n, v) => format!("{n}#{v}") }).collect::<Vec<_>>();
+        assert_eq!(words(control_params("obssynthone", "mod2", &Value::Str("lfo1:pos:0.5".into()), None)), ["MOD2_SRC=lfo1", "MOD2_DST=pos", "MOD2_AMT~0.75"]);
+        assert_eq!(words(control_params("obssynthone", "mod1", &num(-1.0), None)), ["MOD1_AMT~0.00"]);
+        assert_eq!(words(control_params("obssynthone", "lfo1", &Value::Str("2:tri".into()), None)), ["LFO1_RATE~0.70", "LFO1_WAVE=tri"]);
+        assert!(control_params("obssynthone", "lfo3", &num(2.0), None).is_empty());
     }
 
     #[test]
