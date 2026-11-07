@@ -31,7 +31,8 @@ Two things of ours:
     use("lead", "obssynthct1", "Harmonic Scan Lead")    starts the instrument with that preset if it is not running
     pattern.to("lead")                                  sends a pattern to it
 
-Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
+Each instrument starts in a tmux window of its own, named `nickname:Instrument` (`keys:ObsSynth4D`), so the shell docks
+it there and not in the editor's pane. Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
 one goes). `ccn(74).ccv(sine.segment(32))` sends controller changes (only when the 7-bit value changes).
 
 ## What is not here

@@ -71,7 +71,7 @@ fn tmux(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// The program in a new tmux window (named for the instrument, not selected), when there is a tmux to ask; its window id.
+/// The program in a new tmux window (named `nickname:Instrument`, as in `keys:ObsSynth4D`, and not selected), when there is a tmux to ask; its window id.
 fn start_in_window(name: &str, bin: &std::path::Path, args: &[String]) -> Option<String> {
     let mut a: Vec<String> = ["new-window", "-d", "-P", "-F", "#{window_id}", "-n", name].map(str::to_owned).to_vec();
     // the new pane gets the server's environment, not ours: the display and the runtime directory go along
@@ -158,7 +158,7 @@ pub fn launch(list: &[Instrument]) -> Result<Vec<String>, String> {
         let bin = find_binary(kind.app).ok_or_else(|| format!("{} is not in the PATH (or in $CARBONIAN_SYNTH_DIR)", kind.app))?;
         let args: Vec<String> = inst.preset.iter().flat_map(|p| [kind.preset_flag.to_owned(), p.clone()]).collect();
         // in a tmux window of its own when there is a tmux (the shell docks the window there); else as a child
-        let handle = if let Some(id) = start_in_window(kind.client, &bin, &args) {
+        let handle = if let Some(id) = start_in_window(&format!("{}:{}", inst.name, kind.client), &bin, &args) {
             Handle::Window(id)
         } else {
             let mut cmd = Command::new(&bin);
