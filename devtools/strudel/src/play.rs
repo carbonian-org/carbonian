@@ -180,6 +180,19 @@ fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String
         Some(Value::Str(s)) => Some(s.to_string()),
         _ => None,
     };
+    // a plugin of this program takes the event's controls as parameters, just before the note
+    if let Some(engine) = to.as_deref().and_then(crate::clap::engine)
+        && let Value::Map(m) = &h.value
+    {
+        for (control, v) in m.iter() {
+            let Some(x) = v.as_f64() else { continue };
+            for (name, value) in crate::clap::control_params(&engine.kind, control, x) {
+                if let Some(p) = engine.param(&name) {
+                    engine.send(at, crate::clap::Ev::Param { id: p.id, value: p.min + value * (p.max - p.min) });
+                }
+            }
+        }
+    }
     out.note(at, len, channel, key, velocity, to.as_deref())
 }
 

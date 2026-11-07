@@ -29,6 +29,8 @@ struct Winsize {
 }
 
 unsafe extern "C" {
+    fn dup(fd: c_int) -> c_int;
+    fn dup2(old: c_int, new: c_int) -> c_int;
     fn tcgetattr(fd: c_int, t: *mut Termios) -> c_int;
     fn tcsetattr(fd: c_int, action: c_int, t: *const Termios) -> c_int;
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
@@ -91,6 +93,28 @@ impl Drop for RawMode {
         // SAFETY: saved is the termios tcgetattr filled in; tcsetattr only reads it.
         unsafe { tcsetattr(self.fd, TCSANOW, &raw const self.saved) };
     }
+}
+
+/// Takes the screen away from the standard output: a duplicate of it is returned (the editor draws there), and the standard
+/// output and error go to /dev/null, so what a plugin prints while it loads (they are chatty) does not land on the screen.
+///
+/// # Errors
+/// When a descriptor cannot be duplicated.
+pub fn take_screen() -> io::Result<std::fs::File> {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: dup of the standard output, a descriptor of this process; the new one is made a File that closes it
+    let screen = unsafe { dup(1) };
+    if screen < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let null = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
+    // SAFETY: both are valid descriptors; dup2 makes 1 and 2 point where /dev/null does
+    unsafe {
+        dup2(std::os::fd::AsRawFd::as_raw_fd(&null), 1);
+        dup2(std::os::fd::AsRawFd::as_raw_fd(&null), 2);
+    }
+    // SAFETY: `screen` was just made by dup and nothing else owns it
+    Ok(unsafe { std::fs::File::from_raw_fd(screen) })
 }
 
 /// The terminal's size in cells (columns, rows).

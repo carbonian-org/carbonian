@@ -379,6 +379,8 @@ pub struct Program {
     pub cps: Option<f64>,
     /// The instruments the program asked for with `use(...)`.
     pub instruments: Vec<Instrument>,
+    /// The plugins it asked for with `clap(...)`, played inside this program.
+    pub claps: Vec<crate::clap::Spec>,
 }
 
 
@@ -392,6 +394,7 @@ pub fn run(src: &str) -> Result<Program, String> {
     let mut cps = None;
     let mut env = Env::new();
     let mut instruments = Vec::new();
+    let mut claps = Vec::new();
     let mut labelled = Vec::new();
     let mut last_plain = None;
     for s in &stmts {
@@ -407,6 +410,18 @@ pub fn run(src: &str) -> Result<Program, String> {
         if let Expr::Call(name, _) = &s.expr
             && ["samples", "useRNG", "loadCsound", "loadOrc", "backgroundImage", "csound", "setVoicingRange", "hush", "resetVoicings", "setDefaultVoicings", "registerVoicings", "addVoicings", "aliasBank", "soundAlias"].contains(&name.as_str())
         {
+            continue;
+        }
+        // `clap("keys", "obssynth4d", "Lush Poly Pad")`: a plugin played inside this program, not a pattern
+        if let Expr::Call(name, args) = &s.expr
+            && name == "clap"
+        {
+            let text = |i: usize| match args.get(i) {
+                Some(Expr::Str(t, _)) => Some(t.clone()),
+                _ => None,
+            };
+            let (Some(n), Some(plugin)) = (text(0), text(1)) else { return Err("clap(\"name\", \"plugin\", \"preset\"): a name and a plugin are needed".into()) };
+            claps.push(crate::clap::Spec { name: n, plugin, preset: text(2) });
             continue;
         }
         // `use("lead", "obssynthct1", "Harmonic Scan Lead")`: an instrument, not a pattern
@@ -437,7 +452,7 @@ pub fn run(src: &str) -> Result<Program, String> {
         }
     }
     let pattern = if labelled.is_empty() { last_plain.unwrap_or_else(Pattern::silence) } else { Pattern::stack(labelled) };
-    Ok(Program { pattern, cps, instruments })
+    Ok(Program { pattern, cps, instruments, claps })
 }
 
 type Env = HashMap<String, Obj>;
@@ -1118,6 +1133,15 @@ mod tests {
     #[test]
     fn to_names_the_instrument() {
         assert_eq!(out("s(\"bd\").to(\"drums\")", 1), ["0-1 {\"s\":\"bd\",\"to\":\"drums\"}"]);
+    }
+
+    #[test]
+    fn clap_names_a_plugin_played_inside() {
+        let p = run("clap(\"keys\", \"obssynth4d\", \"Warm Strings\")\nclap(\"d\", \"obsdrums\")\n$: s(\"bd\").to(\"d\")").unwrap();
+        assert_eq!(p.claps.len(), 2);
+        assert_eq!((p.claps[0].name.as_str(), p.claps[0].plugin.as_str(), p.claps[0].preset.as_deref()), ("keys", "obssynth4d", Some("Warm Strings")));
+        assert_eq!(p.claps[1].preset, None);
+        assert_eq!(p.instruments, Vec::new());
     }
 
     #[test]

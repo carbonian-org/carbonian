@@ -118,6 +118,11 @@ impl Out {
     /// # Errors
     /// ALSA's.
     pub fn note(&self, at: Instant, len: Duration, channel: u8, note: u8, velocity: u8, to: Option<&str>) -> Result<(), String> {
+        if let Some(engine) = to.and_then(crate::clap::engine) {
+            engine.send(at, crate::clap::Ev::NoteOn { key: i16::from(note), channel: i16::from(channel), velocity: f64::from(velocity) / 127.0 });
+            engine.send(at + len, crate::clap::Ev::NoteOff { key: i16::from(note), channel: i16::from(channel) });
+            return Ok(());
+        }
         let routed = to.and_then(|n| self.routes.lock().ok().and_then(|r| r.get(n).copied()));
         let port = routed.unwrap_or(if channel == 9 { self.drums } else { self.port });
         let on = EvNote { channel, note, velocity, off_velocity: 0, duration: 0 };
@@ -132,6 +137,10 @@ impl Out {
     /// # Errors
     /// ALSA's.
     pub fn cc(&self, at: Instant, channel: u8, controller: u8, value: u8, to: Option<&str>) -> Result<(), String> {
+        if let Some(engine) = to.and_then(crate::clap::engine) {
+            engine.send(at, crate::clap::Ev::Midi([0xB0 | (channel & 15), controller, value]));
+            return Ok(());
+        }
         let routed = to.and_then(|n| self.routes.lock().ok().and_then(|r| r.get(n).copied()));
         let port = routed.unwrap_or(self.port);
         if let Ok(mut last) = self.last_cc.lock() {
@@ -165,6 +174,7 @@ impl Out {
     /// # Errors
     /// ALSA's.
     pub fn panic(&self) -> Result<(), String> {
+        crate::clap::all_off();
         let mut ports = vec![self.port, self.drums];
         if let Ok(r) = self.routes.lock() {
             ports.extend(r.values().copied());

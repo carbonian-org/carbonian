@@ -39,7 +39,12 @@ Two things of ours:
     pattern.to("lead")                                  sends a pattern to it
 
 Each instrument starts in a tmux window of its own, named `nickname:Instrument` (`keys:ObsSynth4D`), so the shell docks
-it there and not in the editor's pane. Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
+it there and not in the editor's pane. Plugins can also play inside the program: `clap("keys", "obssynth4d", "Warm Strings")` loads a CLAP plugin (the Obs instruments are
+ones) into it and plays its sound through ALSA, with the notes placed by their exact time; `.to("keys")` sends to it, the pattern's `cutoff`,
+`resonance`, `pan` and `delay` become the plugin's parameters, and changing the preset in the line changes the one that is playing. `use`
+keeps working for an instrument that is a program of its own. Plugins are looked for in `$CARBONIAN_CLAP_DIR`, `~/.clap`, `/usr/lib/clap`.
+
+Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
 one goes). `ccn(74).ccv(sine.segment(32))` sends controller changes (only when the 7-bit value changes).
 
 ## What is not here

@@ -113,7 +113,18 @@ $: note("c3 e3 g3").to("keys")
 running, and \fB.to(\fInickname\fR)\fR sends a pattern to it. Each instrument starts in a tmux window of its own, named \fInickname\fR:\fIInstrument\fR (\fBkeys:ObsSynth4D\fR), so that the
 shell docks its window there and not in the pane of the editor. Without tmux it is started as a child. Changing the preset and running again replaces the instrument; one that was
 already running is kept as it is (a preset cannot be changed from outside). The instruments this program started are closed when it ends.
+.PP
+.B Plugins inside the program.
+\fBclap\fR(\fInickname\fR, \fIplugin\fR, \fIpreset\fR) loads a CLAP plugin (\fBobssynth4d\fR, \fBobsdrums\fR, \fBobssynthct1\fR, any other \fB.clap\fR by its file name, or a path) into this
+program and plays it: its sound goes to the sound card through ALSA (PipeWire's \fBdefault\fR), its notes come with the exact time they are due, and no other program is started.
+\fB.to(\fInickname\fR)\fB\fR sends a pattern to it, as with \fBuse\fR. The preset is chosen by name (case aside, or a part of it) or by number from 1; changing it and running again
+changes the preset of the plugin that is playing, with no restart. A plugin is looked for in \fB$CARBONIAN_CLAP_DIR\fR, \fB~/.clap\fR, \fB/usr/lib/clap\fR and \fB/usr/local/lib/clap\fR.
+The controls of a pattern become the plugin's parameters just before each note: for ObsSynth4D, \fBcutoff\fR (in Hz), \fBresonance\fR, \fBpan\fR, \fBdelay\fR and \fBdelayfeedback\fR.
+\fBuse\fR is for an instrument that is a program of its own (a window of its own, a MIDI port); \fBclap\fR for the engine inside. Both can be in one program.
 .SH ENVIRONMENT
+.TP
+.B CARBONIAN_CLAP_DIR
+A folder to look for CLAP plugins in, before the usual ones.
 .TP
 .B CARBONIAN_SYNTH_DIR
 A folder to look for the instruments in, after the PATH.

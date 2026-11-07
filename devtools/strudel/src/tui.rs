@@ -275,10 +275,12 @@ pub fn run(opts: Options) -> Result<(), String> {
         }
     }
     let raw = sys::raw_mode(0).map_err(|e| format!("not a terminal: {e}"))?;
-    let mut stdout = io::stdout();
+    // the screen is kept apart: whatever a loaded plugin prints goes nowhere
+    let mut stdout = sys::take_screen().map_err(|e| format!("screen: {e}"))?;
+    let screen_fd = std::os::fd::AsRawFd::as_raw_fd(&stdout);
     // the alternate screen, and the keyboard protocol that tells Ctrl+Enter from Enter (ignored where unknown)
     let _ = stdout.write_all(b"\x1b[?1049h\x1b[>1u\x1b[?2004h");
-    let _screen = Leave;
+    let _screen = Leave(stdout.try_clone().map_err(|e| e.to_string())?);
     let (tx, rx) = mpsc::channel();
     let mut app = App { ed: Editor::new(&text), shared, file, dest, message, is_error, top: 0, left: 0, quit_armed: false, clip: String::new(), roll: false, scope: None, tx: tx.clone(), busy: false };
     std::thread::spawn(move || {
@@ -308,7 +310,7 @@ pub fn run(opts: Options) -> Result<(), String> {
     let mut size = (0, 0);
     let mut dirty = true;
     loop {
-        let now = sys::term_size(1).unwrap_or((80, 24));
+        let now = sys::term_size(screen_fd).unwrap_or((80, 24));
         if now != size {
             size = now;
             dirty = true;
@@ -352,11 +354,11 @@ pub fn run(opts: Options) -> Result<(), String> {
 }
 
 /// Leaves the alternate screen (and shows the cursor) when dropped, early return or not.
-struct Leave;
+struct Leave(std::fs::File);
 
 impl Drop for Leave {
     fn drop(&mut self) {
-        let mut out = io::stdout();
+        let out = &mut self.0;
         let _ = out.write_all(b"\x1b[?2004l\x1b[<u\x1b[?25h\x1b[?1049l");
         let _ = out.flush();
     }
@@ -382,7 +384,7 @@ impl App {
                 return;
             }
         };
-        if program.instruments.is_empty() {
+        if program.instruments.is_empty() && program.claps.is_empty() {
             self.ready(Ok((program, Vec::new())));
             return;
         }
@@ -390,7 +392,10 @@ impl App {
         self.say("starting the instruments…", false);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let r = crate::rig::launch(&program.instruments).map(|said| (program, said));
+            let r = crate::rig::launch(&program.instruments).and_then(|mut said| {
+                said.extend(crate::clap::launch(&program.claps)?);
+                Ok((program, said))
+            });
             let _ = tx.send(Ev::Ready(Box::new(r)));
         });
     }

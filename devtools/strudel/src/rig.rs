@@ -111,6 +111,7 @@ fn alive(s: &mut Spawned) -> bool {
 
 /// Closes what this program started (the instruments it opened for a program are not left behind).
 pub fn shutdown() {
+    crate::clap::shutdown();
     if let Ok(mut all) = SPAWNED.lock() {
         for s in all.iter_mut() {
             stop(s);

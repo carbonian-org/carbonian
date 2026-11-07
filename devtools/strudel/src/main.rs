@@ -1,5 +1,6 @@
 //! carbonian-strudel: live coding patterns in the terminal (docs/strudel.md).
 
+mod clap;
 mod controls;
 mod editor;
 mod frac;
@@ -92,7 +93,8 @@ fn play_cmd(args: &[String]) -> Result<(), String> {
         }
     }
     let prog = lang::run(&src.ok_or("usage: carbonian-strudel play 'PROGRAM' [--to PORT] [--drums PORT] [--secs N]")?)?;
-    let told = rig::launch(&prog.instruments)?;
+    let mut told = rig::launch(&prog.instruments)?;
+    told.extend(clap::launch(&prog.claps)?);
     for t in told {
         eprintln!("carbonian-strudel: {t}");
     }
@@ -118,11 +120,32 @@ fn play_cmd(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `clap KIND [--secs N]`: loads a CLAP plugin (`obssynth4d`, `obsdrums`, `obssynthct1`, or a path), lists its parameters and plays a chord
+/// on it: the first test of the host.
+fn clap_cmd(args: &[String]) -> Result<(), String> {
+    let kind = args.first().ok_or("usage: carbonian-strudel clap KIND [--secs N]")?;
+    let secs: f64 = args.iter().position(|a| a == "--secs").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(4.0);
+    let eng = clap::start("test", kind)?;
+    for p in &eng.params {
+        println!("{:>5}  {:<28} {:<14} {} .. {} (default {})", p.id, p.name, p.module, p.min, p.max, p.default);
+    }
+    let now = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    for (i, key) in [48i16, 55, 60, 64].into_iter().enumerate() {
+        let at = now + std::time::Duration::from_millis(250 * i as u64);
+        eng.send(at, clap::Ev::NoteOn { key, channel: 0, velocity: 0.8 });
+        eng.send(at + std::time::Duration::from_millis(2000), clap::Ev::NoteOff { key, channel: 0 });
+    }
+    std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+    clap::shutdown();
+    Ok(())
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("play") => play_cmd(&args[1..]),
         Some("query") => query(&args[1..]),
+        Some("clap") => clap_cmd(&args[1..]),
         _ => edit(&args),
     };
     match r {
