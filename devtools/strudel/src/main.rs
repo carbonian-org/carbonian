@@ -129,9 +129,9 @@ fn play_cmd(args: &[String]) -> Result<(), String> {
 /// `clap KIND [--secs N]`: loads a CLAP plugin (`obssynth4d`, `obsdrums`, `obssynthct1`, or a path), lists its parameters and plays a chord
 /// on it: the first test of the host.
 fn clap_cmd(args: &[String]) -> Result<(), String> {
-    let kind = args.first().ok_or("usage: carbonian-strudel clap KIND [--secs N]")?;
+    let kind = args.first().ok_or("usage: carbonian-strudel clap KIND [--secs N] [--gui]")?;
     let secs: f64 = args.iter().position(|a| a == "--secs").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(4.0);
-    let eng = clap::start("test", kind)?;
+    let eng = clap::start_with("test", kind, args.iter().any(|a| a == "--gui"))?;
     for p in &eng.params {
         println!("{:>5}  {:<28} {:<14} {} .. {} (default {}, now {:.4})  [{}]", p.id, p.name, p.module, p.min, p.max, p.default, p.value, p.samples.join(" | "));
         if !p.choices.is_empty() {

@@ -10,6 +10,7 @@ use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_midi, clap_event_midi_sysex,
     clap_event_note, clap_event_param_value, clap_input_events, clap_output_events,
 };
+use clap_sys::ext::gui::{CLAP_EXT_GUI, CLAP_WINDOW_API_WAYLAND, clap_plugin_gui};
 use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_param_info, clap_plugin_params};
 use clap_sys::string_sizes::CLAP_NAME_SIZE;
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
@@ -561,6 +562,39 @@ fn close(loaded: &Loaded) {
 /// # Errors
 /// The plugin not found, not a CLAP plugin, or the sound card refused.
 pub fn start(nick: &str, kind: &str) -> Result<Arc<Engine>, String> {
+    // STRUDEL_GUI=1: the editors open too (for trying them out)
+    start_with(nick, kind, std::env::var_os("STRUDEL_GUI").is_some())
+}
+
+/// The plugin's editor, floating, if it has one (the Obs plugins run their panel as a program of its own).
+fn open_editor(plugin: *const clap_plugin) -> Result<(), String> {
+    // SAFETY: the plugin was made and started by `load`; the calls are made on this one thread, before the run loop takes it over
+    unsafe {
+        let p = &*plugin;
+        let gui = p.get_extension.ok_or("no extension")?(plugin, CLAP_EXT_GUI.as_ptr()).cast::<clap_plugin_gui>();
+        if gui.is_null() {
+            return Err("the plugin has no editor".into());
+        }
+        let g = &*gui;
+        let api = CLAP_WINDOW_API_WAYLAND.as_ptr();
+        if !g.is_api_supported.ok_or("no gui api check")?(plugin, api, true) {
+            return Err("the plugin's editor has no floating Wayland window".into());
+        }
+        if !g.create.ok_or("no gui create")?(plugin, api, true) {
+            return Err("the plugin's editor would not be made (is its panel program found?)".into());
+        }
+        if !g.show.ok_or("no gui show")?(plugin) {
+            return Err("the plugin's editor would not show".into());
+        }
+    }
+    Ok(())
+}
+
+/// Like `start`, and with `gui` the plugin's own editor opens (a window of its own).
+///
+/// # Errors
+/// No such plugin, it would not load, or its editor would not open.
+pub fn start_with(nick: &str, kind: &str, gui: bool) -> Result<Arc<Engine>, String> {
     if let Some(old) = engine(nick) {
         old.send(Instant::now(), Ev::AllOff);
         old.stop();
@@ -572,6 +606,9 @@ pub fn start(nick: &str, kind: &str) -> Result<Arc<Engine>, String> {
     }
     let path = find(kind).ok_or_else(|| format!("no CLAP plugin {kind:?} (looked in ~/.clap, /usr/lib/clap, /usr/local/lib/clap and $CARBONIAN_CLAP_DIR)"))?;
     let (loaded, params, programs) = load(&path)?;
+    if gui {
+        open_editor(loaded.plugin)?;
+    }
     let eng = Arc::new(Engine { name: nick.to_owned(), kind: kind.to_lowercase(), params, programs, queue: Mutex::new(BinaryHeap::new()), seq: AtomicU64::new(0), stop: AtomicBool::new(false) });
     if let Ok(mut all) = ENGINES.lock() {
         all.get_or_insert_with(HashMap::new).insert(nick.to_owned(), eng.clone());

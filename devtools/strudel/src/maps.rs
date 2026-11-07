@@ -238,12 +238,12 @@ pub fn control_params(kind: &str, control: &str, value: &Value, key: Option<i16>
         let mut out = Vec::new();
         if p {
             if let [amount] = parts.as_slice() && let Some(a) = num(amount) {
-                out.push(Action::Param(format!("MOD{n}_AMT"), ((a + 1.0) / 2.0).clamp(0.0, 1.0)));
+                out.push(Action::Param(format!("MOD{n}_AMT"), f64::midpoint(a, 1.0).clamp(0.0, 1.0)));
             } else if let [src, dst, rest @ ..] = parts.as_slice() {
                 out.push(Action::Word(format!("MOD{n}_SRC"), (*src).to_owned()));
                 out.push(Action::Word(format!("MOD{n}_DST"), (*dst).to_owned()));
                 if let Some(a) = rest.first().and_then(|a| num(a)) {
-                    out.push(Action::Param(format!("MOD{n}_AMT"), ((a + 1.0) / 2.0).clamp(0.0, 1.0)));
+                    out.push(Action::Param(format!("MOD{n}_AMT"), f64::midpoint(a, 1.0).clamp(0.0, 1.0)));
                 }
             }
         } else if n <= 2 {
