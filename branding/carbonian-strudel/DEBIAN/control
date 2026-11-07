@@ -1,5 +1,5 @@
 Package: carbonian-strudel
-Version: 13.0+carbonian6
+Version: 13.0+carbonian7
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: libasound2t64
