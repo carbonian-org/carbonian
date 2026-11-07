@@ -186,7 +186,7 @@ fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String
         && let Value::Map(m) = &h.value
     {
         for (control, v) in m.iter() {
-            for action in crate::maps::control_params(&engine.kind, control, v) {
+            for action in crate::maps::control_params(&engine.kind, control, v, Some(i16::from(key))) {
                 match action {
                     crate::maps::Action::Param(name, value) => {
                         if std::env::var_os("STRUDEL_TRACE").is_some() {
@@ -196,12 +196,22 @@ fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String
                             engine.send(at, crate::clap::Ev::Param { id: p.id, value: p.min + value * (p.max - p.min) });
                         }
                     }
+                    crate::maps::Action::Real(name, value) => {
+                        if let Some(p) = engine.param(&name) {
+                            engine.send(at, crate::clap::Ev::Param { id: p.id, value: value.clamp(p.min, p.max) });
+                        }
+                    }
                     crate::maps::Action::Word(name, word) => {
                         // a plugin that lists its choices by name is told the value; ours read the word itself (SysEx)
                         if std::env::var_os("STRUDEL_TRACE").is_some() {
                             eprintln!("word {name} = {word} -> {:?}", engine.choice(&name, &word));
                         }
-                        if let Some(p) = engine.param(&name).filter(|p| !p.choices.is_empty()) {
+                        if name == "PROGRAM"
+                            && let Some(i) = engine.program_index(&word)
+                            && let Some(p) = engine.param(&name)
+                        {
+                            engine.send(at, crate::clap::Ev::Param { id: p.id, value: i as f64 });
+                        } else if let Some(p) = engine.param(&name).filter(|p| !p.choices.is_empty()) {
                             if let Some(v) = engine.choice(&name, &word) {
                                 engine.send(at, crate::clap::Ev::Param { id: p.id, value: v });
                             }
