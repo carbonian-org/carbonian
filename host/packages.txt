@@ -60,6 +60,8 @@ xorriso
 # C libraries the Rust programs link (branding/rust-deb.sh, carbonian-link's libusb1-sys through pkg-config): the host's,
 # and the ports' through multiarch (rebuild.sh adds the architecture a :<arch> name needs)
 libusb-1.0-0-dev libudev-dev
+# carbonian-strudel's alsa-sys (amd64 only for now: its rust file's arches)
+libasound2-dev
 libusb-1.0-0-dev:armhf libudev-dev:armhf
 
 # Android apps of branding packages (branding/apk-build.sh; the debconf mirror question: factory/README.md)
