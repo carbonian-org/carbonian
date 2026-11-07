@@ -49,6 +49,15 @@ Stop; again to go on. Stopping sends a panic (all sound off, all notes off, sust
 .TP
 .B ^S
 Save. \fB^Q\fR quits (twice when there is something unsaved).
+.SS Looking
+.TP
+.B ^P
+A piano roll under the editor: the next four cycles of the program, a row for each pitch (the highest on top) and each drum, the play head drawn reversed. It reads the pattern, so it needs no sound.
+.TP
+.B ^O
+A scope of the sound that comes out: a recording of the system's output (\fBpw\-record\fR, mono, only while the scope is on), drawn as a waveform in braille dots.
+.PP
+A program that has \fB.pianoroll()\fR or \fB.scope()\fR in it opens the panel when it is run.
 .SS Moving
 .TP
 .B arrows, Home, End, PgUp, PgDn

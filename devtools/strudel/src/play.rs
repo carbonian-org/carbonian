@@ -35,12 +35,14 @@ pub struct Shared {
     pub generation: u64,
     /// Ask the player to silence everything now (the screen's stop, and leaving).
     pub panic: bool,
+    /// Where the play head is, in cycles (for the piano roll).
+    pub cycle: f64,
 }
 
 impl Shared {
     #[must_use]
     pub fn new() -> Shared {
-        Shared { pattern: Pattern::silence(), cps: 0.5, playing: false, lit: Vec::new(), error: None, quit: false, instruments: Vec::new(), generation: 0, panic: false }
+        Shared { pattern: Pattern::silence(), cps: 0.5, playing: false, lit: Vec::new(), error: None, quit: false, instruments: Vec::new(), generation: 0, panic: false, cycle: 0.0 }
     }
 }
 
@@ -118,6 +120,9 @@ pub fn run(shared: &Arc<Mutex<Shared>>, out: &Out) {
             t0 = now;
             queried = Frac::from_f64(c0);
             was_playing = true;
+        }
+        if let Ok(mut s) = shared.lock() {
+            s.cycle = c0 + now.duration_since(t0).as_secs_f64() * cps;
         }
         let horizon = c0 + (now + AHEAD).duration_since(t0).as_secs_f64() * cps;
         let end = Frac::from_f64(horizon);

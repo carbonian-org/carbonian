@@ -17,6 +17,7 @@ mod voicings;
 mod time;
 mod tui;
 mod value;
+mod viz;
 
 use frac::Frac;
 

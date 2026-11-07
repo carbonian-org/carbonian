@@ -16,7 +16,8 @@ dictionaries of scales, chords and voicings are used as data; tonal's are MIT).
 Editor keys (all of them in `man carbonian-strudel`): `^E` or Ctrl+Enter runs, `^G` or Ctrl+. stops and goes, `^S` saves, `^Q` quits, `^Z`
 undoes. Moving: Ctrl+arrows by word, Ctrl+Home/End, Home twice. Selecting: Shift with any movement, `^A`, `^C` `^X` `^V` (the screen's
 clipboard through wl-copy when there is one; a paste through the terminal goes in as it is). Editing: Ctrl+Backspace deletes a word, `^K` cuts
-the rest of the line, `^D` duplicates it, Alt+Up/Down move it, Ctrl+/ comments. The words that are sounding light up. Notes go out of the port
+the rest of the line, `^D` duplicates it, Alt+Up/Down move it, Ctrl+/ comments. `^P` shows a piano roll of the next cycles under the editor and `^O` a scope of the sound that comes out (a program with `.pianoroll()` or `.scope()` opens them
+when it runs). The words that are sounding light up. Notes go out of the port
 `out`, the percussion channel (10) out of the port `drums`; `--to` and `--drums` subscribe them to a MIDI client by part of its name (or
 `client:port`).
 
@@ -44,7 +45,7 @@ one goes). `ccn(74).ccv(sine.segment(32))` sends controller changes (only when t
 ## What is not here
 
 The sounds of Strudel itself (samples, its synths, effects: they are stored in the events, a MIDI synth does not get
-them), Tone.js and Csound (the objects are accepted and ignored), `chop`/`loopAt` (accepted, no effect), visualisation.
+them), Tone.js and Csound (the objects are accepted and ignored), `chop`/`loopAt` (accepted, no effect), the visualisations other than the piano roll and the scope.
 
 ## Tests
 

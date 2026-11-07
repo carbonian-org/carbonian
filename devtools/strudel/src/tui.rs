@@ -6,6 +6,7 @@ use crate::lang;
 use crate::midi::Out;
 use crate::play::{self, Shared};
 use crate::sys;
+use crate::viz::{self, Scope};
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -223,6 +224,7 @@ enum Ev {
     Ready(Box<Result<(lang::Program, Vec<String>), String>>),
 }
 
+#[allow(clippy::struct_excessive_bools)] // the state of the screen: what is on, what is armed
 struct App {
     ed: Editor,
     shared: Arc<Mutex<Shared>>,
@@ -235,6 +237,9 @@ struct App {
     quit_armed: bool,
     /// What was copied or cut (the system clipboard has it too, through wl-copy, when there is one).
     clip: String,
+    /// The piano roll under the editor (`^P`), and the scope (`^O`, a recording of the output that exists only while it is on).
+    roll: bool,
+    scope: Option<Scope>,
     tx: mpsc::Sender<Ev>,
     /// An evaluation is bringing instruments up in the background; the music goes on meanwhile.
     busy: bool,
@@ -275,7 +280,7 @@ pub fn run(opts: Options) -> Result<(), String> {
     let _ = stdout.write_all(b"\x1b[?1049h\x1b[>1u\x1b[?2004h");
     let _screen = Leave;
     let (tx, rx) = mpsc::channel();
-    let mut app = App { ed: Editor::new(&text), shared, file, dest, message, is_error, top: 0, left: 0, quit_armed: false, clip: String::new(), tx: tx.clone(), busy: false };
+    let mut app = App { ed: Editor::new(&text), shared, file, dest, message, is_error, top: 0, left: 0, quit_armed: false, clip: String::new(), roll: false, scope: None, tx: tx.clone(), busy: false };
     std::thread::spawn(move || {
         let mut stdin = io::stdin();
         let mut buf = [0u8; 4096];
@@ -314,8 +319,9 @@ pub fn run(opts: Options) -> Result<(), String> {
         }
         // lit words need a frame now and then while it plays; at rest there is a slow check for a resize
         let playing = app.shared.lock().is_ok_and(|s| s.playing);
-        let wait = if playing { Duration::from_millis(60) } else { Duration::from_millis(500) };
-        dirty = playing;
+        let animated = playing || app.scope.is_some();
+        let wait = if animated { Duration::from_millis(60) } else { Duration::from_millis(500) };
+        dirty = animated;
         match rx.recv_timeout(wait) {
             Ok(Ev::Keys(ks)) => {
                 dirty = true;
@@ -392,6 +398,13 @@ impl App {
     /// The program takes over the music.
     fn ready(&mut self, r: Result<(lang::Program, Vec<String>), String>) {
         self.busy = false;
+        let text = self.ed.text();
+        if text.contains(".pianoroll(") {
+            self.roll = true;
+        }
+        if text.contains(".scope(") && self.scope.is_none() {
+            self.scope = Scope::start();
+        }
         match r {
             Ok((p, said)) => {
                 if let Ok(mut s) = self.shared.lock() {
@@ -449,6 +462,15 @@ impl App {
                         s.panic = true;
                     }
                     self.say(if p { "running" } else { "stopped" }, false);
+                }
+            }
+            Key::Ctrl('p') => self.roll = !self.roll,
+            Key::Ctrl('o') => {
+                if self.scope.take().is_none() {
+                    self.scope = Scope::start();
+                    if self.scope.is_none() {
+                        self.say("no scope: pw-record is needed", true);
+                    }
                 }
             }
             Key::Ctrl('s') => self.save(),
@@ -530,7 +552,9 @@ impl App {
     }
 
     fn draw(&mut self, cols: usize, rows: usize) -> String {
-        let body = rows.saturating_sub(3).max(1);
+        let roll_h = if self.roll { 9usize.min(rows / 3) } else { 0 };
+        let scope_h = if self.scope.is_some() { 6usize.min(rows / 4) } else { 0 };
+        let body = rows.saturating_sub(3 + roll_h + scope_h).max(1);
         let gutter = 4;
         let width = cols.saturating_sub(gutter + 1).max(1);
         if self.ed.row < self.top {
@@ -562,9 +586,26 @@ impl App {
             }
             f.push_str("\x1b[K\r\n");
         }
+        if roll_h > 1 {
+            let (pattern, cycle) = self.shared.lock().map_or((crate::pattern::Pattern::silence(), 0.0), |s| (s.pattern.clone(), s.cycle));
+            let mut lines = viz::roll(&pattern, cycle, 4, cols.saturating_sub(6).max(8), roll_h);
+            lines.resize(roll_h, String::new());
+            for l in lines {
+                f.push_str(&l);
+                f.push_str("\x1b[K\r\n");
+            }
+        }
+        if scope_h > 1 {
+            let samples = self.scope.as_ref().map(Scope::samples).unwrap_or_default();
+            let tail = &samples[samples.len().saturating_sub(5000)..];
+            let _ = write!(f, "\x1b[1m scope · the output\x1b[0m\x1b[K\r\n");
+            for l in viz::scope_lines(tail, cols.saturating_sub(2).max(8), scope_h - 1) {
+                let _ = write!(f, " \x1b[36m{l}\x1b[0m\x1b[K\r\n");
+            }
+        }
         let (msg_style, msg) = if self.is_error { ("\x1b[31m", &self.message) } else { ("\x1b[36m", &self.message) };
         let _ = write!(f, "{msg_style}{}\x1b[K\x1b[0m\r\n", clip(&format!(" {msg}"), cols));
-        let _ = write!(f, "\x1b[2m{}\x1b[K\x1b[0m", clip(" ^E run  ^G stop/go  ^S save  ^Q quit  ^Z undo  ^A all  ^C ^X ^V  ^K cut line  ^D copy line  Ctrl+/ comment  Ctrl+←→ word  Alt+↑↓ move line", cols));
+        let _ = write!(f, "\x1b[2m{}\x1b[K\x1b[0m", clip(" ^E run  ^G stop/go  ^S save  ^Q quit  ^Z undo  ^P pianoroll  ^O scope  ^A all  ^C ^X ^V  ^K cut line  ^D copy line  Ctrl+/ comment  Ctrl+←→ word  Alt+↑↓ move line", cols));
         let _ = write!(f, "\x1b[{};{}H\x1b[?25h", self.ed.row - self.top + 2, self.ed.col - self.left + gutter + 1);
         f
     }

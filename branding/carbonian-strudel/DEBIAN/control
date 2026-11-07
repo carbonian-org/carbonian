@@ -1,5 +1,5 @@
 Package: carbonian-strudel
-Version: 13.0+carbonian1
+Version: 13.0+carbonian2
 Architecture: any
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: libasound2t64
@@ -10,7 +10,8 @@ Description: live coding patterns in the terminal, played as MIDI
  carbonian-strudel reads a program written in a language that looks like the
  JavaScript of Strudel (s("bd sd").fast(2)), plays it as MIDI through the ALSA
  sequencer and has an editor on the terminal: Ctrl+E runs the program and the music
- changes at once, the words that are sounding light up. It makes no sound of its
+ changes at once, the words that are sounding light up, and a piano roll and a scope
+ can be shown under the editor. It makes no sound of its
  own: notes go out of one sequencer port and the percussion channel out of another,
  to whatever is subscribed (ObsDrums, ObsSynth4D, ObsSynthCT1, any MIDI synth).
  A program can start its instruments with a preset (use("keys", "obssynth4d",

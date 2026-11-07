@@ -124,7 +124,7 @@ Controllers
 \fBccv(sine.segment(32)).ccn(74)\fR.
 .SH COMPATIBILITY
 Over three cycles, the events of the programs of the tests are the same as the ones Strudel's own engine gives (\fBdiff.sh\fR in the source). Differences, on purpose or not yet done:
-the controls hold what Strudel's do but a MIDI synth gets only what is above; \fBchop\fR, \fBloopAt\fR and the visualisations (\fBpianoroll\fR, \fBscope\fR) are accepted and do nothing;
+the controls hold what Strudel's do but a MIDI synth gets only what is above; \fBchop\fR and \fBloopAt\fR are accepted and do nothing; \fB.pianoroll()\fR and \fB.scope()\fR open the editor's piano roll and scope (of every pattern together, not of the one they are written on), and the other visualisations (\fBspiral\fR, \fBpunchcard\fR, \fBwordfall\fR) do nothing;
 \fBdegradeBy\fR with a continuous pattern for the amount is not the same; the browser's synths and Csound are not here.
 .SH SEE ALSO
 .BR carbonian\-strudel (1)
