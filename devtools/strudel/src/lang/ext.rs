@@ -396,6 +396,18 @@ fn zip(pats: Vec<Pattern>) -> Pattern {
     zipped.fast(steps).with_steps(Some(steps))
 }
 
+/// The events that share a span, together (Strudel's `collect`): in order of first appearance.
+fn group_haps(haps: Vec<crate::pattern::Hap>) -> Vec<Vec<crate::pattern::Hap>> {
+    let mut groups: Vec<Vec<crate::pattern::Hap>> = Vec::new();
+    for h in haps {
+        match groups.iter_mut().find(|g| g[0].whole == h.whole && g[0].part == h.part) {
+            Some(g) => g.push(h),
+            None => groups.push(vec![h]),
+        }
+    }
+    groups
+}
+
 const NOT_MINE: &str = "\u{0}not here";
 
 fn fr(x: f64) -> Frac {
@@ -918,6 +930,75 @@ fn method_inner(p: &Pattern, name: &str, args: &[Obj]) -> Result<Pattern, String
                 _ => "center",
             };
             stack_by(how, all)
+        }
+
+        "filter" => {
+            let f = arg(0)?.clone();
+            apply(&f, Obj::Hap(crate::pattern::Hap { whole: None, part: Span::new(Frac::ZERO, Frac::ONE), value: Value::Num(0.0), locs: Vec::new(), scale: None }))?;
+            let steps = p.steps();
+            p.map_haps(move |h| match apply(&f, Obj::Hap(h.clone())) {
+                Ok(r) if super::obj_truthy(&r) => vec![h],
+                _ => Vec::new(),
+            })
+            .with_steps(steps)
+        }
+        "filterWhen" => {
+            let f = arg(0)?.clone();
+            apply(&f, Obj::Num(0.0))?;
+            p.filter_when(move |t| apply(&f, Obj::Num(t.to_f64())).is_ok_and(|r| super::obj_truthy(&r)))
+        }
+        "collect" => {
+            let steps = p.steps();
+            Pattern::new(move |span| {
+                group_haps(p.query(span))
+                    .into_iter()
+                    .map(|g| crate::pattern::Hap { value: Value::List(Arc::new(g.iter().map(|h| h.value.clone()).collect())), ..g[0].clone() })
+                    .collect()
+            })
+            .with_steps(steps)
+        }
+        "arpWith" => {
+            let f = arg(0)?.clone();
+            Pattern::new(move |span| {
+                let mut out = Vec::new();
+                for cyc in span.cycles() {
+                    for g in group_haps(p.query(cyc)) {
+                        let haps = Obj::List(g.iter().cloned().map(Obj::Hap).collect());
+                        let chosen: Pattern = match apply(&f, haps) {
+                            Ok(Obj::Hap(h)) => Pattern::pure(h.value, Vec::new()),
+                            Ok(Obj::List(items)) => Pattern::fastcat(
+                                items
+                                    .into_iter()
+                                    .map(|o| match o {
+                                        Obj::Hap(h) => Pattern::pure(h.value, Vec::new()),
+                                        other => other.pattern().unwrap_or_else(|_| Pattern::silence()),
+                                    })
+                                    .collect(),
+                            ),
+                            _ => Pattern::silence(),
+                        };
+                        out.extend(chosen.query(g[0].part).into_iter().map(|h| crate::pattern::Hap { locs: g[0].locs.clone(), scale: g[0].scale.clone(), ..h }));
+                    }
+                }
+                out
+            })
+        }
+        "timeline" => {
+            // a timeline outside a running scheduler: each id starts its pattern where its own event starts (0: from the beginning)
+            let tpat = arg(0)?.pattern()?;
+            let steps = p.steps();
+            Pattern::new(move |span| {
+                let mut out = Vec::new();
+                for th in tpat.query(span) {
+                    let offset = if num_of(&th.value) == 0.0 { Frac::ZERO } else { th.whole_or_part().begin };
+                    out.extend(p.late(offset).query(th.part).into_iter().map(|mut h| {
+                        h.locs.extend(th.locs.iter().copied());
+                        h
+                    }));
+                }
+                out
+            })
+            .with_steps(steps)
         }
         "modulate" => p,
         _ => return Err(NOT_MINE.to_owned()),

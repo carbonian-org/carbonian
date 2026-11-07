@@ -128,3 +128,9 @@ the controls hold what Strudel's do but a MIDI synth gets only what is above; \f
 \fBdegradeBy\fR with a continuous pattern for the amount is not the same; the browser's synths and Csound are not here.
 .SH SEE ALSO
 .BR carbonian\-strudel (1)
+.SH COVERAGE
+Every method of Strudel's \fBPattern\fR and every function that makes a pattern is known to the parser (265 methods and 57 functions;
+\fBdevtools/strudel/tests/coverage.py\fR counts them), and \fBdiff.sh\fR and \fBdiff-steps.sh\fR check the events and the step counts of 295 programs
+against Strudel's own engine. Functions that Strudel takes in JavaScript are given here as functions of one or two parameters with arithmetic,
+comparisons, \fB&&\fR, \fB||\fR, \fB!\fR, \fB%\fR, \fBlist[i]\fR and the methods of events, lists and times (\fBfilter\fR, \fBfilterWhen\fR, \fBarpWith\fR).
+See \fBdocs/strudel.md\fR for the few places where the result differs from Strudel's.

@@ -555,7 +555,7 @@ pub fn truthy(v: &Value) -> bool {
         Value::Bool(b) => *b,
         Value::Num(n) => *n != 0.0 && !n.is_nan(),
         Value::Str(s) => !s.is_empty() && &**s != "~",
-        Value::Map(_) => true,
+        Value::Map(_) | Value::List(_) => true,
     }
 }
 

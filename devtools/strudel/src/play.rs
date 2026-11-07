@@ -59,7 +59,7 @@ pub fn note_of(v: &Value) -> Option<(u8, u8, u8)> {
         Value::Map(_) => (v.get("s"), v.get("note"), v.get("n"), v.get("gain").or_else(|| v.get("velocity")).or_else(|| v.get("vel")), v.get("midichan").or_else(|| v.get("chan"))),
         // a bare number or note name (`"e5 g5"`, `seq("c3")`) is a note, as it is where Strudel's own player gets it
         Value::Num(_) | Value::Str(_) => (None, Some(v), None, None, None),
-        Value::Bool(_) => return None,
+        Value::Bool(_) | Value::List(_) => return None,
     };
     let as_num = |x: &Value| match x {
         Value::Num(n) => Some(*n),

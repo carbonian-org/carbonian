@@ -60,6 +60,23 @@ it does not know is ignored.
 Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
 one goes). `ccn(74).ccv(sine.segment(32))` sends controller changes (only when the 7-bit value changes).
 
+## How much of Strudel's language this is
+
+Every method of Strudel's `Pattern` and every function that makes a pattern is here: `devtools/strudel/tests/coverage.py` asks the
+parser for each name the JavaScript engine has (265 methods, 57 functions; the JavaScript API a text program never calls is left
+out) and finds all of them. What is checked is not the name only: `devtools/strudel/diff.sh` runs the programs of `tests/exprs.txt`
+through this crate and through Strudel's own engine and compares the events, and `diff-steps.sh` compares the step count of each
+one (the "tactus" the stepwise functions `take`, `pace`, `polymeter`, `stepcat`... work on).
+
+Programs are read by this crate, not run as JavaScript, so what a function is given has to be something the language can say: numbers,
+strings (mini notation), patterns, lists, and functions of one or two parameters (`x => x.rev()`, `(x, i) => ...`) with arithmetic,
+`%`, comparisons, `&&`, `||`, `!`, `list[i]` and the methods of events (`h.value`, `h.whole.begin.cyclePos()`), lists (`length`,
+`reverse`, `slice`, `map`, `filter`) and times. That is enough for `filter`, `filterWhen`, `arpWith`. Where Strudel's engine differs
+from this, it is written here: `timeline` runs as in a query (each id starts where its own event does; there is no scheduler memory
+between cycles), `collect` makes a list of the values of events that share a span (Strudel's are the events themselves), the
+distortion shapes (`soft`, `hard`...) keep their arguments as the text `amount:1:name` (Strudel's is an array), `mouseX` and
+`mouseY` are 0.5 (no mouse in a terminal), and `modulate` is taken in and ignored (it is the browser's audio modulation).
+
 ## What is not here
 
 The sounds of Strudel itself (samples, its synths, effects: they are stored in the events, a MIDI synth does not get

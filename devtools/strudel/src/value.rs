@@ -9,6 +9,8 @@ pub enum Value {
     Str(Arc<str>),
     Bool(bool),
     Map(Arc<BTreeMap<String, Value>>),
+    /// Several values together (what `collect` makes of the events that share a span).
+    List(Arc<Vec<Value>>),
 }
 
 impl Value {
@@ -66,6 +68,7 @@ impl Value {
             Value::Num(n) => format!("{n}"),
             Value::Str(s) => format!("\"{s}\""),
             Value::Bool(b) => b.to_string(),
+            Value::List(items) => format!("[{}]", items.iter().map(Value::json).collect::<Vec<_>>().join(",")),
             Value::Map(m) => {
                 let parts: Vec<String> = m.iter().map(|(k, v)| format!("\"{k}\":{}", v.json())).collect();
                 format!("{{{}}}", parts.join(","))

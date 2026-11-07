@@ -26,6 +26,8 @@ enum Tok {
     Num(f64),
     Str(String, usize),
     P(char),
+    /// two-character operators: `==`, `<=`, `&&`...
+    Op(&'static str),
     Arrow,
 }
 
@@ -41,6 +43,10 @@ enum Expr {
     /// `{ a: 1, b: x }`: kept as a list of its values (options to functions that do not matter here).
     Object,
     Bin(char, Box<Expr>, Box<Expr>),
+    /// comparisons and `&&`, `||`
+    Cmp(&'static str, Box<Expr>, Box<Expr>),
+    Not(Box<Expr>),
+    Index(Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
 }
 
@@ -92,7 +98,10 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         } else if c == b'=' && b.get(i + 1) == Some(&b'>') {
             out.push((Tok::Arrow, i));
             i += 2;
-        } else if b"()[]{},.:;+-*/=".contains(&c) {
+        } else if let Some(op) = ["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "!"].iter().find(|o| src[i..].starts_with(**o)) {
+            out.push((Tok::Op(op), i));
+            i += op.len();
+        } else if b"()[]{},.:;+-*/=%".contains(&c) {
             out.push((Tok::P(c as char), i));
             i += 1;
         } else {
@@ -174,6 +183,47 @@ impl Parser {
     }
 
     fn expr(&mut self) -> Result<Expr, String> {
+        let mut l = self.and()?;
+        while self.eat_op("||") {
+            l = Expr::Cmp("||", Box::new(l), Box::new(self.and()?));
+        }
+        Ok(l)
+    }
+
+    fn eat_op(&mut self, op: &str) -> bool {
+        if matches!(self.peek(), Some(Tok::Op(o)) if *o == op) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn and(&mut self) -> Result<Expr, String> {
+        let mut l = self.equality()?;
+        while self.eat_op("&&") {
+            l = Expr::Cmp("&&", Box::new(l), Box::new(self.equality()?));
+        }
+        Ok(l)
+    }
+
+    fn equality(&mut self) -> Result<Expr, String> {
+        let mut l = self.relational()?;
+        while let Some(op) = ["===", "!==", "==", "!="].into_iter().find(|o| self.eat_op(o)) {
+            l = Expr::Cmp(op, Box::new(l), Box::new(self.relational()?));
+        }
+        Ok(l)
+    }
+
+    fn relational(&mut self) -> Result<Expr, String> {
+        let mut l = self.additive()?;
+        while let Some(op) = ["<=", ">=", "<", ">"].into_iter().find(|o| self.eat_op(o)) {
+            l = Expr::Cmp(op, Box::new(l), Box::new(self.additive()?));
+        }
+        Ok(l)
+    }
+
+    fn additive(&mut self) -> Result<Expr, String> {
         let mut l = self.term()?;
         loop {
             let op = if self.eat('+') {
@@ -195,6 +245,8 @@ impl Parser {
                 '*'
             } else if self.eat('/') {
                 '/'
+            } else if self.eat('%') {
+                '%'
             } else {
                 break;
             };
@@ -207,8 +259,20 @@ impl Parser {
         if self.eat('-') {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
         }
+        if self.eat_op("!") {
+            return Ok(Expr::Not(Box::new(self.unary()?)));
+        }
         let mut e = self.primary()?;
-        while self.eat('.') {
+        loop {
+            if self.eat('[') {
+                let i = self.expr()?;
+                self.want(']')?;
+                e = Expr::Index(Box::new(e), Box::new(i));
+                continue;
+            }
+            if !self.eat('.') {
+                break;
+            }
             let Some(Tok::Ident(mut name)) = self.peek().cloned() else { return Err(format!("a method name was expected at {}", self.at())) };
             self.i += 1;
             // `add.out(...)`: the operator and where the structure comes from
@@ -350,6 +414,14 @@ enum Obj {
     Unknown,
     /// A method waiting for its pattern: `early(1/8)` is `x => x.early(1/8)`.
     Partial(Vec<(String, Vec<Obj>)>),
+    /// `true`/`false` that came out of a comparison (a program's `true` is a pattern).
+    Bool(bool),
+    /// An event, for the functions that look at events: `filter(h => ...)`, `arpWith(haps => ...)`.
+    Hap(crate::pattern::Hap),
+    /// A span of an event: `h.whole`, `h.part`.
+    Span(crate::time::Span),
+    /// The value of an event (a set of controls, say): `h.value.n`.
+    Val(Value),
 }
 
 impl Obj {
@@ -361,6 +433,10 @@ impl Obj {
             Obj::List(items) => Ok(Pattern::fastcat(items.iter().map(Obj::pattern).collect::<Result<_, _>>()?)),
             Obj::Unknown => Err("that is a browser synth object, not a pattern".into()),
             Obj::Lambda(..) | Obj::Partial(..) => Err("a function was given where a pattern was expected".into()),
+            Obj::Bool(b) => Ok(Pattern::pure(Value::Bool(*b), Vec::new())),
+            Obj::Val(v) => Ok(Pattern::pure(v.clone(), Vec::new())),
+            Obj::Hap(h) => Ok(Pattern::pure(h.value.clone(), Vec::new())),
+            Obj::Span(_) => Err("a time span is not a pattern".into()),
         }
     }
 
@@ -499,12 +575,30 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
         Expr::List(items) => Ok(Obj::List(items.iter().map(|i| eval(i, env)).collect::<Result<_, _>>()?)),
         Expr::Lambda(p, body) => Ok(Obj::Lambda(p.clone(), body.clone(), env.clone())),
         Expr::Neg(x) => Ok(Obj::Num(-eval(x, env)?.number()?)),
+        Expr::Not(x) => Ok(Obj::Bool(!obj_truthy(&eval(x, env)?))),
+        Expr::Index(list, i) => match (eval(list, env)?, eval(i, env)?) {
+            (Obj::List(items), Obj::Num(n)) => Ok(usize::try_from(n as i64).ok().and_then(|k| items.get(k).cloned()).unwrap_or(Obj::Unknown)),
+            _ => Err("only a list can be indexed, with a number".into()),
+        },
+        Expr::Cmp(op, a, b) => {
+            let l = eval(a, env)?;
+            match *op {
+                "&&" => {
+                    if obj_truthy(&l) { eval(b, env) } else { Ok(l) }
+                }
+                "||" => {
+                    if obj_truthy(&l) { Ok(l) } else { eval(b, env) }
+                }
+                _ => Ok(Obj::Bool(compare(op, &l, &eval(b, env)?))),
+            }
+        }
         Expr::Bin(op, a, b) => {
             let (x, y) = (eval(a, env)?.number()?, eval(b, env)?.number()?);
             Ok(Obj::Num(match op {
                 '+' => x + y,
                 '-' => x - y,
                 '*' => x * y,
+                '%' => x % y,
                 _ => x / y,
             }))
         }
@@ -637,6 +731,143 @@ fn patterned(arg: &Obj, recv: &Pattern, f: impl Fn(&Pattern, Frac) -> Pattern + 
     Ok(Pattern::bind_inner(&arg, move |v| f(&recv, Frac::from_f64(v.as_f64().unwrap_or(0.0)))))
 }
 
+/// JavaScript's idea of true, for `&&`, `||` and `!`.
+fn obj_truthy(o: &Obj) -> bool {
+    match o {
+        Obj::Bool(b) => *b,
+        Obj::Num(n) => *n != 0.0 && !n.is_nan(),
+        Obj::Str(s, _) => !s.is_empty(),
+        Obj::Val(v) => crate::pattern::truthy(v),
+        _ => true,
+    }
+}
+
+fn scalar(o: &Obj) -> Option<f64> {
+    match o {
+        Obj::Num(n) | Obj::Val(Value::Num(n)) => Some(*n),
+        Obj::Bool(b) => Some(f64::from(u8::from(*b))),
+        Obj::Str(s, _) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn text(o: &Obj) -> Option<String> {
+    match o {
+        Obj::Str(s, _) => Some(s.clone()),
+        Obj::Val(Value::Str(s)) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+/// `a < b`, `a == b`... on numbers, or on words (JavaScript compares numbers exactly).
+#[allow(clippy::float_cmp)]
+fn compare(op: &str, l: &Obj, r: &Obj) -> bool {
+    let strict = op.len() == 3;
+    if let (Some(a), Some(b)) = (scalar(l), scalar(r)) {
+        let same_kind = std::mem::discriminant(l) == std::mem::discriminant(r) || !strict;
+        return match op {
+            "<" => a < b,
+            ">" => a > b,
+            "<=" => a <= b,
+            ">=" => a >= b,
+            "==" | "===" => a == b && same_kind,
+            _ => !(a == b && same_kind),
+        };
+    }
+    let (a, b) = (text(l).unwrap_or_default(), text(r).unwrap_or_default());
+    match op {
+        "<" => a < b,
+        ">" => a > b,
+        "<=" => a <= b,
+        ">=" => a >= b,
+        "==" | "===" => a == b,
+        _ => a != b,
+    }
+}
+
+fn value_obj(v: &Value) -> Obj {
+    match v {
+        Value::Num(n) => Obj::Num(*n),
+        Value::Str(s) => Obj::Str(s.to_string(), usize::MAX - 1),
+        Value::Bool(b) => Obj::Bool(*b),
+        other => Obj::Val(other.clone()),
+    }
+}
+
+/// A method of something that is not a pattern: an event, a time, a list.
+fn method_of_thing(recv: &Obj, name: &str, args: &[Obj]) -> Option<Result<Obj, String>> {
+    match recv {
+        Obj::Hap(h) => Some(Ok(match name {
+            "value" => value_obj(&h.value),
+            "whole" => h.whole.map_or(Obj::Unknown, Obj::Span),
+            "part" => Obj::Span(h.part),
+            "hasOnset" => Obj::Bool(h.has_onset()),
+            _ => return Some(Err(format!(".{name} is not known on an event"))),
+        })),
+        Obj::Span(sp) => Some(Ok(match name {
+            "begin" => Obj::Num(sp.begin.to_f64()),
+            "end" => Obj::Num(sp.end.to_f64()),
+            "duration" => Obj::Num((sp.end - sp.begin).to_f64()),
+            "midpoint" => Obj::Num(f64::midpoint(sp.begin.to_f64(), sp.end.to_f64())),
+            _ => return Some(Err(format!(".{name} is not known on a time span"))),
+        })),
+        Obj::Val(Value::Map(m)) => m.get(name).map(|v| Ok(value_obj(v))),
+        Obj::Num(n) => Some(Ok(match name {
+            "cyclePos" => Obj::Num(n - n.floor()),
+            "sam" | "floor" => Obj::Num(n.floor()),
+            "ceil" => Obj::Num(n.ceil()),
+            "valueOf" | "toFraction" => Obj::Num(*n),
+            "add" | "sub" | "mul" | "div" | "mod" => {
+                let Some(Ok(b)) = args.first().map(Obj::number) else { return Some(Err(format!(".{name}() needs a number"))) };
+                Obj::Num(match name {
+                    "add" => n + b,
+                    "sub" => n - b,
+                    "mul" => n * b,
+                    "div" => n / b,
+                    _ => n % b,
+                })
+            }
+            _ => return None,
+        })),
+        Obj::List(items) => Some(Ok(match name {
+            "length" => Obj::Num(items.len() as f64),
+            "reverse" => Obj::List(items.iter().rev().cloned().collect()),
+            "slice" => {
+                let n = items.len() as i64;
+                let at = |i: Option<&Obj>, d: i64| -> usize {
+                    let v = i.and_then(|o| o.number().ok()).map_or(d, |x| x as i64);
+                    usize::try_from(if v < 0 { (n + v).max(0) } else { v.min(n) }).unwrap_or(0)
+                };
+                let (a, b) = (at(args.first(), 0), at(args.get(1), n));
+                Obj::List(items.get(a..b.max(a)).unwrap_or(&[]).to_vec())
+            }
+            "at" => {
+                let i = args.first().and_then(|o| o.number().ok()).unwrap_or(0.0) as i64;
+                let k = if i < 0 { items.len() as i64 + i } else { i };
+                usize::try_from(k).ok().and_then(|k| items.get(k).cloned()).unwrap_or(Obj::Unknown)
+            }
+            "map" | "filter" => {
+                let f = args.first()?;
+                let mut out = Vec::new();
+                for item in items {
+                    match apply(f, item.clone()) {
+                        Ok(r) if name == "map" => out.push(r),
+                        Ok(r) => {
+                            if obj_truthy(&r) {
+                                out.push(item.clone());
+                            }
+                        }
+                        Err(e) => return Some(Err(e)),
+                    }
+                }
+                Obj::List(out)
+            }
+            _ => return None,
+        })),
+        _ => None,
+    }
+}
+
 fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
     // methods of a browser synth object give another one; `.tone(synth)` plays the pattern as it is
     if matches!(recv, Obj::Unknown) {
@@ -644,6 +875,10 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
     }
     if name == "tone" {
         return Ok(Obj::Pat(recv.pattern()?));
+    }
+    // an event, a time or a list: its own methods
+    if let Some(r) = method_of_thing(recv, name, args) {
+        return r;
     }
     // a function chained: `transpose(7).late(0.1)` is `x => x.transpose(7).late(0.1)`
     if let Obj::Partial(steps) = recv {
@@ -678,7 +913,7 @@ fn steps_rule(name: &str, rs: Option<Frac>, args: &[Obj], out: Pattern) -> Patte
         // these have no step count afterwards: joins, choices
         "every" | "lastOf" | "firstOf" | "sometimes" | "sometimesBy" | "often" | "rarely" | "almostNever" | "almostAlways" | "someCycles" | "someCyclesBy" | "pick" | "pickmod"
         | "pickRestart" | "pickmodRestart" | "pickReset" | "pickmodReset" | "inhabit" | "inhabitmod" | "pickSqueeze" | "pickmodSqueeze" | "pickF"
-        | "pickmodF" | "squeeze" | "voicings" | "arp" | "bite" | "isobite" | "cyclestruct" | "cycleStruct" | "ribbon" | "rib" | "beat" | "into" | "chunkInto" | "chunkinto"
+        | "pickmodF" | "squeeze" | "arpWith" | "voicings" | "arp" | "bite" | "isobite" | "cyclestruct" | "cycleStruct" | "ribbon" | "rib" | "beat" | "into" | "chunkInto" | "chunkinto"
         | "chunkBackInto" | "chunkbackinto" | "compress" | "compressSpan" | "compressspan" | "fastGap" | "fastgap" | "brak" | "when" | "press" | "pressBy" | "revv" | "shuffle"
         | "scramble" | "reset" | "restart" | "juxFlip" | "juxflip" | "flux" | "juxFlipBy" | "juxflipby" | "fluxBy" | "fluxby" => None,
         "juxBy" | "juxby" | "hurry" | "transpose" | "trans" | "scaleTranspose" | "scaleTrans" | "strans" if !first_is_number => None,
@@ -988,7 +1223,7 @@ fn transpose_value(v: &Value, by: f64) -> Value {
             Some(x) => v.union(&Value::control("note", Value::Num(x + by))),
             None => v.clone(),
         },
-        Value::Bool(_) => v.clone(),
+        Value::Bool(_) | Value::List(_) => v.clone(),
     }
 }
 
