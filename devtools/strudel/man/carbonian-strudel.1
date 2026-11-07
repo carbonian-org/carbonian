@@ -120,8 +120,8 @@ program and plays it: its sound goes to the sound card through ALSA (PipeWire's 
 \fB.to(\fInickname\fR)\fB\fR sends a pattern to it, as with \fBuse\fR. The preset is chosen by name (case aside, or a part of it) or by number from 1; changing it and running again
 changes the preset of the plugin that is playing, with no restart. A plugin is looked for in \fB$CARBONIAN_CLAP_DIR\fR, \fB~/.clap\fR, \fB/usr/lib/clap\fR and \fB/usr/local/lib/clap\fR.
 The controls of a pattern become the plugin's parameters just before each note: for ObsSynth4D, \fBcutoff\fR (in Hz), \fBresonance\fR, \fBpan\fR, \fBdelay\fR and \fBdelayfeedback\fR.
-For \fBobssynthone\fR (one oscillator, four engines): \fBengine\fR (\fBstd wt fm grain\fR), \fBs\fR (a wave: \fBsine sawtooth square triangle pulse noise\fR), \fBpos\fR (0 to 1: a wavetable's
-frame, the grains' read point), \fBfmi\fR, \fBfmh\fR, \fBgsize\fR, \fBgdensity\fR, \fBgspray\fR, \fBcutoff\fR, \fBresonance\fR, \fBhcutoff\fR, \fBattack decay sustain release\fR, the filter envelope
+For \fBobssynthone\fR (one oscillator, five engines): \fBengine\fR (\fBstd wt fm grain smp\fR), \fBs\fR (a wave: \fBsine sawtooth square triangle pulse noise\fR), \fBpos\fR (0 to 1: the engine's main axis: a wavetable's
+frame, the grains' read point, the sample's start, the FM index), \fBloop\fR, \fBfmi\fR, \fBfmh\fR, \fBgsize\fR, \fBgdensity\fR, \fBgspray\fR, \fBcutoff\fR, \fBresonance\fR, \fBhcutoff\fR, \fBattack decay sustain release\fR, the filter envelope
 (\fBlpattack lpdecay lpsustain lprelease lpenv\fR), \fBdistort\fR, \fBdelay\fR, \fBdelayfeedback\fR and \fBdelaytime\fR. \fBpos\fR, \fBengine\fR, \fBgsize\fR, \fBgdensity\fR and \fBgspray\fR are controls of this program, not Strudel's.
 \fBuse\fR is for an instrument that is a program of its own (a window of its own, a MIDI port); \fBclap\fR for the engine inside. Both can be in one program.
 .SH ENVIRONMENT

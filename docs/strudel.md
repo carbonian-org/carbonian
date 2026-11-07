@@ -45,8 +45,8 @@ ones) into it and plays its sound through ALSA, with the notes placed by their e
 keeps working for an instrument that is a program of its own. Plugins are looked for in `$CARBONIAN_CLAP_DIR`, `~/.clap`, `/usr/lib/clap`.
 
 The synths keep their own parameter names and ranges; the conversion from the program's words is data in `src/maps.rs`, one table per instrument.
-For **ObsSynth One** (one oscillator, four engines) the table covers `engine("std"|"wt"|"fm"|"grain")`, `s("sine"|"sawtooth"|"square"|"triangle"|"pulse"|"noise")`,
-`pos` (0..1: the wavetable's frame, the grains' read point), `fmi`, `fmh`, `gsize`, `gdensity`, `gspray`, `cutoff`, `resonance`, `hcutoff`, `attack`/`decay`/`sustain`/`release`,
+For **ObsSynth One** (one oscillator, five engines) the table covers `engine("std"|"wt"|"fm"|"grain"|"smp")`, `s("sine"|"sawtooth"|"square"|"triangle"|"pulse"|"noise")`,
+`pos` (0..1: the engine's main axis: the wavetable's frame, the grains' read point, the sample's start, the FM index), `loop` (the sample engine), `fmi`, `fmh`, `gsize`, `gdensity`, `gspray`, `cutoff`, `resonance`, `hcutoff`, `attack`/`decay`/`sustain`/`release`,
 `lpattack`... `lprelease`, `lpenv`, `distort`, `delay`, `delayfeedback`, `delaytime`. `pos`, `engine`, `gsize`, `gdensity` and `gspray` are ours (Strudel has no control for them):
 
     clap("one", "obssynthone", "Morph Pad")

@@ -28,7 +28,7 @@ const fn row(control: &'static str, params: &'static [&'static str], scale: Scal
 }
 
 const WAVES: &[(&str, f64)] = &[("sine", 0.0), ("sawtooth", 1.0), ("saw", 1.0), ("square", 2.0), ("triangle", 3.0), ("tri", 3.0), ("pulse", 4.0), ("noise", 5.0), ("white", 5.0)];
-const ENGINES: &[(&str, f64)] = &[("std", 0.0), ("wt", 1.0), ("wavetable", 1.0), ("fm", 2.0), ("gr", 3.0), ("grain", 3.0), ("granular", 3.0)];
+const ENGINES: &[(&str, f64)] = &[("std", 0.0), ("wt", 1.0), ("wavetable", 1.0), ("fm", 2.0), ("gr", 3.0), ("grain", 3.0), ("granular", 3.0), ("smp", 4.0), ("sample", 4.0)];
 
 /// ObsSynth4D: the four oscillators together (a program's `cutoff` is the voice's), the master delay.
 const SYNTH4D: &[Row] = &[
@@ -41,14 +41,17 @@ const SYNTH4D: &[Row] = &[
 
 /// ObsSynth One: one oscillator, four engines.
 const ONE: &[Row] = &[
-    Row { control: "engine", params: &["OSC_PART_TYPE"], scale: Scale::Steps(3.0), words: ENGINES },
+    Row { control: "engine", params: &["OSC_PART_TYPE"], scale: Scale::Steps(4.0), words: ENGINES },
     Row { control: "s", params: &["OSC_WAVE"], scale: Scale::Steps(5.0), words: WAVES },
-    row("pos", &["OSC_WT_MORPH"], Scale::Lin(0.0, 1.0)),
+    // the engine's main axis: the wavetable's frame, the grains' read point, the sample's start (one parameter), and the FM
+    // index (0..20 over the same 0..1): `pos` is the big knob of whichever engine is playing
+    row("pos", &["OSC_WT_MORPH", "OSC_FM_MOD_INDEX"], Scale::Lin(0.0, 1.0)),
     row("fmi", &["OSC_FM_MOD_INDEX"], Scale::Lin(0.0, 20.0)),
     row("fmh", &["OSC_FM_MOD_RATIO"], Scale::Log(0.1, 16.0)),
     row("gsize", &["OSC_GR_SIZE"], Scale::Log(0.01, 0.5)),
     row("gdensity", &["OSC_GR_DENSITY"], Scale::Log(1.0, 100.0)),
     row("gspray", &["OSC_GR_SPRAY"], Scale::Lin(0.0, 1.0)),
+    row("loop", &["OSC_SMP_LOOP"], Scale::Lin(0.0, 1.0)),
     row("detune", &["OSC_FINE_TUNE"], Scale::Lin(-1.0, 1.0)),
     row("pan", &["OSC_PAN"], Scale::Lin(0.0, 1.0)),
     row("cutoff", &["OSC_CUTOFF"], Scale::Log(20.0, 20_000.0)),
@@ -136,15 +139,16 @@ mod tests {
 
     #[test]
     fn one_takes_words_for_its_choices() {
-        assert_eq!(control_params("obssynthone", "engine", &Value::Str("wt".into())), vec![("OSC_PART_TYPE".to_owned(), 1.0 / 3.0)]);
-        assert_eq!(control_params("obssynthone", "engine", &Value::Str("grain".into()))[0].1, 1.0);
+        assert_eq!(control_params("obssynthone", "engine", &Value::Str("wt".into())), vec![("OSC_PART_TYPE".to_owned(), 0.25)]);
+        assert_eq!(control_params("obssynthone", "engine", &Value::Str("grain".into()))[0].1, 0.75);
+        assert_eq!(control_params("obssynthone", "engine", &Value::Str("smp".into()))[0].1, 1.0);
         assert_eq!(control_params("obssynthone", "s", &Value::Str("sawtooth".into()))[0].1, 0.2);
         assert!(control_params("obssynthone", "s", &Value::Str("bd".into())).is_empty(), "a drum name is not a wave");
     }
 
     #[test]
     fn pos_is_the_engines_position() {
-        assert_eq!(control_params("obssynthone", "pos", &num(0.38)), vec![("OSC_WT_MORPH".to_owned(), 0.38)]);
+        assert_eq!(control_params("obssynthone", "pos", &num(0.38)), vec![("OSC_WT_MORPH".to_owned(), 0.38), ("OSC_FM_MOD_INDEX".to_owned(), 0.38)]);
         assert_eq!(control_params("obssynthone", "pos", &num(3.0))[0].1, 1.0, "clamped");
         assert!(control_params("obssynth4d", "pos", &num(0.5)).is_empty(), "the 4D has four positions: not guessed");
     }
