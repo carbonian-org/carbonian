@@ -1,0 +1,121 @@
+.TH CARBONIAN-STRUDEL 1 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-strudel \- live coding patterns in the terminal, played as MIDI
+.SH SYNOPSIS
+.B carbonian\-strudel
+[\fB\-\-to\fR \fIPORT\fR] [\fB\-\-drums\fR \fIPORT\fR] [\fIFILE\fR]
+.br
+.B carbonian\-strudel play
+\fIPROGRAM\fR [\fB\-\-to\fR \fIPORT\fR] [\fB\-\-drums\fR \fIPORT\fR] [\fB\-\-secs\fR \fIN\fR]
+.br
+.B carbonian\-strudel query
+\fIPROGRAM\fR \fIBEGIN\fR \fIEND\fR
+.SH DESCRIPTION
+Reads a program written in a language that looks like Strudel's JavaScript (\fBs("bd sd").fast(2)\fR), runs it, and plays what it describes as MIDI through
+the ALSA sequencer. It makes no sound of its own: the sound comes from what is subscribed to its ports (ObsDrums, ObsSynth4D, ObsSynthCT1, any MIDI synth).
+The language is described in
+.BR carbonian\-strudel\-language (7).
+.PP
+With no command it opens an editor on the terminal: the program in the middle, a line of what is happening under it, a line of keys at the bottom. Running the
+program changes the music at once, at the next moment the new pattern has an event; the words that are sounding light up.
+.PP
+Notes go out of the sequencer port \fBout\fR, and the percussion channel (10) out of the port \fBdrums\fR, so a drum machine and a synth can each take what is theirs.
+.SH OPTIONS
+.TP
+.BI \-\-to " PORT"
+Subscribe the \fBout\fR port (and \fBdrums\fR, unless \fB\-\-drums\fR is given) to a MIDI client. \fIPORT\fR is part of the client's name, case aside (\fBObsSynth4D\fR), or
+\fIclient\fR:\fIport\fR as \fBaconnect \-l\fR shows them.
+.TP
+.BI \-\-drums " PORT"
+Subscribe the \fBdrums\fR port to another client.
+.TP
+.I FILE
+The program to edit. The default is \fI~/.local/share/carbonian/strudel/scratch.str\fR; a file that does not exist yet is created by the first save.
+.SH COMMANDS
+.TP
+.BI play " PROGRAM"
+Plays a program (the text itself, not a file) for \fB\-\-secs\fR seconds (default 8), without the editor. Instruments named by \fBuse\fR are started.
+.TP
+.BI query " PROGRAM BEGIN END"
+Prints the events of the program between two cycles, one line each: the whole, the part, and the value. This is what the tests compare with Strudel's own engine.
+.SH KEYS
+.SS Running
+.TP
+.B ^E, Ctrl+Enter, Alt+Enter
+Run the program. A mistake is shown under the editor and the music goes on as it was.
+.TP
+.B ^G, Ctrl+.
+Stop; again to go on. Stopping sends a panic (all sound off, all notes off, sustain up) to every port.
+.TP
+.B ^S
+Save. \fB^Q\fR quits (twice when there is something unsaved).
+.SS Moving
+.TP
+.B arrows, Home, End, PgUp, PgDn
+As usual. Home goes to the first character that is not a space, and to the very start when pressed again.
+.TP
+.B Ctrl+Left, Ctrl+Right, Alt+Left, Alt+Right, Alt+b, Alt+f
+By word: letters, digits and \fB_\fR together, any other sign by itself.
+.TP
+.B Ctrl+Home, Ctrl+End
+Start and end of the program.
+.SS Selecting
+.TP
+.B Shift + any movement
+Select. Typing replaces the selection.
+.TP
+.B ^A
+Select everything.
+.TP
+.B ^C, ^X, ^V
+Copy, cut, paste. The clipboard of the screen is used (\fBwl\-copy\fR and \fBwl\-paste\fR) when they are installed, and the editor's own otherwise. Text pasted through the terminal
+(bracketed paste) goes in as it is, without the indentation being repeated on each line.
+.SS Editing
+.TP
+.B Backspace, Delete
+One character. \fBCtrl+Backspace\fR, \fBAlt+Backspace\fR and \fBCtrl+Delete\fR (or \fBAlt+d\fR) delete a word.
+.TP
+.B ^K
+Cut from the cursor to the end of the line (the line break too at the end of one).
+.TP
+.B ^D
+Duplicate the line.
+.TP
+.B Alt+Up, Alt+Down
+Move the line (or the lines selected) up or down.
+.TP
+.B Ctrl+/, Alt+/
+Comment or uncomment the line (or the lines selected).
+.TP
+.B ^Z
+Undo.
+.PP
+Ctrl+Enter, Ctrl+. and Ctrl+/ reach the program in terminals that have the keyboard protocol on (foot has); the other keys on the list work everywhere.
+.SH INSTRUMENTS
+A program can start the instruments it plays on:
+.PP
+.nf
+use("keys", "obssynth4d", "Lush Poly Pad")
+use("drums", "obsdrums", "Night Shift")
+$: note("c3 e3 g3").to("keys")
+.fi
+.PP
+\fBuse\fR(\fInickname\fR, \fIprogram\fR, \fIpreset\fR) starts the program (\fBobssynth4d\fR, \fBobsdrums\fR or \fBobssynthct1\fR) with the preset (the kit, for the drums) when it is not
+running, and \fB.to(\fInickname\fR)\fR sends a pattern to it. Each instrument starts in a tmux window of its own, named \fInickname\fR:\fIInstrument\fR (\fBkeys:ObsSynth4D\fR), so that the
+shell docks its window there and not in the pane of the editor. Without tmux it is started as a child. Changing the preset and running again replaces the instrument; one that was
+already running is kept as it is (a preset cannot be changed from outside). The instruments this program started are closed when it ends.
+.SH ENVIRONMENT
+.TP
+.B CARBONIAN_SYNTH_DIR
+A folder to look for the instruments in, after the PATH.
+.TP
+.B WAYLAND_DISPLAY, XDG_RUNTIME_DIR
+Passed on to the instruments it starts in a tmux window (the window gets the environment of the tmux server, not this one).
+.SH FILES
+.TP
+.I ~/.local/share/carbonian/strudel/scratch.str
+The default program.
+.SH SEE ALSO
+.BR carbonian\-strudel\-language (7),
+.BR aconnect (1),
+.BR tmux (1)

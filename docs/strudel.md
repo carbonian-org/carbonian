@@ -13,11 +13,17 @@ dictionaries of scales, chords and voicings are used as data; tonal's are MIT).
     carbonian-strudel play 'PROGRAM' [--to PORT] [--drums PORT] [--secs N]
     carbonian-strudel query 'PROGRAM' BEGIN END              the events between two cycles (what the tests compare)
 
-Editor keys: `^E` (or Ctrl+Enter) runs the program, `^G` (or Ctrl+.) stops and goes, `^S` saves, `^Z` undoes, `^Q`
-quits. The words that are sounding light up. Notes go out of the port `out`, the percussion channel (10) out of the
-port `drums`; `--to` and `--drums` subscribe them to a MIDI client by part of its name (or `client:port`).
+Editor keys (all of them in `man carbonian-strudel`): `^E` or Ctrl+Enter runs, `^G` or Ctrl+. stops and goes, `^S` saves, `^Q` quits, `^Z`
+undoes. Moving: Ctrl+arrows by word, Ctrl+Home/End, Home twice. Selecting: Shift with any movement, `^A`, `^C` `^X` `^V` (the screen's
+clipboard through wl-copy when there is one; a paste through the terminal goes in as it is). Editing: Ctrl+Backspace deletes a word, `^K` cuts
+the rest of the line, `^D` duplicates it, Alt+Up/Down move it, Ctrl+/ comments. The words that are sounding light up. Notes go out of the port
+`out`, the percussion channel (10) out of the port `drums`; `--to` and `--drums` subscribe them to a MIDI client by part of its name (or
+`client:port`).
 
 ## The language
+
+The full reference is `man carbonian-strudel-language` (sources in `devtools/strudel/man`; not packaged yet: `sudo install -m644` them
+to `/usr/local/share/man`).
 
 The code looks like Strudel's JavaScript and is read here (no JavaScript engine): mini notation in strings, method
 chains, `const`, arrow functions, `$:` blocks (`_$:` muted), `setcps`/`setcpm`. Patterns: `s`, `n`, `note`, `stack`,

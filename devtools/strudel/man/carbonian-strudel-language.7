@@ -1,0 +1,130 @@
+.TH CARBONIAN-STRUDEL-LANGUAGE 7 "November 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian\-strudel\-language \- the language of carbonian\-strudel
+.SH DESCRIPTION
+A program is a list of statements. It looks like the JavaScript of Strudel (\fBhttps://strudel.cc\fR) and is read by its own parser: there is no JavaScript engine, and what is not
+described here is not there. Of Strudel's programs, the ones that use patterns, notes and controls run as they are; the sounds of Strudel itself (its samples and synths) are not
+here, because what comes out is MIDI.
+.SH STATEMENTS
+.TP
+\fB$:\fR \fIexpression\fR
+A pattern to play. Every \fB$:\fR of the program plays at the same time. \fB_$:\fR is a muted one, and \fIname\fR\fB:\fR works like \fB$:\fR. When there is none, the last expression is
+the pattern.
+.TP
+\fBconst\fR \fIname\fR \fB=\fR \fIexpression\fR
+A name for a value (\fBlet\fR and \fBvar\fR too). Arrow functions are values: \fBconst keys = x => x.s("sawtooth").gain(.5)\fR.
+.TP
+\fBsetcps\fR(\fIn\fR), \fBsetcpm\fR(\fIn\fR)
+The tempo in cycles per second or per minute (default 0.5 cycles per second, 120 beats a minute for a cycle of four).
+.TP
+\fBuse\fR(\fI"nickname"\fR, \fI"program"\fR, \fI"preset"\fR)
+An instrument (see \fBcarbonian\-strudel\fR(1)). \fB.to("nickname")\fR sends a pattern to it.
+.PP
+Comments are \fB//\fR to the end of the line. Numbers can be added, subtracted, multiplied and divided (\fB120/4\fR); \fBMath.floor\fR, \fBMath.pow\fR and the like exist. Calls of the
+browser's setup (\fBsamples\fR, \fBuseRNG\fR, \fBhush\fR, \fBloadCsound\fR...) are accepted and do nothing; so are the objects of the browser's synth libraries (\fBnew Synth()\fR, \fB.tone(...)\fR).
+.SH MINI NOTATION
+A string given to \fBs\fR, \fBn\fR, \fBnote\fR, \fBstack\fR, \fBseq\fR... or used as a pattern. Steps share one cycle:
+.TP
+.B a b c
+Three steps. \fB~\fR (or \fB\-\fR) is a rest.
+.TP
+.B [a b] c
+A group takes one step: \fBa\fR and \fBb\fR share the first half.
+.TP
+.B <a b c>
+One of them a cycle, in turn. \fB<a!2 b>\fR, \fB<a@3 b>\fR work as in a sequence.
+.TP
+.B a, b
+Together (inside a group too: \fB[a b, c]\fR; a chord is \fB[c3,e3,g3]\fR).
+.TP
+.B a | b | c
+One of them, chosen at random each cycle.
+.TP
+.B a*2  a/2
+Twice as fast, half as fast. The factor can be a pattern: \fBa*<2 3>\fR.
+.TP
+.B a!3  a!  a _
+Three copies; one more copy; \fBa\fR held for a step more (\fBa _ b\fR is \fBa@2 b\fR).
+.TP
+.B a@3
+The step is three times as long.
+.TP
+.B a?  a?0.3
+Dropped at random (half of the time, or that share).
+.TP
+.B a(3,8)  a(3,8,2)
+Three hits spread over eight steps, turned two steps later.
+.TP
+.B bd:3
+The sound \fBbd\fR, number 3 (\fBs("bd:3")\fR sets \fBs\fR and \fBn\fR).
+.PP
+A word that is a number is a number; any other is text. Note names (\fBc3\fR, \fBeb4\fR, \fBf#2\fR; \fBc3\fR is MIDI 48) are the same in the program: \fBe5\fR is a note.
+.SH PATTERNS
+.SS Making
+.TP
+.BR s ", " sound ", " n ", " note
+The sound, the number, the pitch. Without an argument (\fB.note()\fR) they turn the values the pattern has into that control.
+.TP
+.BR stack ", " cat ", " seq ", " arrange ", " timecat ", " silence
+Together; one a cycle; in one cycle; \fBarrange([4, a], [8, b])\fR a section after another, by cycles.
+.TP
+.BR sine ", " cosine ", " saw ", " isaw ", " tri ", " square ", " perlin ", " rand
+Signals from 0 to 1, taken where an event starts. \fB.segment(n)\fR makes \fIn\fR steps a cycle of one, \fB.range(a, b)\fR moves it to \fIa\fR..\fIb\fR.
+.TP
+.BR chord (...)
+Chord symbols (\fBC\fR, \fBAm7\fR, \fBG7b13\fR, \fBC^7\fR) turned into notes with \fB.voicing()\fR (dictionaries: \fB.dict("lefthand")\fR, \fBtriads\fR, \fBguidetones\fR, \fBireal\fR; \fB.anchor()\fR,
+\fB.mode()\fR) or the older \fB.voicings("lefthand")\fR. \fB.rootNotes(2)\fR gives the roots.
+.SS Time
+.TP
+.BR fast ", " slow ", " early ", " late ", " rev ", " iter ", " palindrome ", " ply ", " segment
+Their arguments can be patterns (\fB.fast("<1 2>")\fR).
+.TP
+.BR every "(n, f), " lastOf "(n, f), " off "(t, f), " superimpose "(f), " layer "(f, g...), " apply (f)
+\fBf\fR is a function: \fBx => x.rev()\fR, or a method waiting for its pattern (\fBearly(1/8)\fR, \fBrev\fR). Functions can take more parameters (\fBechoWith(4, 1/8, (x, i) => ...)\fR).
+.TP
+.BR echo "(times, time, feedback), " echoWith ", " jux ", " juxBy
+Repeats and stereo.
+.TP
+.BR euclid "(k, n), " euclidLegato "(k, n), " euclidLegatoRot "(k, n, r), " reset "(p), " restart (p)
+.SS Choosing
+.TP
+.BR mask (p),  struct (p)
+Keep the events where the pattern \fBp\fR is on (\fBx\fR or 1); \fBstruct\fR takes its rhythm.
+.TP
+.BR degrade ", " degradeBy "(x), " undegradeBy "(x), " sometimes "(f), " often ", " rarely ", " almostNever ", " almostAlways ", " sometimesBy "(x, f)"
+Random, taken from the time (the same cycle always gives the same numbers, as in Strudel).
+.SS Numbers and notes
+.TP
+.BR add ", " sub ", " mul
+On numbers and notes (\fB"0 2".add(7)\fR); on controls only with controls (\fBn("0 2").add(n(7))\fR), as in Strudel. \fBadd.out(x)\fR takes the structure from \fBx\fR, \fBadd.mix(x)\fR from both.
+.TP
+.BR scale "(\fI\(dqC:minor\(dq\fR), " scaleTranspose "(n), " transpose (n)
+Numbers are steps of the scale and notes are pulled to the nearest note of it. All the scales of tonal are there (\fBC:major\fR, \fBEb:dorian\fR, \fBC:melodic:minor\fR...).
+.SS Controls
+Every control name of Strudel works as a method (\fB.gain(.5)\fR, \fB.cutoff(800)\fR, \fB.lpf(800)\fR is \fBcutoff\fR) and is kept in the event. What MIDI uses is below.
+.SH MIDI
+.TP
+Notes
+The \fBnote\fR (a number or a name); with no \fBnote\fR, a bare note name or number, or \fBn\fR when no sound is named (with a sound, \fBn\fR picks a sample and is no pitch).
+.TP
+Percussion
+A sound named like a drum (\fBbd sd sn cp rim hh oh ch lt mt ht tom cr rd cb perc\fR, and \fBkick snare clap hat ride crash cowbell\fR) is a General MIDI drum key on channel 10, out of the \fBdrums\fR port.
+.TP
+Velocity
+\fBgain\fR, \fBvelocity\fR or \fBvel\fR: 1 is 100, up to 127.
+.TP
+Length
+The length of the event times \fBclip\fR (\fBlegato\fR), 0.9 by default.
+.TP
+Channel
+\fBmidichan\fR (1 to 16). \fB.to("nickname")\fR sends the event to the instrument of that name.
+.TP
+Controllers
+\fBccn(74).ccv(sine.segment(32))\fR: controller 74, a value from 0 to 1 (0 to 127), sent when its 7\-bit value changes. The steps come first, the controller after, as in Strudel:
+\fBccv(sine.segment(32)).ccn(74)\fR.
+.SH COMPATIBILITY
+Over three cycles, the events of the programs of the tests are the same as the ones Strudel's own engine gives (\fBdiff.sh\fR in the source). Differences, on purpose or not yet done:
+the controls hold what Strudel's do but a MIDI synth gets only what is above; \fBchop\fR, \fBloopAt\fR and the visualisations (\fBpianoroll\fR, \fBscope\fR) are accepted and do nothing;
+\fBdegradeBy\fR with a continuous pattern for the amount is not the same; the browser's synths and Csound are not here.
+.SH SEE ALSO
+.BR carbonian\-strudel (1)

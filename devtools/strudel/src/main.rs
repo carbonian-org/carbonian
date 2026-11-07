@@ -70,14 +70,14 @@ fn edit(args: &[String]) -> Result<(), String> {
         match a.as_str() {
             "--to" => dest = Some(it.next().ok_or("--to needs a MIDI port (part of its name, or client:port)")?.clone()),
             "--drums" => drums = Some(it.next().ok_or("--drums needs a MIDI port")?.clone()),
-            "-h" | "--help" => return Err("usage: carbonian-strudel [--to PORT] [--drums PORT] [FILE]   |   query 'PROGRAM' BEGIN END   |   play 'PROGRAM' [--to PORT] [--secs N]".into()),
+            "-h" | "--help" => return Err("usage: carbonian-strudel [--to PORT] [--drums PORT] [FILE]   |   query 'PROGRAM' BEGIN END   |   play 'PROGRAM' [--to PORT] [--drums PORT] [--secs N]   (man carbonian-strudel)".into()),
             f => file = Some(std::path::PathBuf::from(f)),
         }
     }
     tui::run(tui::Options { file, dest, drums })
 }
 
-/// `play 'PROGRAM' [--to PORT] [--secs N]`: plays a program through MIDI for N seconds (a test of the whole line
+/// `play 'PROGRAM' [--to PORT] [--drums PORT] [--secs N]`: plays a program through MIDI for N seconds (a test of the whole line
 /// before the editor exists).
 fn play_cmd(args: &[String]) -> Result<(), String> {
     let (mut src, mut to, mut drums, mut secs) = (None, None, None, 8.0_f64);
@@ -90,7 +90,7 @@ fn play_cmd(args: &[String]) -> Result<(), String> {
             _ => src = Some(a.clone()),
         }
     }
-    let prog = lang::run(&src.ok_or("usage: carbonian-strudel play 'PROGRAM' [--to PORT] [--secs N]")?)?;
+    let prog = lang::run(&src.ok_or("usage: carbonian-strudel play 'PROGRAM' [--to PORT] [--drums PORT] [--secs N]")?)?;
     let told = rig::launch(&prog.instruments)?;
     for t in told {
         eprintln!("carbonian-strudel: {t}");
