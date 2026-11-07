@@ -1,0 +1,9 @@
+# carbonian-strudel is built from Rust by branding/rust-deb.sh (factory/README.md, "Rust"): devtools/strudel, a pattern language and an editor for the terminal that
+# plays MIDI through the ALSA sequencer. It links libasound (the alsa crate: alsa-sys through pkg-config), so the Rust build environment needs libasound2-dev for the
+# port's architecture; the control names libasound2t64. Amd64 for now (the instruments it plays on, ~/dev/synth's Obs programs, are for the PC); widen when the
+# other ports have libasound2-dev in their build environments.
+source devtools/strudel
+arches amd64
+install man/carbonian-strudel.1 usr/share/man/man1/carbonian-strudel.1.gz 644
+install man/carbonian-strudel-language.7 usr/share/man/man7/carbonian-strudel-language.7.gz 644
+test {} query silence 0 1
