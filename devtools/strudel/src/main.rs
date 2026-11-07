@@ -1,0 +1,111 @@
+//! carbonian-strudel: live coding patterns in the terminal (docs/strudel.md).
+
+mod editor;
+mod frac;
+mod lang;
+mod midi;
+mod mini;
+mod pattern;
+mod play;
+mod rig;
+mod sys;
+mod time;
+mod tui;
+mod value;
+
+use frac::Frac;
+
+/// `query EXPR BEGIN END`: the events of the program between two cycles, one per line (what the differential
+/// test compares with the JavaScript engine).
+fn query(args: &[String]) -> Result<(), String> {
+    let [src, b, e] = args else { return Err("usage: carbonian-strudel query 'PROGRAM' BEGIN END".into()) };
+    let prog = lang::run(src)?;
+    let (b, e) = (Frac::from_f64(b.parse().map_err(|_| "BEGIN is a number")?), Frac::from_f64(e.parse().map_err(|_| "END is a number")?));
+    let mut lines: Vec<(Frac, String)> = prog
+        .pattern
+        .query_arc(b, e)
+        .iter()
+        .map(|h| {
+            let w = h.whole_or_part();
+            let whole = h.whole.map_or("~".into(), |w| format!("{} {}", w.begin.show(), w.end.show()));
+            let _ = w;
+            (h.part.begin, format!("{whole} | {} {} | {}", h.part.begin.show(), h.part.end.show(), h.value.json()))
+        })
+        .collect();
+    lines.sort();
+    for (_, l) in lines {
+        println!("{l}");
+    }
+    Ok(())
+}
+
+/// `[--to PORT] [FILE]`: the editor.
+fn edit(args: &[String]) -> Result<(), String> {
+    let (mut file, mut dest, mut drums) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--to" => dest = Some(it.next().ok_or("--to needs a MIDI port (part of its name, or client:port)")?.clone()),
+            "--drums" => drums = Some(it.next().ok_or("--drums needs a MIDI port")?.clone()),
+            "-h" | "--help" => return Err("usage: carbonian-strudel [--to PORT] [--drums PORT] [FILE]   |   query 'PROGRAM' BEGIN END   |   play 'PROGRAM' [--to PORT] [--secs N]".into()),
+            f => file = Some(std::path::PathBuf::from(f)),
+        }
+    }
+    tui::run(tui::Options { file, dest, drums })
+}
+
+/// `play 'PROGRAM' [--to PORT] [--secs N]`: plays a program through MIDI for N seconds (a test of the whole line
+/// before the editor exists).
+fn play_cmd(args: &[String]) -> Result<(), String> {
+    let (mut src, mut to, mut drums, mut secs) = (None, None, None, 8.0_f64);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--to" => to = it.next().cloned(),
+            "--drums" => drums = it.next().cloned(),
+            "--secs" => secs = it.next().and_then(|s| s.parse().ok()).ok_or("--secs needs a number")?,
+            _ => src = Some(a.clone()),
+        }
+    }
+    let prog = lang::run(&src.ok_or("usage: carbonian-strudel play 'PROGRAM' [--to PORT] [--secs N]")?)?;
+    let told = rig::launch(&prog.instruments)?;
+    for t in told {
+        eprintln!("carbonian-strudel: {t}");
+    }
+    let out = midi::Out::open(to.as_deref(), drums.as_deref())?;
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(play::Shared::new()));
+    if let Ok(mut s) = shared.lock() {
+        s.pattern = prog.pattern;
+        s.cps = prog.cps.unwrap_or(0.5);
+        s.playing = true;
+        s.instruments = prog.instruments;
+        s.generation = 1;
+    }
+    let stopper = shared.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+        if let Ok(mut s) = stopper.lock() {
+            s.quit = true;
+        }
+    });
+    play::run(&shared, &out);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    rig::shutdown();
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.first().map(String::as_str) {
+        Some("play") => play_cmd(&args[1..]),
+        Some("query") => query(&args[1..]),
+        _ => edit(&args),
+    };
+    match r {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("carbonian-strudel: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

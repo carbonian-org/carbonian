@@ -1,0 +1,196 @@
+//! From patterns to notes: a thread asks the pattern what happens in the next moments and hands each event to
+//! the MIDI port with the time it is due.
+
+use crate::frac::Frac;
+use crate::lang::note_number;
+use crate::midi::Out;
+use crate::pattern::{Hap, Pattern};
+use crate::value::Value;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How far ahead the notes are handed to the sequencer.
+const AHEAD: Duration = Duration::from_millis(120);
+const TICK: Duration = Duration::from_millis(20);
+
+/// General MIDI percussion: a sound name to its key (on channel 10).
+const DRUMS: &[(&str, u8)] = &[
+    ("bd", 36), ("kick", 36), ("rim", 37), ("sd", 38), ("snare", 38), ("cp", 39), ("clap", 39), ("lt", 41), ("hh", 42), ("ch", 42), ("mt", 45),
+    ("oh", 46), ("ht", 48), ("cr", 49), ("crash", 49), ("rd", 51), ("ride", 51), ("cb", 56), ("cowbell", 56), ("tb", 54), ("perc", 60),
+];
+
+/// What the player is told to do, and what it can say back.
+#[derive(Debug)]
+pub struct Shared {
+    pub pattern: Pattern,
+    pub cps: f64,
+    pub playing: bool,
+    /// Source locations of the events that sounded last (for the editor to light).
+    pub lit: Vec<(Instant, Vec<(usize, usize)>)>,
+    pub error: Option<String>,
+    pub quit: bool,
+    /// The instruments the running program names; the player routes them when this changes.
+    pub instruments: Vec<crate::rig::Instrument>,
+    pub generation: u64,
+}
+
+impl Shared {
+    #[must_use]
+    pub fn new() -> Shared {
+        Shared { pattern: Pattern::silence(), cps: 0.5, playing: false, lit: Vec::new(), error: None, quit: false, instruments: Vec::new(), generation: 0 }
+    }
+}
+
+impl Default for Shared {
+    fn default() -> Shared {
+        Shared::new()
+    }
+}
+
+/// The MIDI of one event: (channel 0-15, note, velocity 1-127), or None when it makes no note.
+#[must_use]
+pub fn note_of(v: &Value) -> Option<(u8, u8, u8)> {
+    let (sound, note, n, gain, chan) = match v {
+        Value::Map(_) => (v.get("s"), v.get("note"), v.get("n"), v.get("gain").or_else(|| v.get("velocity")).or_else(|| v.get("vel")), v.get("midichan").or_else(|| v.get("chan"))),
+        Value::Num(_) => (None, Some(v), None, None, None),
+        _ => return None,
+    };
+    let as_num = |x: &Value| match x {
+        Value::Num(n) => Some(*n),
+        Value::Str(s) => s.parse().ok().or_else(|| note_number(s)),
+        _ => None,
+    };
+    let drum = match sound {
+        Some(Value::Str(s)) => DRUMS.iter().find(|(name, _)| *name == &**s).map(|(_, k)| *k),
+        _ => None,
+    };
+    let velocity = gain.and_then(as_num).map_or(100.0, |g| (g * 100.0).clamp(1.0, 127.0)) as u8;
+    let pitch = note.and_then(as_num).or_else(|| if drum.is_none() { n.and_then(as_num) } else { None });
+    let key = drum.map(f64::from).or(pitch)?;
+    let channel = match chan.and_then(as_num) {
+        Some(c) => (c as u8).saturating_sub(1).min(15),
+        None if drum.is_some() => 9,
+        None => 0,
+    };
+    Some((channel, key.round().clamp(0.0, 127.0) as u8, velocity))
+}
+
+/// Plays until `Shared::quit`: the loop that turns cycles into wall-clock time.
+pub fn run(shared: &Arc<Mutex<Shared>>, out: &Out) {
+    let start = Instant::now();
+    // the cycle count was `c0` when the clock read `t0`; it moves at `cps` cycles a second from there
+    let (mut c0, mut t0, mut cps) = (0.0_f64, start, shared.lock().map_or(0.5, |s| s.cps));
+    let mut queried = Frac::ZERO;
+    let mut was_playing = false;
+    let mut routed_generation = 0;
+    loop {
+        std::thread::sleep(TICK);
+        let (pattern, new_cps, playing, quit) = match shared.lock() {
+            Ok(s) => (s.pattern.clone(), s.cps, s.playing, s.quit),
+            Err(_) => return,
+        };
+        if quit {
+            return;
+        }
+        routes(shared, out, &mut routed_generation);
+        let now = Instant::now();
+        if (new_cps - cps).abs() > f64::EPSILON {
+            c0 += now.duration_since(t0).as_secs_f64() * cps;
+            t0 = now;
+            cps = new_cps;
+        }
+        if !playing {
+            was_playing = false;
+            continue;
+        }
+        if !was_playing {
+            // (re)start from here: the next cycle boundary would wait too long, so begin at the current position
+            c0 += now.duration_since(t0).as_secs_f64() * cps;
+            t0 = now;
+            queried = Frac::from_f64(c0);
+            was_playing = true;
+        }
+        let horizon = c0 + (now + AHEAD).duration_since(t0).as_secs_f64() * cps;
+        let end = Frac::from_f64(horizon);
+        if end <= queried {
+            continue;
+        }
+        let haps = pattern.query_arc(queried, end);
+        queried = end;
+        let mut lit = Vec::new();
+        for h in haps.iter().filter(|h| h.has_onset()) {
+            if let Err(e) = send(out, h, c0, t0, cps) {
+                if let Ok(mut s) = shared.lock() {
+                    s.error = Some(e);
+                }
+                continue;
+            }
+            if let Some(w) = h.whole {
+                let at = t0 + Duration::from_secs_f64(((w.begin.to_f64() - c0) / cps).max(0.0));
+                lit.push((at, h.locs.clone()));
+            }
+        }
+        let _ = out.flush();
+        if let Ok(mut s) = shared.lock() {
+            s.lit.retain(|(at, _)| *at + Duration::from_millis(400) > now);
+            s.lit.extend(lit);
+        }
+    }
+}
+
+fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String> {
+    let Some(w) = h.whole else { return Ok(()) };
+    let Some((channel, key, velocity)) = note_of(&h.value) else { return Ok(()) };
+    let secs = (w.begin.to_f64() - c0) / cps;
+    let at = t0 + Duration::from_secs_f64(secs.max(0.0));
+    let legato = h.value.get("legato").or_else(|| h.value.get("clip")).and_then(Value::as_f64).unwrap_or(0.9);
+    let len = Duration::from_secs_f64(((w.end - w.begin).to_f64() / cps * legato).max(0.005));
+    let to = match h.value.get("to") {
+        Some(Value::Str(s)) => Some(s.to_string()),
+        _ => None,
+    };
+    out.note(at, len, channel, key, velocity, to.as_deref())
+}
+
+/// Opens the ports of the instruments a program asked for (once per run of the program).
+fn routes(shared: &Arc<Mutex<Shared>>, out: &Out, done: &mut u64) {
+    let (list, generation) = match shared.lock() {
+        Ok(s) => (s.instruments.clone(), s.generation),
+        Err(_) => return,
+    };
+    if generation == *done {
+        return;
+    }
+    *done = generation;
+    for inst in list {
+        if let Some(client) = inst.client()
+            && let Err(e) = out.route(&inst.name, client)
+            && let Ok(mut s) = shared.lock()
+        {
+            s.error = Some(e);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(src: &str) -> Value {
+        let p = crate::lang::run(src).unwrap();
+        p.pattern.query_arc(Frac::ZERO, Frac::ONE).remove(0).value
+    }
+
+    #[test]
+    fn drums_go_to_channel_ten() {
+        assert_eq!(note_of(&v("s(\"bd\")")), Some((9, 36, 100)));
+        assert_eq!(note_of(&v("s(\"hh\").gain(0.5)")), Some((9, 42, 50)));
+    }
+
+    #[test]
+    fn notes_names_and_numbers() {
+        assert_eq!(note_of(&v("note(\"c3\")")), Some((0, 48, 100)));
+        assert_eq!(note_of(&v("n(\"60\").midichan(3)")), Some((2, 60, 100)));
+        assert_eq!(note_of(&v("s(\"nothing\")")), None);
+    }
+}

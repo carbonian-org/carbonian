@@ -1,0 +1,26 @@
+[package]
+name = "carbonian-strudel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Live coding patterns in the terminal: a Rust take on Strudel (mini notation, patterns, a TUI editor) that plays through MIDI"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+doc_markdown = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+cast_possible_wrap = "allow"
+module_name_repetitions = "allow"
+
+[dependencies]
+alsa = "0.12.1"

@@ -1,0 +1,600 @@
+//! The program language: what you type in the editor. It reads like Strudel's JavaScript, `s("bd sd").fast(2)`,
+//! but it is its own small language, read and run here (no JavaScript engine):
+//!
+//!   $: s("bd*2 sd").bank("x")        a pattern to play; `name:` works too, `_$:` is muted
+//!   stack(a, b)  cat(a, b)  seq(a, b)  silence       combine patterns
+//!   s(..) n(..) note(..)             the sound, the number, the pitch       .gain(..) .legato(..) .midichan(..)
+//!   .fast(n) .slow(n) .early(t) .late(t) .rev() .every(n, x => x.rev()) .euclid(k, n) .add(n) .sub(n) .mul(n)
+//!   setcps(0.5)  setcpm(120/4)       the tempo (cycles per second, per minute)
+//!   use("lead", "obssynthct1", "Harmonic Scan Lead")   an instrument, started with its preset if it is not running;
+//!   .to("lead")                      sends a pattern to it (without .to, notes go to the notes port, drums to the drums port)
+//!   // comments, and 1 + 2 * 3 on numbers
+
+use crate::frac::Frac;
+use crate::mini;
+use crate::pattern::Pattern;
+use crate::rig::Instrument;
+use crate::value::Value;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Ident(String),
+    Num(f64),
+    Str(String, usize),
+    P(char),
+    Arrow,
+}
+
+#[derive(Clone, Debug)]
+enum Expr {
+    Num(f64),
+    Str(String, usize),
+    Ident(String),
+    List(Vec<Expr>),
+    Call(String, Vec<Expr>),
+    Method(Box<Expr>, String, Vec<Expr>),
+    Lambda(String, Box<Expr>),
+    Bin(char, Box<Expr>, Box<Expr>),
+    Neg(Box<Expr>),
+}
+
+#[derive(Debug)]
+struct Stmt {
+    label: Option<String>,
+    muted: bool,
+    expr: Expr,
+}
+
+fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
+    let b = src.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c == b'"' || c == b'\'' || c == b'`' {
+            let start = i + 1;
+            let mut j = start;
+            while j < b.len() && b[j] != c {
+                j += 1;
+            }
+            if j >= b.len() {
+                return Err(format!("a string is not closed (it starts at {i})"));
+            }
+            out.push((Tok::Str(src[start..j].to_owned(), start), i));
+            i = j + 1;
+        } else if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                i += 1;
+            }
+            let n = src[start..i].parse::<f64>().map_err(|_| format!("bad number {:?} at {start}", &src[start..i]))?;
+            out.push((Tok::Num(n), start));
+        } else if c.is_ascii_alphabetic() || c == b'_' || c == b'$' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
+                i += 1;
+            }
+            out.push((Tok::Ident(src[start..i].to_owned()), start));
+        } else if c == b'=' && b.get(i + 1) == Some(&b'>') {
+            out.push((Tok::Arrow, i));
+            i += 2;
+        } else if b"()[],.:;+-*/".contains(&c) {
+            out.push((Tok::P(c as char), i));
+            i += 1;
+        } else {
+            return Err(format!("unexpected {:?} at {i}", c as char));
+        }
+    }
+    Ok(out)
+}
+
+struct Parser {
+    t: Vec<(Tok, usize)>,
+    i: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.t.get(self.i).map(|(t, _)| t)
+    }
+
+    fn at(&self) -> usize {
+        self.t.get(self.i).map_or(usize::MAX, |(_, p)| *p)
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        if self.peek() == Some(&Tok::P(c)) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn want(&mut self, c: char) -> Result<(), String> {
+        if self.eat(c) { Ok(()) } else { Err(format!("expected {c:?} at {}", self.at())) }
+    }
+
+    fn program(&mut self) -> Result<Vec<Stmt>, String> {
+        let mut out = Vec::new();
+        while self.peek().is_some() {
+            if self.eat(';') {
+                continue;
+            }
+            out.push(self.statement()?);
+        }
+        Ok(out)
+    }
+
+    fn statement(&mut self) -> Result<Stmt, String> {
+        // `$:`, `_$:`, `name:`
+        let (mut label, mut muted) = (None, false);
+        if let (Some(Tok::Ident(name)), Some((Tok::P(':'), _))) = (self.peek().cloned(), self.t.get(self.i + 1)) {
+            self.i += 2;
+            muted = name.starts_with('_');
+            label = Some(name.trim_start_matches('_').to_owned());
+        }
+        let expr = self.expr()?;
+        self.eat(';');
+        Ok(Stmt { label, muted, expr })
+    }
+
+    fn expr(&mut self) -> Result<Expr, String> {
+        let mut l = self.term()?;
+        loop {
+            let op = if self.eat('+') {
+                '+'
+            } else if self.eat('-') {
+                '-'
+            } else {
+                break;
+            };
+            l = Expr::Bin(op, Box::new(l), Box::new(self.term()?));
+        }
+        Ok(l)
+    }
+
+    fn term(&mut self) -> Result<Expr, String> {
+        let mut l = self.unary()?;
+        loop {
+            let op = if self.eat('*') {
+                '*'
+            } else if self.eat('/') {
+                '/'
+            } else {
+                break;
+            };
+            l = Expr::Bin(op, Box::new(l), Box::new(self.unary()?));
+        }
+        Ok(l)
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        if self.eat('-') {
+            return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        let mut e = self.primary()?;
+        while self.eat('.') {
+            let Some(Tok::Ident(name)) = self.peek().cloned() else { return Err(format!("a method name was expected at {}", self.at())) };
+            self.i += 1;
+            let args = if self.eat('(') { self.args()? } else { Vec::new() };
+            e = Expr::Method(Box::new(e), name, args);
+        }
+        Ok(e)
+    }
+
+    fn args(&mut self) -> Result<Vec<Expr>, String> {
+        let mut args = Vec::new();
+        if self.eat(')') {
+            return Ok(args);
+        }
+        loop {
+            args.push(self.expr()?);
+            if self.eat(',') {
+                if self.eat(')') {
+                    break;
+                }
+                continue;
+            }
+            self.want(')')?;
+            break;
+        }
+        Ok(args)
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
+        let at = self.at();
+        match self.t.get(self.i).map(|(t, _)| t.clone()) {
+            Some(Tok::Num(n)) => {
+                self.i += 1;
+                Ok(Expr::Num(n))
+            }
+            Some(Tok::Str(s, p)) => {
+                self.i += 1;
+                Ok(Expr::Str(s, p))
+            }
+            Some(Tok::Ident(name)) => {
+                self.i += 1;
+                if self.peek() == Some(&Tok::Arrow) {
+                    self.i += 1;
+                    return Ok(Expr::Lambda(name, Box::new(self.expr()?)));
+                }
+                if self.eat('(') {
+                    let args = self.args()?;
+                    return Ok(Expr::Call(name, args));
+                }
+                Ok(Expr::Ident(name))
+            }
+            Some(Tok::P('(')) => {
+                self.i += 1;
+                let e = self.expr()?;
+                self.want(')')?;
+                Ok(e)
+            }
+            Some(Tok::P('[')) => {
+                self.i += 1;
+                let mut items = Vec::new();
+                if !self.eat(']') {
+                    loop {
+                        items.push(self.expr()?);
+                        if self.eat(',') {
+                            continue;
+                        }
+                        self.want(']')?;
+                        break;
+                    }
+                }
+                Ok(Expr::List(items))
+            }
+            other => Err(format!("unexpected {other:?} at {at}")),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Obj {
+    Pat(Pattern),
+    Num(f64),
+    Str(String, usize),
+    List(Vec<Obj>),
+    Lambda(String, Box<Expr>),
+}
+
+impl Obj {
+    fn pattern(&self) -> Result<Pattern, String> {
+        match self {
+            Obj::Pat(p) => Ok(p.clone()),
+            Obj::Num(n) => Ok(Pattern::pure(Value::Num(*n), Vec::new())),
+            Obj::Str(s, at) => mini::parse(s, *at),
+            Obj::List(items) => Ok(Pattern::fastcat(items.iter().map(Obj::pattern).collect::<Result<_, _>>()?)),
+            Obj::Lambda(..) => Err("a function was given where a pattern was expected".into()),
+        }
+    }
+
+    fn number(&self) -> Result<f64, String> {
+        match self {
+            Obj::Num(n) => Ok(*n),
+            _ => Err("a number was expected".into()),
+        }
+    }
+}
+
+/// What a program says: the patterns to play together, and the tempo if it sets one.
+#[derive(Debug)]
+pub struct Program {
+    pub pattern: Pattern,
+    pub cps: Option<f64>,
+    /// The instruments the program asked for with `use(...)`.
+    pub instruments: Vec<Instrument>,
+}
+
+const CONTROLS: &[&str] = &[
+    "gain", "velocity", "vel", "legato", "clip", "midichan", "bank", "orbit", "pan", "room", "size", "cutoff", "lpf", "hpf", "resonance", "sustain",
+    "release", "attack", "decay", "speed", "shape", "delay", "delaytime", "delayfeedback", "crush", "coarse", "accelerate", "unit", "cc", "ccn", "ccv",
+    "program", "chan", "to",
+];
+
+/// Reads and runs a program.
+///
+/// # Errors
+/// The first thing wrong: a position in the text and what was expected.
+pub fn run(src: &str) -> Result<Program, String> {
+    let toks = lex(src)?;
+    let stmts = Parser { t: toks, i: 0 }.program()?;
+    let mut cps = None;
+    let mut instruments = Vec::new();
+    let mut labelled = Vec::new();
+    let mut last_plain = None;
+    for s in &stmts {
+        // the tempo is a statement, not a pattern
+        if let Expr::Call(name, args) = &s.expr
+            && (name == "setcps" || name == "setcpm")
+        {
+            let v = args.first().map(|a| eval(a, &HashMap::new())).transpose()?.ok_or("setcps needs a number")?.number()?;
+            cps = Some(if name == "setcpm" { v / 60.0 } else { v });
+            continue;
+        }
+        // `use("lead", "obssynthct1", "Harmonic Scan Lead")`: an instrument, not a pattern
+        if let Expr::Call(name, args) = &s.expr
+            && name == "use"
+        {
+            let text = |i: usize| match args.get(i) {
+                Some(Expr::Str(t, _)) => Some(t.clone()),
+                _ => None,
+            };
+            let (Some(n), Some(app)) = (text(0), text(1)) else { return Err("use(\"name\", \"instrument\", \"preset\"): a name and an instrument are needed".into()) };
+            instruments.push(Instrument { name: n, app, preset: text(2) });
+            continue;
+        }
+        let pat = eval(&s.expr, &HashMap::new())?.pattern()?;
+        if s.label.is_some() {
+            if !s.muted {
+                labelled.push(pat);
+            }
+        } else {
+            last_plain = Some(pat);
+        }
+    }
+    let pattern = if labelled.is_empty() { last_plain.unwrap_or_else(Pattern::silence) } else { Pattern::stack(labelled) };
+    Ok(Program { pattern, cps, instruments })
+}
+
+type Env = HashMap<String, Obj>;
+
+fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
+    match e {
+        Expr::Num(n) => Ok(Obj::Num(*n)),
+        Expr::Str(s, at) => Ok(Obj::Str(s.clone(), *at)),
+        Expr::List(items) => Ok(Obj::List(items.iter().map(|i| eval(i, env)).collect::<Result<_, _>>()?)),
+        Expr::Lambda(p, body) => Ok(Obj::Lambda(p.clone(), body.clone())),
+        Expr::Neg(x) => Ok(Obj::Num(-eval(x, env)?.number()?)),
+        Expr::Bin(op, a, b) => {
+            let (x, y) = (eval(a, env)?.number()?, eval(b, env)?.number()?);
+            Ok(Obj::Num(match op {
+                '+' => x + y,
+                '-' => x - y,
+                '*' => x * y,
+                _ => x / y,
+            }))
+        }
+        Expr::Ident(name) => match env.get(name) {
+            Some(o) => Ok(o.clone()),
+            None if name == "silence" => Ok(Obj::Pat(Pattern::silence())),
+            None => Err(format!("{name} is not defined")),
+        },
+        Expr::Call(name, args) => {
+            let a: Vec<Obj> = args.iter().map(|x| eval(x, env)).collect::<Result<_, _>>()?;
+            call(name, &a)
+        }
+        Expr::Method(obj, name, args) => {
+            let recv = eval(obj, env)?;
+            let a: Vec<Obj> = args.iter().map(|x| eval(x, env)).collect::<Result<_, _>>()?;
+            method(&recv, name, &a)
+        }
+    }
+}
+
+fn pats(args: &[Obj]) -> Result<Vec<Pattern>, String> {
+    // a single list argument is the list of patterns
+    if let [Obj::List(items)] = args {
+        return items.iter().map(Obj::pattern).collect();
+    }
+    args.iter().map(Obj::pattern).collect()
+}
+
+fn call(name: &str, args: &[Obj]) -> Result<Obj, String> {
+    let one = || args.first().ok_or_else(|| format!("{name} needs an argument")).and_then(Obj::pattern);
+    Ok(Obj::Pat(match name {
+        "stack" => Pattern::stack(pats(args)?),
+        "cat" | "slowcat" => Pattern::slowcat(pats(args)?),
+        "seq" | "fastcat" => Pattern::fastcat(pats(args)?),
+        "silence" => Pattern::silence(),
+        "s" | "sound" => one()?.fmap(sound_control),
+        "n" => one()?.fmap(|v| Value::control("n", v.clone())),
+        "note" => one()?.fmap(|v| Value::control("note", v.clone())),
+        c if CONTROLS.contains(&c) => one()?.fmap({
+            let key = c.to_owned();
+            move |v| Value::control(&key, v.clone())
+        }),
+        _ => return Err(format!("{name}() is not a function I know")),
+    }))
+}
+
+/// `s("bd:3")` is the sound `bd`, number 3.
+fn sound_control(v: &Value) -> Value {
+    if let Value::Str(s) = v
+        && let Some((name, n)) = s.split_once(':')
+        && let Ok(num) = n.parse::<f64>()
+    {
+        return Value::control("s", Value::Str(name.into())).union(&Value::control("n", Value::Num(num)));
+    }
+    Value::control("s", v.clone())
+}
+
+/// A method that takes a time or a factor: a plain number goes straight in, anything else is a pattern of them.
+fn patterned(arg: &Obj, recv: &Pattern, f: impl Fn(&Pattern, Frac) -> Pattern + Send + Sync + 'static) -> Result<Pattern, String> {
+    if let Obj::Num(n) = arg {
+        return Ok(f(recv, Frac::from_f64(*n)));
+    }
+    let arg = arg.pattern()?;
+    let recv = recv.clone();
+    Ok(Pattern::bind_inner(&arg, move |v| f(&recv, Frac::from_f64(v.as_f64().unwrap_or(0.0)))))
+}
+
+fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
+    let p = recv.pattern()?;
+    let arg = |i: usize| args.get(i).ok_or_else(|| format!(".{name}() needs an argument"));
+    Ok(Obj::Pat(match name {
+        "fast" => patterned(arg(0)?, &p, Pattern::fast)?,
+        "slow" => patterned(arg(0)?, &p, Pattern::slow)?,
+        "early" => patterned(arg(0)?, &p, Pattern::early)?,
+        "late" => patterned(arg(0)?, &p, Pattern::late)?,
+        "rev" => p.rev(),
+        "every" => {
+            let n = arg(0)?.number()? as i64;
+            let Obj::Lambda(param, body) = arg(1)? else { return Err(".every(n, f): f must be a function, x => x.rev()".into()) };
+            let (param, body) = (param.clone(), body.clone());
+            let mut err = None;
+            let out = p.every(n, |x| {
+                let mut env = Env::new();
+                env.insert(param.clone(), Obj::Pat(x.clone()));
+                match eval(&body, &env).and_then(|o| o.pattern()) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        err = Some(e);
+                        x
+                    }
+                }
+            });
+            if let Some(e) = err {
+                return Err(e);
+            }
+            out
+        }
+        "euclid" => p.euclid(arg(0)?.number()? as i64, arg(1)?.number()? as i64, args.get(2).map_or(Ok(0.0), Obj::number)? as i64),
+        "add" | "sub" | "mul" => {
+            let op = name.to_owned();
+            p.app_left(&arg(0)?.pattern()?, move |l, r| arith(&op, l, r))
+        }
+        "s" | "sound" => p.app_left(&arg(0)?.pattern()?, |l, r| l.union(&sound_control(r))),
+        "n" | "note" => {
+            let key = name.to_owned();
+            p.app_left(&arg(0)?.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
+        }
+        c if CONTROLS.contains(&c) => {
+            let key = c.to_owned();
+            p.app_left(&arg(0)?.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
+        }
+        _ => return Err(format!(".{name}() is not a method I know")),
+    }))
+}
+
+/// Note names to MIDI numbers: c3 is 48 (the middle of the keyboard is c4... as in Strudel c3 = 48), `eb4`, `f#2`.
+#[must_use]
+pub fn note_number(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let base = match b.first()?.to_ascii_lowercase() {
+        b'c' => 0,
+        b'd' => 2,
+        b'e' => 4,
+        b'f' => 5,
+        b'g' => 7,
+        b'a' => 9,
+        b'b' => 11,
+        _ => return None,
+    };
+    let mut i = 1;
+    let mut acc = 0;
+    while i < b.len() && matches!(b[i], b'#' | b's' | b'b' | b'f') {
+        acc += if b[i] == b'#' || b[i] == b's' { 1 } else { -1 };
+        i += 1;
+    }
+    let oct: i32 = if i < b.len() { s[i..].parse().ok()? } else { 3 };
+    Some(f64::from((oct + 1) * 12 + base + acc))
+}
+
+fn number_of(v: &Value) -> Option<f64> {
+    match v {
+        Value::Num(n) => Some(*n),
+        Value::Str(s) => s.parse().ok().or_else(|| note_number(s)),
+        _ => None,
+    }
+}
+
+fn op(name: &str, a: f64, b: f64) -> f64 {
+    match name {
+        "add" => a + b,
+        "sub" => a - b,
+        _ => a * b,
+    }
+}
+
+/// `.add(7)` on controls changes the pitch (`note`, `n`); between two numbers it is plain arithmetic.
+fn arith(name: &str, l: &Value, r: &Value) -> Value {
+    match (l, r) {
+        (Value::Map(m), _) => {
+            let mut out = (**m).clone();
+            for key in ["note", "n"] {
+                if let Some(cur) = out.get(key).and_then(number_of) {
+                    let by = match r {
+                        Value::Map(rm) => rm.get(key).and_then(number_of),
+                        other => number_of(other),
+                    };
+                    if let Some(by) = by {
+                        out.insert(key.to_owned(), Value::Num(op(name, cur, by)));
+                    }
+                }
+            }
+            Value::Map(std::sync::Arc::new(out))
+        }
+        _ => match (number_of(l), number_of(r)) {
+            (Some(a), Some(b)) => Value::Num(op(name, a, b)),
+            _ => l.clone(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn out(src: &str, cycles: i64) -> Vec<String> {
+        let prog = run(src).unwrap();
+        let mut v: Vec<String> = prog
+            .pattern
+            .query_arc(Frac::ZERO, Frac::int(cycles))
+            .iter()
+            .filter(|h| h.has_onset())
+            .map(|h| format!("{}-{} {}", h.whole_or_part().begin.show(), h.whole_or_part().end.show(), h.value.json()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn sounds_and_controls() {
+        assert_eq!(out("s(\"bd sd\")", 1), ["0-1/2 {\"s\":\"bd\"}", "1/2-1 {\"s\":\"sd\"}"]);
+        assert_eq!(out("s(\"bd:3\").gain(0.5)", 1), ["0-1 {\"gain\":0.5,\"n\":3,\"s\":\"bd\"}"]);
+    }
+
+    #[test]
+    fn methods_chain_and_take_patterns() {
+        assert_eq!(out("n(\"0 1\").fast(2)", 1).len(), 4);
+        assert_eq!(out("n(\"0\").fast(\"<1 2>\")", 2).len(), 3);
+        assert_eq!(out("n(\"0 1\").add(7)", 1), ["0-1/2 {\"n\":7}", "1/2-1 {\"n\":8}"]);
+    }
+
+    #[test]
+    fn every_takes_a_function() {
+        let v = out("n(\"0 1\").every(2, x => x.rev())", 2);
+        assert_eq!(v, ["0-1/2 {\"n\":1}", "1-3/2 {\"n\":0}", "1/2-1 {\"n\":0}", "3/2-2 {\"n\":1}"]);
+    }
+
+    #[test]
+    fn labels_and_tempo() {
+        let p = run("setcpm(120/4)\n$: s(\"a\")\n_$: s(\"b\")\nx: s(\"c\")").unwrap();
+        assert_eq!(p.cps, Some(0.5));
+        assert_eq!(p.pattern.query_arc(Frac::ZERO, Frac::ONE).len(), 2);
+    }
+
+    #[test]
+    fn note_names() {
+        assert_eq!(note_number("c3"), Some(48.0));
+        assert_eq!(note_number("a4"), Some(69.0));
+        assert_eq!(note_number("eb3"), Some(51.0));
+        assert_eq!(note_number("f#2"), Some(42.0));
+    }
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        assert!(run("s(\"bd\").nope()").unwrap_err().contains("nope"));
+        assert!(run("s(\"bd").unwrap_err().contains("not closed"));
+    }
+}

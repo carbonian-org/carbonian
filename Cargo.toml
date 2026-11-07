@@ -10,6 +10,7 @@ members = [
     "devtools/clock",
     "devtools/arrange",
     "devtools/games",
+    "devtools/strudel",
     "devtools/deck",
     "devtools/keyboard",
     "devtools/link",
