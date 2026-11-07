@@ -1,0 +1,157 @@
+//! What a program's controls do to each instrument: the conversion layer between Strudel's words (`cutoff(800)`,
+//! `attack(.2)`, `s("sawtooth")`) and a synth's own parameters (names and ranges as its panel has them). The synths
+//! keep their conventions (ObsSynth4D's `OSC1_CUTOFF`, One's `OSC_CUTOFF`); every difference lives here, as data.
+//! `pos`, `engine`, `gsize`, `gdensity` and `gspray` are ours (Strudel has no control for a wavetable's position).
+
+use crate::value::Value;
+
+/// How a control's value becomes a parameter's 0..1.
+#[derive(Clone, Copy, Debug)]
+enum Scale {
+    Lin(f64, f64),
+    Log(f64, f64),
+    /// a choice by index 0..=max
+    Steps(f64),
+}
+
+struct Row {
+    control: &'static str,
+    /// the parameters it sets; a `*` stands for the oscillators 1 to 4
+    params: &'static [&'static str],
+    scale: Scale,
+    /// words that stand for a number (`engine("wt")`)
+    words: &'static [(&'static str, f64)],
+}
+
+const fn row(control: &'static str, params: &'static [&'static str], scale: Scale) -> Row {
+    Row { control, params, scale, words: &[] }
+}
+
+const WAVES: &[(&str, f64)] = &[("sine", 0.0), ("sawtooth", 1.0), ("saw", 1.0), ("square", 2.0), ("triangle", 3.0), ("tri", 3.0), ("pulse", 4.0), ("noise", 5.0), ("white", 5.0)];
+const ENGINES: &[(&str, f64)] = &[("std", 0.0), ("wt", 1.0), ("wavetable", 1.0), ("fm", 2.0), ("gr", 3.0), ("grain", 3.0), ("granular", 3.0)];
+
+/// ObsSynth4D: the four oscillators together (a program's `cutoff` is the voice's), the master delay.
+const SYNTH4D: &[Row] = &[
+    row("cutoff", &["OSC*_CUTOFF"], Scale::Log(20.0, 20_000.0)),
+    row("resonance", &["OSC*_RESO"], Scale::Lin(0.0, 20.0)),
+    row("pan", &["OSC*_PAN"], Scale::Lin(0.0, 1.0)),
+    row("delay", &["DLY_MIX"], Scale::Lin(0.0, 1.0)),
+    row("delayfeedback", &["DLY_FB"], Scale::Lin(0.0, 1.0)),
+];
+
+/// ObsSynth One: one oscillator, four engines.
+const ONE: &[Row] = &[
+    Row { control: "engine", params: &["OSC_PART_TYPE"], scale: Scale::Steps(3.0), words: ENGINES },
+    Row { control: "s", params: &["OSC_WAVE"], scale: Scale::Steps(5.0), words: WAVES },
+    row("pos", &["OSC_WT_MORPH"], Scale::Lin(0.0, 1.0)),
+    row("fmi", &["OSC_FM_MOD_INDEX"], Scale::Lin(0.0, 20.0)),
+    row("fmh", &["OSC_FM_MOD_RATIO"], Scale::Log(0.1, 16.0)),
+    row("gsize", &["OSC_GR_SIZE"], Scale::Log(0.01, 0.5)),
+    row("gdensity", &["OSC_GR_DENSITY"], Scale::Log(1.0, 100.0)),
+    row("gspray", &["OSC_GR_SPRAY"], Scale::Lin(0.0, 1.0)),
+    row("detune", &["OSC_FINE_TUNE"], Scale::Lin(-1.0, 1.0)),
+    row("pan", &["OSC_PAN"], Scale::Lin(0.0, 1.0)),
+    row("cutoff", &["OSC_CUTOFF"], Scale::Log(20.0, 20_000.0)),
+    row("resonance", &["OSC_RESO"], Scale::Lin(0.0, 20.0)),
+    row("hcutoff", &["OSC_HPF"], Scale::Log(20.0, 2000.0)),
+    row("attack", &["OSC_AMP_ATK"], Scale::Log(0.001, 2.0)),
+    row("decay", &["OSC_AMP_DEC"], Scale::Log(0.001, 2.0)),
+    row("sustain", &["OSC_AMP_SUS"], Scale::Lin(0.0, 1.0)),
+    row("release", &["OSC_AMP_REL"], Scale::Log(0.01, 5.0)),
+    row("lpattack", &["OSC_FILT_ATK"], Scale::Log(0.001, 2.0)),
+    row("lpdecay", &["OSC_FILT_DEC"], Scale::Log(0.001, 2.0)),
+    row("lpsustain", &["OSC_FILT_SUS"], Scale::Lin(0.0, 1.0)),
+    row("lprelease", &["OSC_FILT_REL"], Scale::Log(0.01, 5.0)),
+    row("lpenv", &["OSC_FILT_ENV_AMT"], Scale::Lin(-4.0, 4.0)),
+    row("distort", &["GLB_TUBE_MIX"], Scale::Lin(0.0, 1.0)),
+    row("delay", &["GLB_DLY_MIX"], Scale::Lin(0.0, 1.0)),
+    row("delayfeedback", &["GLB_DLY_FB"], Scale::Lin(0.0, 0.95)),
+    row("delaytime", &["GLB_DLY_L", "GLB_DLY_R"], Scale::Log(0.01, 2.0)),
+];
+
+fn norm(scale: Scale, x: f64) -> f64 {
+    let n = match scale {
+        Scale::Lin(lo, hi) => (x - lo) / (hi - lo),
+        Scale::Log(lo, hi) => (x.max(lo) / lo).ln() / (hi / lo).ln(),
+        Scale::Steps(max) => x / max,
+    };
+    n.clamp(0.0, 1.0)
+}
+
+/// What a program's control does to a plugin: (the parameter's name, its value in 0..1). Only what is known of the
+/// plugin: the others' controls are kept in the event and no more.
+#[must_use]
+pub fn control_params(kind: &str, control: &str, value: &Value) -> Vec<(String, f64)> {
+    let table = if kind.contains("obssynthone") {
+        ONE
+    } else if kind.contains("obssynth4d") {
+        SYNTH4D
+    } else {
+        return Vec::new();
+    };
+    let Some(row) = table.iter().find(|r| r.control == control) else { return Vec::new() };
+    let x = match value {
+        Value::Str(s) => {
+            let w = s.to_lowercase();
+            match row.words.iter().find(|(n, _)| *n == w) {
+                Some(&(_, i)) => i,
+                None => match s.parse::<f64>() {
+                    Ok(n) if row.words.is_empty() => n,
+                    _ => return Vec::new(),
+                },
+            }
+        }
+        v => match v.as_f64() {
+            Some(n) => n,
+            None => return Vec::new(),
+        },
+    };
+    let n = norm(row.scale, x);
+    row.params
+        .iter()
+        .flat_map(|p| match p.split_once('*') {
+            Some((a, b)) => (1..=4).map(|i| format!("{a}{i}{b}")).collect::<Vec<_>>(),
+            None => vec![(*p).to_owned()],
+        })
+        .map(|p| (p, n))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn num(x: f64) -> Value {
+        Value::Num(x)
+    }
+
+    #[test]
+    fn a_cutoff_in_hz_is_on_the_log_scale() {
+        let p = control_params("obssynth4d", "cutoff", &num(10_000.0));
+        assert_eq!(p.len(), 4);
+        assert!((p[0].1 - 0.8997).abs() < 0.001, "10 kHz is the panel's default, 0.8997");
+        assert!(control_params("obssynth4d", "cutoff", &num(5.0))[0].1 >= 0.0);
+        assert!(control_params("obsdrums", "cutoff", &num(800.0)).is_empty());
+    }
+
+    #[test]
+    fn one_takes_words_for_its_choices() {
+        assert_eq!(control_params("obssynthone", "engine", &Value::Str("wt".into())), vec![("OSC_PART_TYPE".to_owned(), 1.0 / 3.0)]);
+        assert_eq!(control_params("obssynthone", "engine", &Value::Str("grain".into()))[0].1, 1.0);
+        assert_eq!(control_params("obssynthone", "s", &Value::Str("sawtooth".into()))[0].1, 0.2);
+        assert!(control_params("obssynthone", "s", &Value::Str("bd".into())).is_empty(), "a drum name is not a wave");
+    }
+
+    #[test]
+    fn pos_is_the_engines_position() {
+        assert_eq!(control_params("obssynthone", "pos", &num(0.38)), vec![("OSC_WT_MORPH".to_owned(), 0.38)]);
+        assert_eq!(control_params("obssynthone", "pos", &num(3.0))[0].1, 1.0, "clamped");
+        assert!(control_params("obssynth4d", "pos", &num(0.5)).is_empty(), "the 4D has four positions: not guessed");
+    }
+
+    #[test]
+    fn delay_time_sets_both_sides() {
+        let p = control_params("obssynthone", "delaytime", &num(0.375));
+        assert_eq!(p.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["GLB_DLY_L", "GLB_DLY_R"]);
+    }
+}

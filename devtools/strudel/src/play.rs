@@ -185,8 +185,7 @@ fn send(out: &Out, h: &Hap, c0: f64, t0: Instant, cps: f64) -> Result<(), String
         && let Value::Map(m) = &h.value
     {
         for (control, v) in m.iter() {
-            let Some(x) = v.as_f64() else { continue };
-            for (name, value) in crate::clap::control_params(&engine.kind, control, x) {
+            for (name, value) in crate::maps::control_params(&engine.kind, control, v) {
                 if let Some(p) = engine.param(&name) {
                     engine.send(at, crate::clap::Ev::Param { id: p.id, value: p.min + value * (p.max - p.min) });
                 }

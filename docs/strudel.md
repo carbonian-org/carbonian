@@ -44,6 +44,14 @@ ones) into it and plays its sound through ALSA, with the notes placed by their e
 `resonance`, `pan` and `delay` become the plugin's parameters, and changing the preset in the line changes the one that is playing. `use`
 keeps working for an instrument that is a program of its own. Plugins are looked for in `$CARBONIAN_CLAP_DIR`, `~/.clap`, `/usr/lib/clap`.
 
+The synths keep their own parameter names and ranges; the conversion from the program's words is data in `src/maps.rs`, one table per instrument.
+For **ObsSynth One** (one oscillator, four engines) the table covers `engine("std"|"wt"|"fm"|"grain")`, `s("sine"|"sawtooth"|"square"|"triangle"|"pulse"|"noise")`,
+`pos` (0..1: the wavetable's frame, the grains' read point), `fmi`, `fmh`, `gsize`, `gdensity`, `gspray`, `cutoff`, `resonance`, `hcutoff`, `attack`/`decay`/`sustain`/`release`,
+`lpattack`... `lprelease`, `lpenv`, `distort`, `delay`, `delayfeedback`, `delaytime`. `pos`, `engine`, `gsize`, `gdensity` and `gspray` are ours (Strudel has no control for them):
+
+    clap("one", "obssynthone", "Morph Pad")
+    note("c3 e3 g3 c4").engine("wt").pos(sine.range(0, 1).slow(4)).cutoff(3000).to("one")
+
 Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
 one goes). `ccn(74).ccv(sine.segment(32))` sends controller changes (only when the 7-bit value changes).
 

@@ -489,39 +489,6 @@ pub fn start(nick: &str, kind: &str) -> Result<Arc<Engine>, String> {
     Ok(eng)
 }
 
-/// What a program's control (`cutoff(800)`) does to a plugin: (the parameter's name, the value in the parameter's range).
-/// Only what is known of the plugin: the others' controls are kept in the event and no more.
-#[must_use]
-pub fn control_params(kind: &str, control: &str, value: f64) -> Vec<(String, f64)> {
-    if !kind.contains("obssynth4d") {
-        return Vec::new();
-    }
-    let per_osc = |suffix: &str, v: f64| (1..=4).map(|i| (format!("OSC{i}_{suffix}"), v.clamp(0.0, 1.0))).collect::<Vec<_>>();
-    match control {
-        // Hz on a log scale from 20 Hz to 20 kHz, as the panel draws it
-        "cutoff" => per_osc("CUTOFF", (value.max(20.0) / 20.0).ln() / 1000f64.ln()),
-        "resonance" => per_osc("RESO", value / 20.0),
-        "pan" => per_osc("PAN", value),
-        "delay" => vec![("DLY_MIX".to_owned(), value.clamp(0.0, 1.0))],
-        "delayfeedback" => vec![("DLY_FB".to_owned(), value.clamp(0.0, 1.0))],
-        _ => Vec::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cutoff_in_hz_is_on_the_log_scale() {
-        let p = control_params("obssynth4d", "cutoff", 10_000.0);
-        assert_eq!(p.len(), 4);
-        assert!((p[0].1 - 0.8997).abs() < 0.001, "10 kHz is the panel's default, 0.8997");
-        assert!(control_params("obssynth4d", "cutoff", 5.0)[0].1 >= 0.0);
-        assert_eq!(control_params("obsdrums", "cutoff", 800.0), Vec::<(String, f64)>::new());
-    }
-}
-
 /// Every engine's voices off, now.
 pub fn all_off() {
     if let Ok(all) = ENGINES.lock()

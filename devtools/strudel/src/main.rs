@@ -5,6 +5,7 @@ mod controls;
 mod editor;
 mod frac;
 mod lang;
+mod maps;
 mod midi;
 mod mini;
 mod pattern;
