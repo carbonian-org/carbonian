@@ -6,6 +6,22 @@ use crate::pattern::{Hap, Pattern, truthy};
 use crate::time::Span;
 use crate::value::Value;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Cycles per second, for the methods that fit sounds to the tempo (`loopAt`, `splice`, `fit`); Strudel's default is 0.5.
+static CPS: AtomicU64 = AtomicU64::new(0x7FF8_0000_0000_0000); // NaN: not set
+
+/// The tempo a program set, or `default` (Strudel's methods differ: `loopAt` falls back to 0.5, `splice` and `fit` to 1).
+#[must_use]
+pub fn cps_or(default: f64) -> f64 {
+    let x = f64::from_bits(CPS.load(Ordering::Relaxed));
+    if x.is_nan() { default } else { x }
+}
+
+pub fn set_cps(x: f64) {
+    CPS.store(x.to_bits(), Ordering::Relaxed);
+}
+
 /// The span with `f` applied to the cycle position of both ends (Strudel's `withCycle`).
 fn with_cycle(span: Span, f: &impl Fn(Frac) -> Frac) -> Span {
     let sam = span.begin.sam();
@@ -187,6 +203,67 @@ impl Pattern {
     pub fn when_on(&self, on: &Pattern, f: impl Fn(Pattern) -> Pattern + Send + Sync + 'static) -> Pattern {
         let p = self.clone();
         Pattern::bind_inner(on, move |v| if truthy(v) { f(p.clone()) } else { p.clone() })
+    }
+
+    /// `f` applied on the pieces `pieces` marks (a true value: `f` of that piece, as `ribbon` takes it), the rest of
+    /// the time the pattern as it is; the structure comes from the pieces (Strudel's `into`).
+    #[must_use]
+    pub fn apply_into(&self, pieces: &Pattern, f: impl Fn(Pattern) -> Pattern + Send + Sync + 'static) -> Pattern {
+        let (p, pieces) = (self.clone(), pieces.clone());
+        Pattern::new(move |span| {
+            let mut out = Vec::new();
+            for o in pieces.query(span) {
+                let Some(w) = o.whole else { continue };
+                let inner = if truthy(&o.value) { f(p.ribbon(w.begin, w.end - w.begin)) } else { p.clone() };
+                for i in inner.query(o.part) {
+                    let mut locs = o.locs.clone();
+                    locs.extend(i.locs.iter().copied());
+                    out.push(Hap { locs, ..i });
+                }
+            }
+            out
+        })
+    }
+
+    /// A stretch of `cycles` cycles from `offset`, repeated.
+    #[must_use]
+    pub fn ribbon(&self, offset: Frac, cycles: Frac) -> Pattern {
+        self.early(offset).reset(&Pattern::pure(Value::Num(1.0), Vec::new()).slow(cycles), true)
+    }
+
+    /// The steps of `from` slid towards those of `to` by `by` (0..1): `euclidish`.
+    #[must_use]
+    pub fn morph(from: &[bool], to: &[bool], by: Frac) -> Pattern {
+        if from.is_empty() {
+            return Pattern::silence();
+        }
+        let dur = Frac::ONE / Frac::int(from.len() as i64);
+        let positions = |l: &[bool]| -> Vec<Frac> { l.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| Frac::new(i as i64, l.len() as i64)).collect() };
+        let arcs: Vec<Span> = positions(from)
+            .into_iter()
+            .zip(positions(to))
+            .map(|(a, b)| {
+                let begin = by * (b - a) + a;
+                Span::new(begin, begin + dur)
+            })
+            .collect();
+        Pattern::new(move |span| {
+            let cycle = span.begin.sam();
+            let cycle_arc = Span::new(span.begin - cycle, span.end - cycle);
+            arcs.iter()
+                .filter_map(|whole| {
+                    let part = whole.intersect(cycle_arc)?;
+                    Some(Hap {
+                        whole: Some(whole.map(|x| x + cycle)),
+                        part: part.map(|x| x + cycle),
+                        value: Value::Bool(true),
+                        locs: Vec::new(),
+                        scale: None,
+                    })
+                })
+                .collect()
+        })
+        .split_queries()
     }
 
     /// Booleans turned over (`invert`).

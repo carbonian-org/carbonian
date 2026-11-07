@@ -105,6 +105,7 @@ pub fn run(shared: &Arc<Mutex<Shared>>, out: &Out) {
             let _ = out.panic();
         }
         let now = Instant::now();
+        crate::ops::set_cps(new_cps);
         if (new_cps - cps).abs() > f64::EPSILON {
             c0 += now.duration_since(t0).as_secs_f64() * cps;
             t0 = now;

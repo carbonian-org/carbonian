@@ -4,6 +4,7 @@
 
 use super::{Obj, apply, apply_n};
 use crate::frac::Frac;
+use crate::time::Span;
 use crate::pattern::Pattern;
 use crate::value::Value;
 use std::sync::Arc;
@@ -167,6 +168,38 @@ fn run_n(n: f64) -> Pattern {
 fn binary_bits(n: f64, n_bits: i64) -> Pattern {
     let bits = (0..n_bits).map(|i| pure_num(f64::from((n as i64 as i32).wrapping_shr(u32::try_from(n_bits - 1 - i).unwrap_or(0)) & 1))).collect();
     Pattern::fastcat(bits)
+}
+
+
+/// `p` with the controls `kv` set on every event (a Map value gets them added, anything else is left).
+fn with_controls(p: &Pattern, kv: Vec<(&'static str, Value)>) -> Pattern {
+    p.fmap(move |v| match v {
+        Value::Map(_) => kv.iter().fold(v.clone(), |acc, (k, x)| acc.union(&Value::control(k, x.clone()))),
+        other => other.clone(),
+    })
+}
+
+fn jux_by(p: &Pattern, by: f64, f: &Arc<dyn Fn(Pattern) -> Pattern + Send + Sync>) -> Pattern {
+    let pan = |p: &Pattern, d: f64| {
+        p.fmap(move |v| {
+            let cur = v.get("pan").and_then(Value::as_f64).unwrap_or(0.5);
+            v.union(&Value::control("pan", Value::Num(cur + d)))
+        })
+    };
+    Pattern::stack(vec![pan(p, -by / 2.0), f(pan(p, by / 2.0))])
+}
+
+fn slice_values(n: i64) -> Vec<Value> {
+    (0..n)
+        .map(|i| {
+            let (b, e) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
+            Value::control("begin", Value::Num(b)).union(&Value::control("end", Value::Num(e)))
+        })
+        .collect()
+}
+
+fn fade_gain(p: f64) -> f64 {
+    if p < 0.5 { 1.0 } else { 1.0 - (p - 0.5) / 0.5 }
 }
 
 const NOT_MINE: &str = "\u{0}not here";
@@ -429,6 +462,216 @@ fn method_inner(p: &Pattern, name: &str, args: &[Obj]) -> Result<Pattern, String
         "resetAll" => op_how("keep", "reset", &p, &arg(0)?.pattern()?).ok_or("bad")?,
         "restartAll" => op_how("keep", "restart", &p, &arg(0)?.pattern()?).ok_or("bad")?,
         n if OPS.contains(&n) && !matches!(n, "add" | "sub" | "mul") => op_how(n, "in", &p, &arg(0)?.pattern()?).ok_or("bad")?,
+
+        "juxBy" | "juxby" | "jux" | "juxFlipBy" | "juxflipby" | "fluxBy" | "fluxby" | "juxFlip" | "juxflip" | "flux" => {
+            let flip = name.to_lowercase().contains("flip") || name.to_lowercase().contains("flux");
+            let single = matches!(name, "jux" | "juxFlip" | "juxflip" | "flux");
+            let (by, f) = if single { (Obj::Num(1.0), func(arg(0)?)?) } else { (arg(0)?.clone(), func(arg(1)?)?) };
+            if flip {
+                // the amount alternates a cycle at a time: slowcat(by, -by)
+                let by_pat = by.pattern()?;
+                let alt = Pattern::slowcat(vec![by_pat.clone(), by_pat.fmap(|v| Value::Num(-num_of(v)))]);
+                Pattern::bind_inner(&alt, move |v| jux_by(&p, num_of(v), &f))
+            } else {
+                reg(&[by], 1, move |a| jux_by(&p, a[0], &f))?
+            }
+        }
+        "bite" => {
+            let n = arg(0)?.pattern()?;
+            let idx = arg(1)?.pattern()?;
+            let pairs = idx.app_left(&n, |i, n| Value::control("i", i.clone()).union(&Value::control("n", n.clone())));
+            Pattern::bind_squeeze(&pairs, move |v| {
+                let i = v.get("i").map_or(0.0, num_of);
+                let n = v.get("n").map_or(1.0, num_of);
+                let a = (fr(i) / fr(n)).floor_i64();
+                let a = fr(i) / fr(n) - Frac::int(a);
+                p.zoom(a, a + Frac::ONE / fr(n))
+            })
+        }
+        "isobite" | "cyclestruct" | "cycleStruct" => {
+            let structure = arg(0)?.pattern()?;
+            let s1 = structure.clone();
+            let struct_pat = Pattern::new(move |span| {
+                let cyc = Span::new(span.begin.sam(), span.begin.sam() + Frac::ONE);
+                let mut haps: Vec<_> = s1.query(cyc).into_iter().filter(|h| h.whole.is_some() && num_of(&h.value) != 0.0 || matches!(h.value, Value::Bool(true))).collect();
+                haps.sort_by_key(|h| h.whole.map(|w| w.begin));
+                haps.into_iter()
+                    .enumerate()
+                    .filter_map(|(i, h)| Some(crate::pattern::Hap { part: span.intersect(h.part)?, value: Value::Num(i as f64), ..h }))
+                    .collect()
+            })
+            .split_queries();
+            let s2 = structure;
+            let steps_pat = Pattern::new(move |span| {
+                let cyc = Span::new(span.begin.sam(), span.begin.sam() + Frac::ONE);
+                let n = s2.query(cyc).into_iter().filter(|h| num_of(&h.value) != 0.0 || matches!(h.value, Value::Bool(true))).count();
+                vec![crate::pattern::Hap { whole: Some(cyc), part: span, value: Value::Num(n as f64), locs: Vec::new(), scale: None }]
+            })
+            .split_queries();
+            let fast = Pattern::bind_inner(&steps_pat, {
+                let p = p.clone();
+                move |v| p.fast(fr(num_of(v)))
+            });
+            let pairs = struct_pat.app_left(&steps_pat, |i, n| Value::control("i", i.clone()).union(&Value::control("n", n.clone())));
+            Pattern::bind_squeeze(&pairs, move |v| {
+                let i = v.get("i").map_or(0.0, num_of);
+                let n = v.get("n").map_or(1.0, num_of);
+                let a = fr(i) / fr(n);
+                let a = a - Frac::int(a.floor_i64());
+                fast.zoom(a, a + Frac::ONE / fr(n))
+            })
+        }
+        "ribbon" | "rib" => reg(args, 2, move |a| p.ribbon(fr(a[0]), fr(a[1])))?,
+        "euclidRot" | "euclidrot" => reg(args, 3, move |a| p.euclid(a[0] as i64, a[1] as i64, a[2] as i64))?,
+        "bjork" => {
+            let list: Vec<f64> = match arg(0)? {
+                Obj::List(items) => items.iter().map(Obj::number).collect::<Result<_, _>>()?,
+                other => vec![other.number()?],
+            };
+            let pulses = list.first().copied().unwrap_or(0.0) as i64;
+            p.euclid(pulses, list.get(1).map_or(pulses, |x| *x as i64), list.get(2).map_or(0, |x| *x as i64))
+        }
+        "euclidish" | "eish" => reg(args, 3, move |a| {
+            let (pulses, steps) = (a[0] as i64, a[1] as i64);
+            let morphed = Pattern::morph(&crate::pattern::bjorklund(pulses, steps), &vec![true; usize::try_from(pulses).unwrap_or(0)], fr(a[2]));
+            p.struct_by(&morphed)
+        })?,
+        "beat" => reg(args, 2, move |a| {
+            let div = fr(a[1]);
+            let t = fr(a[0]) - div * Frac::int((fr(a[0]) / div).floor_i64());
+            let (b, e) = (t / div, (t + Frac::ONE) / div);
+            Pattern::bind_inner(&p, move |v| Pattern::pure(v.clone(), Vec::new()).compress(b, e))
+        })?,
+        "firstOf" => {
+            let f = func(arg(1)?)?;
+            reg(args, 1, move |a| p.every(a[0] as i64, |x| f(x)))?
+        }
+        "cpm" => reg(args, 1, move |a| p.fast(fr(a[0] / 60.0)))?,
+        "into" | "chunkInto" | "chunkinto" | "chunkBackInto" | "chunkbackinto" => {
+            let (pieces, f) = if name == "into" {
+                (arg(0)?.pattern()?, func(arg(1)?)?)
+            } else {
+                let n = arg(0)?.number()? as i64;
+                let bits: Vec<Pattern> = (0..n).map(|i| pure_bool(i == 0)).collect();
+                let base = Pattern::fastcat(bits);
+                let pieces = if name.to_lowercase().contains("back") { base.iter_by(n, false).early(Frac::ONE) } else { base.iter_by(n, true) };
+                (pieces, func(arg(1)?)?)
+            };
+            p.apply_into(&pieces, move |x| f(x))
+        }
+        "seq" | "fastcat" | "sequence" | "cat" | "slowcat" => {
+            let mut all = vec![p];
+            all.extend(choices(args)?);
+            if matches!(name, "cat" | "slowcat") { Pattern::slowcat(all) } else { Pattern::fastcat(all) }
+        }
+        "chop" => reg(args, 1, move |a| {
+            let slices = slice_values(a[0] as i64);
+            Pattern::bind_squeeze(&p, move |o| {
+                Pattern::fastcat(
+                    slices
+                        .iter()
+                        .map(|sl| {
+                            let merged = match (o.get("begin").and_then(Value::as_f64), o.get("end").and_then(Value::as_f64)) {
+                                (Some(b), Some(e)) => {
+                                    let d = e - b;
+                                    let (sb, se) = (sl.get("begin").map_or(0.0, num_of), sl.get("end").map_or(1.0, num_of));
+                                    Value::control("begin", Value::Num(b + sb * d)).union(&Value::control("end", Value::Num(b + se * d)))
+                                }
+                                _ => sl.clone(),
+                            };
+                            Pattern::pure(o.union(&merged), Vec::new())
+                        })
+                        .collect(),
+                )
+            })
+        })?,
+        "striate" => reg(args, 1, move |a| {
+            let n = a[0] as i64;
+            let slices = Pattern::slowcat(slice_values(n).into_iter().map(|v| Pattern::pure(v, Vec::new())).collect());
+            p.app_left(&slices, Value::union).fast(Frac::int(n))
+        })?,
+        "loopAt" | "loopat" | "loopAtCps" | "loopatcps" => {
+            let with_cps = name.to_lowercase() == "loopatcps";
+            reg(args, if with_cps { 2 } else { 1 }, move |a| {
+                let factor = a[0];
+                let c = if with_cps { a[1] } else { crate::ops::cps_or(0.5) };
+                with_controls(&p, vec![("speed", Value::Num(1.0 / factor * c)), ("unit", Value::Str("c".into()))]).slow(fr(factor))
+            })?
+        }
+        "slice" | "splice" => {
+            let ipat = arg(1)?.pattern()?;
+            let splice = name == "splice";
+            reg(&args[..1], 1, move |a| {
+                let n = a[0];
+                let p = p.clone();
+                let sliced = Pattern::bind_outer(&ipat, move |i| {
+                    let i = num_of(i);
+                    let p = p.clone();
+                    Pattern::bind_outer(&p, move |o| {
+                        let o = if matches!(o, Value::Map(_)) { o.clone() } else { Value::control("s", o.clone()) };
+                        let base = Value::control("begin", Value::Num(i / n))
+                            .union(&Value::control("end", Value::Num((i + 1.0) / n)))
+                            .union(&Value::control("_slices", Value::Num(n)));
+                        Pattern::pure(base.union(&o), Vec::new())
+                    })
+                });
+                if !splice {
+                    return sliced;
+                }
+                sliced.map_haps(|mut h| {
+                    let dur = h.whole.map_or(1.0, |w| (w.end - w.begin).to_f64());
+                    let slices = h.value.get("_slices").map_or(1.0, num_of);
+                    let speed = crate::ops::cps_or(1.0) / slices / dur * h.value.get("speed").map_or(1.0, num_of);
+                    h.value = Value::control("speed", Value::Num(speed)).union(&Value::control("unit", Value::Str("c".into()))).union(&h.value);
+                    vec![h]
+                })
+            })?
+        }
+        "fit" => p.map_haps(|mut h| {
+            let dur = h.whole.map_or(1.0, |w| (w.end - w.begin).to_f64());
+            let slicedur = h.value.get("end").map_or(1.0, num_of) - h.value.get("begin").map_or(0.0, num_of);
+            h.value = h.value.union(&Value::control("speed", Value::Num(crate::ops::cps_or(1.0) / dur * slicedur))).union(&Value::control("unit", Value::Str("c".into())));
+            vec![h]
+        }),
+        "xfade" => {
+            let pos = arg(0)?.pattern()?;
+            let other = arg(1)?.pattern()?;
+            let mul_gain = |factor: Pattern| {
+                let f = factor;
+                move |x: &Pattern| {
+                    x.app_left(&f, |l, r| {
+                        let g = r.get("gain").map_or(1.0, num_of);
+                        match l.get("gain").and_then(Value::as_f64) {
+                            Some(cur) => l.union(&Value::control("gain", Value::Num(cur * g))),
+                            None => l.union(&Value::control("gain", Value::Num(g))),
+                        }
+                    })
+                }
+            };
+            let ga = pos.fmap(|v| Value::control("gain", Value::Num(fade_gain(num_of(v)))));
+            let gb = pos.fmap(|v| Value::control("gain", Value::Num(fade_gain(1.0 - num_of(v)))));
+            Pattern::stack(vec![mul_gain(ga)(&p), mul_gain(gb)(&other)])
+        }
+        "soft" | "hard" | "cubic" | "diode" | "asym" | "fold" | "sinefold" | "chebyshev" => {
+            let kind = name.to_owned();
+            p.app_left(&arg(0)?.pattern()?, move |l, r| {
+                let text = match r {
+                    Value::Num(n) => format!("{n}:1:{kind}"),
+                    Value::Str(t) if t.contains(':') => format!("{t}:{kind}"),
+                    other => format!("{}:1:{kind}", other.json().trim_matches('"')),
+                };
+                l.union(&Value::control("distort", Value::Str(text.as_str().into())))
+            })
+        }
+        "partials" | "phases" => {
+            let key = name.to_owned();
+            let list = match arg(0)? {
+                Obj::List(items) => Obj::Str(items.iter().map(|i| i.number().map(|n| format!("{n}")).unwrap_or_default()).collect::<Vec<_>>().join(":"), 0),
+                other => other.clone(),
+            };
+            p.app_left(&list.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
+        }
+        "modulate" => p,
         _ => return Err(NOT_MINE.to_owned()),
     })
 }

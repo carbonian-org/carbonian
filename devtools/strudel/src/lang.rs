@@ -773,18 +773,7 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
                 .collect();
             Pattern::stack(layers).split_queries()
         }
-        "jux" | "juxBy" => {
-            let (by, f) = if name == "jux" { (1.0, arg(0)?.clone()) } else { (arg(0)?.number()?, arg(1)?.clone()) };
-            let pan = move |p: &Pattern, d: f64| {
-                p.fmap(move |v| {
-                    let cur = v.get("pan").and_then(Value::as_f64).unwrap_or(0.5);
-                    v.union(&Value::control("pan", Value::Num(cur + d)))
-                })
-            };
-            let right = apply(&f, Obj::Pat(pan(&p, by / 2.0)))?.pattern()?;
-            Pattern::stack(vec![pan(&p, -by / 2.0), right])
-        }
-        "transpose" => match arg(0)? {
+        "transpose" | "trans" => match arg(0)? {
             Obj::Num(n) => {
                 let by = *n;
                 p.fmap(move |v| transpose_value(v, by))
@@ -894,7 +883,7 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
             let Obj::Str(d, _) = arg(0)?.clone() else { return Err(".dict(\"lefthand\"): a name".into()) };
             move |v| v.union(&Value::control("dict", Value::Str(d.clone().into())))
         }),
-        "tune" | "csound" | "speak" | "chop" | "loopAt" | "hush" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
+        "tune" | "csound" | "speak" | "hush" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
         | "fscope" | "markcss" => p,
         "anchor" | "mode" => {
             let key = name.to_owned();
@@ -1089,6 +1078,21 @@ fn arith(name: &str, l: &Value, r: &Value) -> Value {
     match (l, r) {
         // as in Strudel, a number added to a set of controls changes nothing (`n("0 1".add(7))` is the way)
         (Value::Map(_), r) if !matches!(r, Value::Map(_)) => l.clone(),
+        (Value::Map(m), Value::Map(rm)) => {
+            // two sets of controls: the keys of both are combined, the keys only the right has are added
+            let mut out = (**m).clone();
+            for (key, rv) in rm.iter() {
+                match out.get(key).and_then(number_of).zip(number_of(rv)) {
+                    Some((cur, by)) => {
+                        out.insert(key.clone(), Value::Num(op(name, cur, by)));
+                    }
+                    None => {
+                        out.entry(key.clone()).or_insert_with(|| rv.clone());
+                    }
+                }
+            }
+            Value::Map(std::sync::Arc::new(out))
+        }
         (Value::Map(m), _) => {
             let mut out = (**m).clone();
             for key in ["note", "n"] {

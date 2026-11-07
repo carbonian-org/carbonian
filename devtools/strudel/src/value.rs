@@ -67,7 +67,7 @@ impl Value {
             Value::Str(s) => format!("\"{s}\""),
             Value::Bool(b) => b.to_string(),
             Value::Map(m) => {
-                let parts: Vec<String> = m.iter().filter(|(k, _)| !k.starts_with('_')).map(|(k, v)| format!("\"{k}\":{}", v.json())).collect();
+                let parts: Vec<String> = m.iter().map(|(k, v)| format!("\"{k}\":{}", v.json())).collect();
                 format!("{{{}}}", parts.join(","))
             }
         }
