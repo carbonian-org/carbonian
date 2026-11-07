@@ -15,8 +15,9 @@ const TICK: Duration = Duration::from_millis(20);
 
 /// General MIDI percussion: a sound name to its key (on channel 10).
 const DRUMS: &[(&str, u8)] = &[
-    ("bd", 36), ("kick", 36), ("rim", 37), ("sd", 38), ("snare", 38), ("cp", 39), ("clap", 39), ("lt", 41), ("hh", 42), ("ch", 42), ("mt", 45),
-    ("oh", 46), ("ht", 48), ("cr", 49), ("crash", 49), ("rd", 51), ("ride", 51), ("cb", 56), ("cowbell", 56), ("tb", 54), ("perc", 60),
+    ("bd", 36), ("kick", 36), ("808bd", 36), ("rim", 37), ("sd", 38), ("sn", 38), ("snare", 38), ("808sd", 38), ("cp", 39), ("clap", 39), ("lt", 41),
+    ("hh", 42), ("ch", 42), ("hat", 42), ("808hc", 42), ("mt", 45), ("tom", 45), ("oh", 46), ("808oh", 46), ("ht", 48), ("cr", 49), ("crash", 49),
+    ("rd", 51), ("ride", 51), ("cb", 56), ("cowbell", 56), ("tb", 54), ("perc", 60),
 ];
 
 /// What the player is told to do, and what it can say back.
@@ -65,7 +66,8 @@ pub fn note_of(v: &Value) -> Option<(u8, u8, u8)> {
         _ => None,
     };
     let velocity = gain.and_then(as_num).map_or(100.0, |g| (g * 100.0).clamp(1.0, 127.0)) as u8;
-    let pitch = note.and_then(as_num).or_else(|| if drum.is_none() { n.and_then(as_num) } else { None });
+    // `n` is a note number when there is no sound named; with a sound (`s("bass:3")`) it picks a sample, which is no pitch
+    let pitch = note.and_then(as_num).or_else(|| if sound.is_none() { n.and_then(as_num) } else { None });
     let key = drum.map(f64::from).or(pitch)?;
     let channel = match chan.and_then(as_num) {
         Some(c) => (c as u8).saturating_sub(1).min(15),

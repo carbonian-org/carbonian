@@ -385,6 +385,72 @@ impl Pattern {
         })
     }
 
+    /// For each onset of `trigger` (where it is true) the pattern starts over from its beginning there (`restart`) or from
+    /// the beginning of the cycle (`reset`), for as long as that trigger lasts.
+    #[must_use]
+    pub fn reset(&self, trigger: &Pattern, restart: bool) -> Pattern {
+        let (inner, trig) = (self.clone(), trigger.clone());
+        Pattern::new(move |span| {
+            let mut out = Vec::new();
+            for oh in trig.query(span) {
+                let (Some(whole), true) = (oh.whole, truthy(&oh.value)) else { continue };
+                let by = if restart { whole.begin } else { whole.begin - whole.begin.sam() };
+                for ih in inner.late(by).query(span) {
+                    let iw = ih.whole.and_then(|w| w.intersect(whole));
+                    if ih.whole.is_some() && iw.is_none() {
+                        continue;
+                    }
+                    if let Some(part) = ih.part.intersect(oh.part) {
+                        out.push(Hap { whole: iw, part, ..ih });
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Each event repeated `n` times within its own span.
+    #[must_use]
+    pub fn ply(&self, n: i64) -> Pattern {
+        if n <= 0 {
+            return Pattern::silence();
+        }
+        let p = self.clone();
+        Pattern::new(move |span| {
+            let mut out = Vec::new();
+            for h in p.query(span) {
+                let Some(w) = h.whole else {
+                    out.push(h);
+                    continue;
+                };
+                let step = (w.end - w.begin) / Frac::int(n);
+                for i in 0..n {
+                    let piece = Span::new(w.begin + step * Frac::int(i), w.begin + step * Frac::int(i + 1));
+                    if let Some(part) = piece.intersect(h.part) {
+                        out.push(Hap { whole: Some(piece), part, ..h.clone() });
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Euclid with each hit lasting until the next (no gaps): `euclidLegato`.
+    #[must_use]
+    pub fn euclid_legato(&self, pulses: i64, steps: i64, rotation: i64) -> Pattern {
+        let bits = bjorklund(pulses, steps);
+        let Some(first) = bits.iter().position(|b| *b) else { return Pattern::silence() };
+        let rotated: Vec<bool> = bits[first..].iter().chain(bits[..first].iter()).copied().collect();
+        let text: String = rotated.iter().map(|b| if *b { '1' } else { '0' }).collect();
+        let gapless: Vec<(Frac, Pattern)> = text
+            .split('1')
+            .skip(1)
+            .map(|gap| (Frac::int(i64::try_from(gap.len()).unwrap_or(0) + 1), Pattern::pure(Value::Bool(true), Vec::new())))
+            .collect();
+        let shift = Frac::new(rotation + i64::try_from(first).unwrap_or(0), steps.max(1));
+        self.struct_by(&Pattern::timecat(gapless).late(shift))
+    }
+
     /// `self` played where `bools` is true: Tidal's `struct`.
     #[must_use]
     pub fn struct_by(&self, bools: &Pattern) -> Pattern {

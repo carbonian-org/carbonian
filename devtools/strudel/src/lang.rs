@@ -145,6 +145,14 @@ impl Parser {
         if self.peek() == Some(&Tok::Ident("await".to_owned())) {
             self.i += 1;
         }
+        // `loadCsound` and `loadOrc` followed by a template string: Csound is not here
+        if let (Some(Tok::Ident(n)), Some((Tok::Str(..), _))) = (self.peek().cloned(), self.t.get(self.i + 1))
+            && (n == "loadCsound" || n == "loadOrc")
+        {
+            self.i += 2;
+            return Ok(Stmt { label: None, muted: false, define: None, expr: Expr::Ident("silence".into()) });
+        }
+
         // `$:`, `_$:`, `name:`
         let (mut label, mut muted) = (None, false);
         if let (Some(Tok::Ident(name)), Some((Tok::P(':'), _))) = (self.peek().cloned(), self.t.get(self.i + 1)) {
@@ -248,6 +256,16 @@ impl Parser {
                 self.i += 1;
                 Ok(Expr::Str(s, p))
             }
+            Some(Tok::Ident(name)) if name == "new" => {
+                self.i += 1;
+                if let Some(Tok::Ident(_)) = self.peek() {
+                    self.i += 1;
+                }
+                if self.eat('(') {
+                    self.args()?;
+                }
+                Ok(Expr::Object)
+            }
             Some(Tok::Ident(name)) => {
                 self.i += 1;
                 if self.peek() == Some(&Tok::Arrow) {
@@ -328,6 +346,8 @@ enum Obj {
     Str(String, usize),
     List(Vec<Obj>),
     Lambda(Vec<String>, Box<Expr>, Env),
+    /// Something of the browser's synth libraries (`new Synth()`): kept so a program that names it still runs.
+    Unknown,
     /// A method waiting for its pattern: `early(1/8)` is `x => x.early(1/8)`.
     Partial(Vec<(String, Vec<Obj>)>),
 }
@@ -339,6 +359,7 @@ impl Obj {
             Obj::Num(n) => Ok(Pattern::pure(Value::Num(*n), Vec::new())),
             Obj::Str(s, at) => mini::parse(s, *at),
             Obj::List(items) => Ok(Pattern::fastcat(items.iter().map(Obj::pattern).collect::<Result<_, _>>()?)),
+            Obj::Unknown => Err("that is a browser synth object, not a pattern".into()),
             Obj::Lambda(..) | Obj::Partial(..) => Err("a function was given where a pattern was expected".into()),
         }
     }
@@ -384,7 +405,7 @@ pub fn run(src: &str) -> Result<Program, String> {
         }
         // setup calls of the browser (sample banks, the random generator, voicing ranges, hush) do nothing here
         if let Expr::Call(name, _) = &s.expr
-            && ["samples", "useRNG", "setVoicingRange", "hush", "resetVoicings", "setDefaultVoicings", "registerVoicings", "addVoicings", "aliasBank", "soundAlias"].contains(&name.as_str())
+            && ["samples", "useRNG", "loadCsound", "loadOrc", "backgroundImage", "csound", "setVoicingRange", "hush", "resetVoicings", "setDefaultVoicings", "registerVoicings", "addVoicings", "aliasBank", "soundAlias"].contains(&name.as_str())
         {
             continue;
         }
@@ -401,7 +422,8 @@ pub fn run(src: &str) -> Result<Program, String> {
             continue;
         }
         if let Some(name) = &s.define {
-            let v = eval(&s.expr, &env)?;
+            // a value this language cannot make (a browser synth) is kept as unknown: only using it is an error
+            let v = eval(&s.expr, &env).unwrap_or(Obj::Unknown);
             env.insert(name.clone(), v);
             continue;
         }
@@ -456,7 +478,7 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
     match e {
         Expr::Num(n) => Ok(Obj::Num(*n)),
         Expr::Str(s, at) => Ok(Obj::Str(s.clone(), *at)),
-        Expr::Object => Ok(Obj::List(Vec::new())),
+        Expr::Object => Ok(Obj::Unknown),
         Expr::List(items) => Ok(Obj::List(items.iter().map(|i| eval(i, env)).collect::<Result<_, _>>()?)),
         Expr::Lambda(p, body) => Ok(Obj::Lambda(p.clone(), body.clone(), env.clone())),
         Expr::Neg(x) => Ok(Obj::Num(-eval(x, env)?.number()?)),
@@ -487,7 +509,8 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
         }
         Expr::Method(obj, name, args) => {
             let recv = eval(obj, env)?;
-            let a: Vec<Obj> = args.iter().map(|x| eval(x, env)).collect::<Result<_, _>>()?;
+            // what a `.tone(...)` is given is not looked at
+            let a: Vec<Obj> = if name == "tone" { Vec::new() } else { args.iter().map(|x| eval(x, env)).collect::<Result<_, _>>()? };
             method(&recv, name, &a)
         }
     }
@@ -580,6 +603,13 @@ fn patterned(arg: &Obj, recv: &Pattern, f: impl Fn(&Pattern, Frac) -> Pattern + 
 }
 
 fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
+    // methods of a browser synth object give another one; `.tone(synth)` plays the pattern as it is
+    if matches!(recv, Obj::Unknown) {
+        return Ok(Obj::Unknown);
+    }
+    if name == "tone" {
+        return Ok(Obj::Pat(recv.pattern()?));
+    }
     // a function chained: `transpose(7).late(0.1)` is `x => x.transpose(7).late(0.1)`
     if let Obj::Partial(steps) = recv {
         let mut steps = steps.clone();
@@ -741,6 +771,28 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
                 })
             }
         },
+        "reset" | "restart" => p.reset(&arg(0)?.pattern()?, name == "restart"),
+        "euclidLegato" => p.euclid_legato(arg(0)?.number()? as i64, arg(1)?.number()? as i64, 0),
+        "ply" => match arg(0)? {
+            Obj::Num(n) => p.ply(*n as i64),
+            other => {
+                let src = p.clone();
+                Pattern::bind_inner(&other.pattern()?, move |v| src.ply(v.as_f64().unwrap_or(1.0) as i64))
+            }
+        },
+        "euclidLegatoRot" => p.euclid_legato(arg(0)?.number()? as i64, arg(1)?.number()? as i64, arg(2)?.number()? as i64),
+        "round" | "floor" | "ceil" => {
+            let f: fn(f64) -> f64 = match name {
+                "round" => f64::round,
+                "floor" => f64::floor,
+                _ => f64::ceil,
+            };
+            p.fmap(move |v| match v {
+                Value::Num(x) => Value::Num(f(*x)),
+                other => other.clone(),
+            })
+        }
+        "s" | "sound" if args.is_empty() => p.fmap(sound_control),
         "iter" => {
             let n = arg(0)?.number()? as i64;
             Pattern::slowcat((0..n).map(|i| p.early(Frac::new(i, n))).collect())
@@ -812,7 +864,7 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
             let Obj::Str(d, _) = arg(0)?.clone() else { return Err(".dict(\"lefthand\"): a name".into()) };
             move |v| v.union(&Value::control("dict", Value::Str(d.clone().into())))
         }),
-        "chop" | "restart" | "loopAt" | "hush" | "chunk" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
+        "tune" | "csound" | "speak" | "chop" | "loopAt" | "hush" | "chunk" | "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
         | "fscope" | "markcss" => p,
         "anchor" | "mode" => {
             let key = name.to_owned();
