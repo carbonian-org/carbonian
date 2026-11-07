@@ -8,6 +8,167 @@ use crate::pattern::Pattern;
 use crate::value::Value;
 use std::sync::Arc;
 
+
+use crate::pattern::truthy;
+use crate::random;
+
+/// The operators of Strudel's `Pattern` that take another pattern: `add` and the rest.
+pub(super) const OPS: &[&str] = &[
+    "add", "sub", "mul", "div", "mod", "pow", "band", "bor", "bxor", "blshift", "brshift", "lt", "gt", "lte", "gte", "eq", "eqt", "ne", "net", "and", "or", "set", "keep", "keepif",
+];
+
+fn loose_eq(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a.json() == b.json(),
+    }
+}
+
+/// One operator on two values, as Strudel applies it to the values of events.
+pub(super) fn binop(op: &str, l: &Value, r: &Value) -> Value {
+    if let (Value::Map(a), Value::Map(b)) = (l, r)
+        && !matches!(op, "add" | "sub" | "mul")
+    {
+        let mut out = (**a).clone();
+        for (k, bv) in b.iter() {
+            let v = match a.get(k) {
+                Some(av) => binop(op, av, bv),
+                None => bv.clone(),
+            };
+            out.insert(k.clone(), v);
+        }
+        return Value::Map(Arc::new(out));
+    }
+    let num = |v: &Value| v.as_f64();
+    let b2n = |b: bool| Value::Bool(b);
+    match op {
+        "add" | "sub" | "mul" => super::arith(op, l, r),
+        "set" => if matches!(l, Value::Map(_)) && !matches!(r, Value::Map(_)) { l.clone() } else { r.clone() },
+        "keep" | "keepif" => l.clone(),
+        "and" => if truthy(l) { r.clone() } else { l.clone() },
+        "or" => if truthy(l) { l.clone() } else { r.clone() },
+        "eq" => b2n(loose_eq(l, r)),
+        "ne" => b2n(!loose_eq(l, r)),
+        "eqt" => b2n(std::mem::discriminant(l) == std::mem::discriminant(r) && loose_eq(l, r)),
+        "net" => b2n(!(std::mem::discriminant(l) == std::mem::discriminant(r) && loose_eq(l, r))),
+        _ => {
+            let (Some(a), Some(b)) = (num(l), num(r)) else {
+                return match op {
+                    "lt" | "gt" | "lte" | "gte" => {
+                        let (x, y) = (l.json(), r.json());
+                        b2n(match op { "lt" => x < y, "gt" => x > y, "lte" => x <= y, _ => x >= y })
+                    }
+                    _ => l.clone(),
+                };
+            };
+            let int = |x: f64| x as i64 as i32;
+            match op {
+                "div" => Value::Num(a / b),
+                "mod" => Value::Num(a % b),
+                "pow" => Value::Num(a.powf(b)),
+                "band" => Value::Num(f64::from(int(a) & int(b))),
+                "bor" => Value::Num(f64::from(int(a) | int(b))),
+                "bxor" => Value::Num(f64::from(int(a) ^ int(b))),
+                "blshift" => Value::Num(f64::from(int(a).wrapping_shl(int(b) as u32 & 31))),
+                "brshift" => Value::Num(f64::from(int(a).wrapping_shr(int(b) as u32 & 31))),
+                "lt" => b2n(a < b),
+                "gt" => b2n(a > b),
+                "lte" => b2n(a <= b),
+                "gte" => b2n(a >= b),
+                _ => l.clone(),
+            }
+        }
+    }
+}
+
+/// `p.op.how(other)`: the operator with the structure from `how` (in: the left, out: the right, mix: both; squeeze
+/// puts the other pattern inside each event of this one, squeezeout the other way round; reset and restart start the
+/// other over at each event).
+pub(super) fn op_how(op: &str, how: &str, p: &Pattern, other: &Pattern) -> Option<Pattern> {
+    let o = op.to_owned();
+    let f = move |l: &Value, r: &Value| binop(&o, l, r);
+    let keepif = op == "keepif";
+    let result = match how {
+        "in" => p.app_left(other, f),
+        "out" => p.app_right(other, f),
+        "mix" => p.app_both(other, f),
+        "squeeze" => {
+            let other = other.clone();
+            Pattern::bind_squeeze(p, move |a| {
+                let (a, f) = (a.clone(), f.clone());
+                other.fmap(move |b| f(&a, b))
+            })
+        }
+        "squeezeout" => {
+            let p = p.clone();
+            Pattern::bind_squeeze(other, move |b| {
+                let (b, f) = (b.clone(), f.clone());
+                p.fmap(move |a| f(a, &b))
+            })
+        }
+        "reset" | "restart" => {
+            let p = p.clone();
+            Pattern::bind_reset(other, how == "restart", move |b| {
+                let (b, f) = (b.clone(), f.clone());
+                p.fmap(move |a| f(a, &b))
+            })
+        }
+        _ => return None,
+    };
+    Some(if keepif {
+        // the other pattern says where: an event is kept where it is true
+        let o = other.clone();
+        let mask = o.fmap(|v| Value::Bool(truthy(v)));
+        match how {
+            "out" => p.clone().app_right(&mask, |l, r| if truthy(r) { l.clone() } else { Value::Str("\u{0}drop".into()) }),
+            _ => p.app_left(&mask, |l, r| if truthy(r) { l.clone() } else { Value::Str("\u{0}drop".into()) }),
+        }
+        .filter_values(|v| !matches!(v, Value::Str(s) if &**s == "\u{0}drop"))
+    } else {
+        result
+    })
+}
+
+/// The values of a list argument as patterns, for the functions that choose among them.
+fn choices(args: &[Obj]) -> Result<Vec<Pattern>, String> {
+    if let [Obj::List(items)] = args {
+        return items.iter().map(Obj::pattern).collect();
+    }
+    args.iter().map(Obj::pattern).collect()
+}
+
+fn pick_with(lookup: Vec<Pattern>, idx: &Pattern, modulo: bool, how: &str) -> Pattern {
+    let len = lookup.len() as i64;
+    if len == 0 {
+        return Pattern::silence();
+    }
+    let at = move |v: &Value| {
+        let i = num_of(v).round() as i64;
+        let k = if modulo { i.rem_euclid(len) } else { i.clamp(0, len - 1) };
+        lookup[usize::try_from(k).unwrap_or(0)].clone()
+    };
+    match how {
+        "inner" => Pattern::bind_inner(idx, at),
+        "outer" => Pattern::bind_outer(idx, at),
+        "squeeze" => Pattern::bind_squeeze(idx, at),
+        "restart" => Pattern::bind_reset(idx, true, at),
+        _ => Pattern::bind_reset(idx, false, at),
+    }
+}
+
+fn rand_fmap(f: impl Fn(f64) -> Value + Send + Sync + 'static) -> Pattern {
+    random::rand().fmap(move |v| f(num_of(v)))
+}
+
+fn run_n(n: f64) -> Pattern {
+    Pattern::signal(|t: Frac| t.to_f64().rem_euclid(1.0)).range(0.0, n).fmap(|v| Value::Num(num_of(v).round())).segment(fr(n))
+}
+
+fn binary_bits(n: f64, n_bits: i64) -> Pattern {
+    let bits = (0..n_bits).map(|i| pure_num(f64::from((n as i64 as i32).wrapping_shr(u32::try_from(n_bits - 1 - i).unwrap_or(0)) & 1))).collect();
+    Pattern::fastcat(bits)
+}
+
 const NOT_MINE: &str = "\u{0}not here";
 
 fn fr(x: f64) -> Frac {
@@ -116,8 +277,7 @@ fn method_inner(p: &Pattern, name: &str, args: &[Obj]) -> Result<Pattern, String
                 let seq = Pattern::fastcat(vec![pure_num(0.0), pure_num(swing / 2.0)]);
                 let late = move |x: Pattern| late_by(&x, &seq);
                 late(p.slow(fr(a[1]))).fast(fr(a[1]))
-            })
-            .map(|r| r)?
+            })?
         }
         "brak" => {
             let on = Pattern::slowcat(vec![pure_bool(false), pure_bool(true)]);
@@ -175,24 +335,186 @@ fn method_inner(p: &Pattern, name: &str, args: &[Obj]) -> Result<Pattern, String
                 })
             })?
         }
-        "bypass" => reg(args, 1, move |a| if a[0] != 0.0 { Pattern::silence() } else { p.clone() })?,
+        "bypass" => reg(args, 1, move |a| if a[0] == 0.0 { p.clone() } else { Pattern::silence() })?,
         "sparsity" => reg(args, 1, move |a| p.slow(fr(a[0])))?,
         "log2" => p.fmap(|v| Value::Num(num_of(v).log2())),
         "toBipolar" => p.fmap(|v| Value::Num(num_of(v) * 2.0 - 1.0)),
-        "fromBipolar" => p.fmap(|v| Value::Num((num_of(v) + 1.0) / 2.0)),
+        "fromBipolar" => p.fmap(|v| Value::Num(f64::midpoint(num_of(v), 1.0))),
         "rangex" => {
             let (lo, hi) = (arg(0)?.number()?, arg(1)?.number()?);
             p.range(lo.ln(), hi.ln()).fmap(|v| Value::Num(num_of(v).exp()))
         }
         "range2" => {
             let (lo, hi) = (arg(0)?.number()?, arg(1)?.number()?);
-            p.fmap(|v| Value::Num((num_of(v) + 1.0) / 2.0)).range(lo, hi)
+            p.fmap(|v| Value::Num(f64::midpoint(num_of(v), 1.0))).range(lo, hi)
         }
+
+        "shuffle" | "scramble" => {
+            let is_shuffle = name == "shuffle";
+            reg(args, 1, move |a| {
+            let n = a[0] as i64;
+            if n < 1 {
+                return Pattern::silence();
+            }
+            let pieces: Vec<Pattern> = (0..n).map(|i| p.zoom(Frac::new(i, n), Frac::new(i + 1, n))).collect();
+            let order = if is_shuffle { random::randrun(n) } else { random::rand().fmap(move |v| Value::Num((num_of(v) * n as f64).trunc())).segment(Frac::int(n)) };
+            Pattern::bind_inner(&order, move |v| pieces[(num_of(v) as usize).min(pieces.len() - 1)].repeat_cycles(Frac::int(n)).fast(Frac::int(n)))
+        })?
+        }
+        "seed" => reg(args, 1, move |a| random::with_seed(&p, a[0]))?,
+        "degradeByWith" => random::degrade_by_with(&p, &arg(0)?.pattern()?, arg(1)?.number()?),
+        "undegrade" => random::undegrade_by(&p, 0.5),
+        "someCyclesBy" | "someCycles" => {
+            let (xarg, f) = if name == "someCycles" { (Obj::Num(0.5), func(arg(0)?)?) } else { (arg(0)?.clone(), func(arg(1)?)?) };
+            reg(&[xarg], 1, move |a| {
+                let x = a[0];
+                let per_cycle = random::rand().segment(Frac::ONE);
+                let flipped = random::rand().fmap(|v| Value::Num(1.0 - num_of(v))).segment(Frac::ONE);
+                Pattern::stack(vec![random::degrade_by_with(&p, &per_cycle, x), f(random::degrade_by_with(&p, &flipped, 1.0 - x))])
+            })?
+        }
+        "never" => p,
+        "always" => func(arg(0)?)?(p),
+        "choose" | "choose2" => {
+            let xs = choices(args)?;
+            let len = xs.len() as f64;
+            let src = if name == "choose2" { p.fmap(|v| Value::Num(f64::midpoint(num_of(v), 1.0))) } else { p };
+            if xs.is_empty() {
+                Pattern::silence()
+            } else {
+                Pattern::bind_outer(&src.range(0.0, len), move |v| xs[(num_of(v).floor().max(0.0) as usize).min(xs.len() - 1)].clone())
+            }
+        }
+        "arp" => {
+            let idx = arg(0)?.pattern()?;
+            Pattern::new(move |span| {
+                let mut out = Vec::new();
+                for cyc in span.cycles() {
+                    let haps = p.query(cyc);
+                    let mut groups: Vec<Vec<crate::pattern::Hap>> = Vec::new();
+                    for h in haps {
+                        match groups.iter_mut().find(|g| g[0].whole == h.whole && g[0].part == h.part) {
+                            Some(g) => g.push(h),
+                            None => groups.push(vec![h]),
+                        }
+                    }
+                    for g in groups {
+                        for ih in idx.query(g[0].part) {
+                            let k = (num_of(&ih.value).round() as i64).rem_euclid(g.len() as i64);
+                            let mut locs = g[0].locs.clone();
+                            locs.extend(ih.locs.iter().copied());
+                            out.push(crate::pattern::Hap { whole: ih.whole, part: ih.part, value: g[usize::try_from(k).unwrap_or(0)].value.clone(), locs, scale: g[0].scale.clone() });
+                        }
+                    }
+                }
+                out
+            })
+        }
+        "pick" | "pickmod" | "pickOut" | "pickmodOut" | "pickRestart" | "pickmodRestart" | "pickReset" | "pickmodReset" | "inhabit" | "pickSqueeze" | "inhabitmod" | "pickmodSqueeze" => {
+            let lookup = choices(&args[..1.min(args.len())])?;
+            let lower = name.to_lowercase();
+            let how = if lower.contains("out") { "outer" } else if lower.contains("restart") { "restart" } else if lower.contains("reset") { "reset" } else if lower.contains("squeeze") || lower.starts_with("inhabit") { "squeeze" } else { "inner" };
+            pick_with(lookup, &p, lower.contains("mod"), how)
+        }
+        "pickF" | "pickmodF" => {
+            let idx = arg(0)?.pattern()?;
+            let Obj::List(fs) = arg(1)?.clone() else { return Err("a list of functions was expected".into()) };
+            let fns = fs.iter().map(func).collect::<Result<Vec<_>, _>>()?;
+            let outs: Vec<Pattern> = fns.iter().map(|f| f(p.clone())).collect();
+            pick_with(outs, &idx, name == "pickmodF", "inner")
+        }
+        "in" | "out" | "mix" | "squeeze" | "squeezeout" => op_how("set", name, &p, &arg(0)?.pattern()?).ok_or("not an alignment")?,
+        "structAll" => op_how("keep", "out", &p, &arg(0)?.pattern()?).ok_or("bad")?,
+        "maskAll" => op_how("keep", "in", &p, &arg(0)?.pattern()?).ok_or("bad")?,
+        "resetAll" => op_how("keep", "reset", &p, &arg(0)?.pattern()?).ok_or("bad")?,
+        "restartAll" => op_how("keep", "restart", &p, &arg(0)?.pattern()?).ok_or("bad")?,
+        n if OPS.contains(&n) && !matches!(n, "add" | "sub" | "mul") => op_how(n, "in", &p, &arg(0)?.pattern()?).ok_or("bad")?,
         _ => return Err(NOT_MINE.to_owned()),
     })
 }
 
 /// The functions that make patterns, beyond the first ones.
-pub(super) fn call(_name: &str, _args: &[Obj]) -> Option<Result<Pattern, String>> {
-    None
+pub(super) fn call(name: &str, args: &[Obj]) -> Option<Result<Pattern, String>> {
+    let r = call_inner(name, args);
+    match &r {
+        Err(e) if e == NOT_MINE => None,
+        _ => Some(r),
+    }
+}
+
+#[allow(clippy::too_many_lines)] // one arm for each function
+fn call_inner(name: &str, args: &[Obj]) -> Result<Pattern, String> {
+    let arg = |i: usize| args.get(i).ok_or_else(|| format!("{name}() needs an argument"));
+    Ok(match name {
+        "pure" => match arg(0)? {
+            Obj::Num(n) => pure_num(*n),
+            Obj::Str(t, _) => Pattern::pure(Value::Str(t.as_str().into()), Vec::new()),
+            other => other.pattern()?,
+        },
+        "polyrhythm" => Pattern::stack(choices(args)?),
+        "run" => reg(args, 1, |a| run_n(a[0]))?,
+        "irand" => reg(args, 1, |a| {
+            let n = a[0];
+            rand_fmap(move |x| Value::Num((x * n).trunc()))
+        })?,
+        "brandBy" => reg(args, 1, |a| {
+            let p = a[0];
+            rand_fmap(move |x| Value::Bool(x < p))
+        })?,
+        "randrun" => reg(args, 1, |a| random::randrun(a[0] as i64))?,
+        "binary" => reg(args, 1, |a| binary_bits(a[0], (a[0].log2().floor() as i64 + 1).max(1)))?,
+        "binaryN" => reg(args, 2, |a| binary_bits(a[0], a[1] as i64)).or_else(|_| reg(args, 1, |a| binary_bits(a[0], 16)))?,
+        "choose" | "chooseIn" => {
+            let xs = choices(args)?;
+            if xs.is_empty() {
+                return Ok(Pattern::silence());
+            }
+            let len = xs.len() as f64;
+            let at = move |v: &Value| xs[(num_of(v).floor().max(0.0) as usize).min(xs.len() - 1)].clone();
+            let src = random::rand().range(0.0, len);
+            if name == "choose" { Pattern::bind_outer(&src, at) } else { Pattern::bind_inner(&src, at) }
+        }
+        "chooseCycles" | "randcat" => random::choose_in_with(&random::rand().segment(Frac::ONE), choices(args)?),
+        "wchoose" | "wchooseCycles" | "wrandcat" => {
+            let mut values = Vec::new();
+            let mut cum = Vec::new();
+            let mut total = 0.0;
+            for a in args {
+                let Obj::List(pair) = a else { return Err("expected [value, weight]".into()) };
+                values.push(pair.first().ok_or("a value")?.pattern()?);
+                total += pair.get(1).ok_or("a weight")?.number()?;
+                cum.push(total);
+            }
+            let at = move |v: &Value| {
+                let find = num_of(v) * total;
+                let k = cum.iter().position(|w| *w > find).unwrap_or(values.len().saturating_sub(1));
+                values[k].clone()
+            };
+            if name == "wchoose" {
+                Pattern::bind_outer(&random::rand(), at)
+            } else {
+                Pattern::bind_inner(&random::rand().segment(Frac::ONE), at)
+            }
+        }
+        "steady" => match arg(0)? {
+            Obj::Num(n) => {
+                let n = *n;
+                Pattern::signal(move |_| n)
+            }
+            other => other.pattern()?,
+        },
+        "signal" => {
+            let f = arg(0)?.clone();
+            Pattern::signal(move |t: Frac| match apply(&f, Obj::Num(t.to_f64())) {
+                Ok(Obj::Num(n)) => n,
+                _ => 0.0,
+            })
+        }
+        "nothing" => Pattern::silence(),
+        "squeeze" => {
+            let idx = arg(0)?.pattern()?;
+            pick_with(choices(&args[1..])?, &idx, true, "squeeze")
+        }
+        _ => return Err(NOT_MINE.to_owned()),
+    })
 }

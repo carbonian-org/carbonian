@@ -460,7 +460,7 @@ mod ext;
 type Env = HashMap<String, Obj>;
 
 /// Methods that can stand alone as a function of a pattern: `.every(2, early(1/8))`, `.apply(rev)`.
-const PARTIALS: &[&str] = &["transpose", "iter", "fast", "slow", "early", "late", "rev", "add", "sub", "mul", "scale", "scaleTranspose", "struct", "mask", "segment", "range", "euclid"];
+const PARTIALS: &[&str] = &["div", "mod", "pow", "band", "bor", "bxor", "blshift", "brshift", "lt", "gt", "lte", "gte", "eq", "eqt", "ne", "net", "and", "or", "set", "keep", "keepif", "transpose", "iter", "fast", "slow", "early", "late", "rev", "add", "sub", "mul", "scale", "scaleTranspose", "struct", "mask", "segment", "range", "euclid"];
 
 /// A function (a lambda, or a method waiting for its pattern) applied to a pattern.
 fn apply(f: &Obj, x: Obj) -> Result<Obj, String> {
@@ -515,6 +515,12 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
             None if PARTIALS.contains(&name.as_str()) => Ok(Obj::Partial(vec![(name.clone(), Vec::new())])),
             None if note_number(name).is_some() && name.len() <= 4 && name.chars().last().is_some_and(|c| c.is_ascii_digit()) => Ok(Obj::Str(name.clone(), 0)),
             None if name == "rand" => Ok(Obj::Pat(random::rand())),
+            None if name == "id" => Ok(Obj::Partial(Vec::new())),
+            None if name == "nothing" => Ok(Obj::Pat(Pattern::silence())),
+            None if name == "brand" => Ok(Obj::Pat(random::rand().fmap(|v| Value::Bool(v.as_f64().unwrap_or(0.0) < 0.5)))),
+            None if name == "rand2" => Ok(Obj::Pat(random::rand().fmap(|v| Value::Num(v.as_f64().unwrap_or(0.0) * 2.0 - 1.0)))),
+            None if name == "berlin" => Ok(Obj::Pat(random::berlin())),
+            None if ["mouseX", "mouseY", "mousex", "mousey"].contains(&name.as_str()) => Ok(Obj::Pat(Pattern::signal(|_| 0.5))),
             None if name == "r" => Ok(Obj::Pat(Pattern::silence())),
             None if name == "Math" => Ok(Obj::Str("Math".into(), usize::MAX)),
             None if name == "perlin" => Ok(Obj::Pat(random::perlin())),
@@ -537,10 +543,19 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
 /// The continuous signals, each 0..1 over a cycle: `sine`, `cosine`, `saw`, `isaw`, `tri`, `square`.
 fn signal(name: &str) -> Option<Pattern> {
     use std::f64::consts::TAU;
+    // `sine2`, `saw2`...: the same from -1 to 1
+    match name {
+        "sine2" => return Some(Pattern::signal(move |x| (x.to_f64() * TAU).sin())),
+        "cosine2" => return Some(Pattern::signal(move |x| ((x + Frac::new(1, 4)).to_f64() * TAU).sin())),
+        _ => {}
+    }
+    if let Some(base) = name.strip_suffix('2').filter(|b| ["saw", "isaw", "tri", "square"].contains(b)) {
+        return signal(base).map(|p| p.fmap(|v| Value::Num(v.as_f64().unwrap_or(0.0) * 2.0 - 1.0)));
+    }
     let t = |x: Frac| x.to_f64();
     Some(match name {
-        "sine" => Pattern::signal(move |x| (t(x) * TAU).sin().midpoint(1.0)),
-        "cosine" => Pattern::signal(move |x| (t(x) * TAU).cos().midpoint(1.0)),
+        "sine" => Pattern::signal(move |x| f64::midpoint((t(x) * TAU).sin(), 1.0)),
+        "cosine" => Pattern::signal(move |x| f64::midpoint(((x + Frac::new(1, 4)).to_f64() * TAU).sin(), 1.0)),
         "saw" => Pattern::signal(move |x| t(x).rem_euclid(1.0)),
         "isaw" => Pattern::signal(move |x| 1.0 - t(x).rem_euclid(1.0)),
         "tri" => Pattern::signal(move |x| {
@@ -665,17 +680,11 @@ fn method_inner(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
     }
     // `add.out(x)`: an operator with the structure from the right (`in`: the left, the default; `mix`: both)
     if let Some((op, how)) = name.split_once('.')
-        && ["add", "sub", "mul"].contains(&op)
+        && ext::OPS.contains(&op)
     {
         let p = recv.pattern()?;
         let other = args.first().ok_or_else(|| format!(".{name}() needs an argument"))?.pattern()?;
-        let op = op.to_owned();
-        let f = move |l: &Value, r: &Value| arith(&op, l, r);
-        return Ok(Obj::Pat(match how {
-            "out" => p.app_right(&other, f),
-            "mix" => p.app_both(&other, f),
-            _ => p.app_left(&other, f),
-        }));
+        return ext::op_how(op, how, &p, &other).map(Obj::Pat).ok_or_else(|| format!(".{name}(): `{how}` is not a way to combine"));
     }
     let p = recv.pattern()?;
     let arg = |i: usize| args.get(i).ok_or_else(|| format!(".{name}() needs an argument"));

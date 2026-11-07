@@ -34,8 +34,8 @@ impl Pattern {
         Pattern::new(move |span| p.query(span).into_iter().filter(|h| h.whole.is_some_and(|w| test(w.begin))).collect())
     }
 
-    /// The structure from `outer` (the events of it keep their span); each takes the value `make` gives, asked at the
-    /// start of the outer event's whole (Tidal's outerJoin).
+    /// The whole from `outer`; the value and the part from what `make` gives, asked over the outer event's part
+    /// (Strudel's outerJoin).
     #[must_use]
     pub fn bind_outer(outer: &Pattern, make: impl Fn(&Value) -> Pattern + Send + Sync + 'static) -> Pattern {
         let outer = outer.clone();
@@ -44,14 +44,13 @@ impl Pattern {
                 .query(span)
                 .into_iter()
                 .flat_map(|o| {
-                    let at = o.whole_or_part().begin;
                     make(&o.value)
-                        .query(Span::new(at, at))
+                        .query(o.part)
                         .into_iter()
                         .map(|i| {
                             let mut locs = o.locs.clone();
                             locs.extend(i.locs.iter().copied());
-                            Hap { whole: o.whole, part: o.part, value: i.value, locs, scale: o.scale.clone().or(i.scale) }
+                            Hap { whole: o.whole, part: i.part, value: i.value, locs, scale: o.scale.clone().or(i.scale) }
                         })
                         .collect::<Vec<_>>()
                 })
@@ -67,6 +66,7 @@ impl Pattern {
             outer
                 .query(span)
                 .into_iter()
+                .filter(|o| o.whole.is_some())
                 .flat_map(|o| {
                     let w = o.whole_or_part();
                     make(&o.value)
@@ -79,6 +79,37 @@ impl Pattern {
                                 _ => None,
                             };
                             let part = o.part.intersect(i.part)?;
+                            let mut locs = o.locs.clone();
+                            locs.extend(i.locs.iter().copied());
+                            Some(Hap { whole, part, value: i.value, locs, scale: o.scale.clone().or(i.scale) })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+    }
+
+    /// Each outer event's inner pattern, started over at the start of the event's whole (`restart`) or of its cycle (`reset`).
+    #[must_use]
+    pub fn bind_reset(outer: &Pattern, restart: bool, make: impl Fn(&Value) -> Pattern + Send + Sync + 'static) -> Pattern {
+        let outer = outer.clone();
+        Pattern::new(move |span| {
+            outer
+                .query(span)
+                .into_iter()
+                .filter_map(|o| o.whole.map(|w| (o, w)))
+                .flat_map(|(o, w)| {
+                    let by = if restart { w.begin } else { w.begin - w.begin.sam() };
+                    make(&o.value)
+                        .late(by)
+                        .query(span)
+                        .into_iter()
+                        .filter_map(|i| {
+                            let whole = match i.whole {
+                                Some(iw) => Some(iw.intersect(w)?),
+                                None => None,
+                            };
+                            let part = i.part.intersect(o.part)?;
                             let mut locs = o.locs.clone();
                             locs.extend(i.locs.iter().copied());
                             Some(Hap { whole, part, value: i.value, locs, scale: o.scale.clone().or(i.scale) })

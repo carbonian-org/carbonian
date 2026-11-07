@@ -55,6 +55,14 @@ impl Value {
     pub fn json(&self) -> String {
         match self {
             Value::Num(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{}", *n as i64),
+            Value::Num(n) if *n != 0.0 && n.is_finite() && (n.abs() < 1e-6 || n.abs() >= 1e21) => {
+                // as JavaScript prints it: 1.5e-7, 1e+21
+                let t = format!("{n:e}");
+                match t.split_once('e') {
+                    Some((m, e)) if !e.starts_with('-') => format!("{m}e+{e}"),
+                    _ => t,
+                }
+            }
             Value::Num(n) => format!("{n}"),
             Value::Str(s) => format!("\"{s}\""),
             Value::Bool(b) => b.to_string(),

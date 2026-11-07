@@ -11,13 +11,60 @@ fn xorwise(x: i32) -> i32 {
     b.wrapping_shl(5) ^ b
 }
 
+thread_local! {
+    /// `seed(n)` of Strudel: added to the time the generator is asked about, for the patterns queried inside it.
+    static SEED: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// `pat` with its random numbers drawn from another run (Strudel's `seed`).
+#[must_use]
+pub fn with_seed(pat: &Pattern, n: f64) -> Pattern {
+    let p = pat.clone();
+    Pattern::new(move |span| {
+        let was = SEED.with(|s| s.replace(n));
+        let out = p.query(span);
+        SEED.with(|s| s.set(was));
+        out
+    })
+}
+
 /// The random number at time `t` (cycles): 0..1.
 #[must_use]
 pub fn rand_at(t: f64) -> f64 {
-    let f = t / 300.0;
+    let f = (t + SEED.with(std::cell::Cell::get)) / 300.0;
     let frac = f - f.trunc();
     let seed = xorwise((frac * 536_870_912.0).trunc() as i32);
     (f64::from(seed % 536_870_912) / 536_870_912.0).abs()
+}
+
+/// `n` random numbers (-1..1 each, as the generator gives them) for the time `t`: Strudel's `getRandsAtTime(t, n)`.
+#[must_use]
+pub fn rands_at(t: f64, n: usize) -> Vec<f64> {
+    let f = (t + SEED.with(std::cell::Cell::get)) / 300.0;
+    let mut seed = xorwise((((f - f.trunc()) * 536_870_912.0).trunc()) as i32);
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        out.push(f64::from(seed % 536_870_912) / 536_870_912.0);
+        seed = xorwise(seed);
+    }
+    out
+}
+
+/// The numbers 0..n-1 in a random order, a new order every cycle (`randrun`).
+#[must_use]
+pub fn randrun(n: i64) -> Pattern {
+    if n <= 0 {
+        return Pattern::silence();
+    }
+    Pattern::signal(move |t: Frac| {
+        let t = t.to_f64();
+        let rands = rands_at(t.floor() + 0.5, usize::try_from(n).unwrap_or(1));
+        let mut order: Vec<usize> = (0..rands.len()).collect();
+        order.sort_by(|a, b| rands[*a].partial_cmp(&rands[*b]).unwrap_or(std::cmp::Ordering::Equal));
+        let i = ((t - t.floor()) * n as f64).floor() as usize % rands.len();
+        order[i] as f64
+    })
+    .segment(Frac::int(n))
 }
 
 /// The signal itself.
@@ -35,6 +82,18 @@ pub fn perlin() -> Pattern {
         let (a, b) = (rand_at(ta), rand_at(ta + 1.0));
         let x = t - ta;
         a + (6.0 * x.powi(5) - 15.0 * x.powi(4) + 10.0 * x.powi(3)) * (b - a)
+    })
+}
+
+/// Ridges of random height joined by straight lines (`berlin`).
+#[must_use]
+pub fn berlin() -> Pattern {
+    Pattern::signal(|t: Frac| {
+        let t = t.to_f64();
+        let prev = t.floor();
+        let bottom = rand_at(prev);
+        let top = bottom + rand_at(prev + 1.0);
+        f64::midpoint(bottom, (t - prev) * (top - bottom))
     })
 }
 
