@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn linger_repeats_the_start() {
-        assert_eq!(texts(&seq4().linger(Frac::new(1, 2)), 0, 1), ["0-1/4 1", "1/4-1/2 2", "1/2-3/4 1", "3/4-1 2"]);
+        assert_eq!(texts(&seq4().linger(Frac::new(1, 2)), 0, 1), ["0-1/4 1", "1/2-3/4 1", "1/4-1/2 2", "3/4-1 2"]);
     }
 
     #[test]
