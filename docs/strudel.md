@@ -1,0 +1,49 @@
+# carbonian-strudel
+
+Live coding patterns in the terminal: a Rust program that reads Strudel-style code (`s("bd sd").fast(2)`), plays
+it as MIDI through the ALSA sequencer and has a small editor on the terminal. It makes no sound of its own: the
+sound comes from what listens on its ports (ObsDrums, ObsSynth4D, ObsSynthCT1, any synth).
+
+Source: `devtools/strudel`. Licence: AGPL-3.0-or-later (the Strudel source was read while writing it, and its
+dictionaries of scales, chords and voicings are used as data; tonal's are MIT).
+
+## Use
+
+    carbonian-strudel [--to PORT] [--drums PORT] [FILE]     the editor
+    carbonian-strudel play 'PROGRAM' [--to PORT] [--drums PORT] [--secs N]
+    carbonian-strudel query 'PROGRAM' BEGIN END              the events between two cycles (what the tests compare)
+
+Editor keys: `^E` (or Ctrl+Enter) runs the program, `^G` (or Ctrl+.) stops and goes, `^S` saves, `^Z` undoes, `^Q`
+quits. The words that are sounding light up. Notes go out of the port `out`, the percussion channel (10) out of the
+port `drums`; `--to` and `--drums` subscribe them to a MIDI client by part of its name (or `client:port`).
+
+## The language
+
+The code looks like Strudel's JavaScript and is read here (no JavaScript engine): mini notation in strings, method
+chains, `const`, arrow functions, `$:` blocks (`_$:` muted), `setcps`/`setcpm`. Patterns: `s`, `n`, `note`, `stack`,
+`cat`, `seq`, `arrange`, `fast`, `slow`, `early`, `late`, `rev`, `every`, `off`, `layer`, `mask`, `struct`, `euclid`,
+`ply`, `echo`, `jux`, `add`/`sub`/`mul` (with `.out`, `.mix`), `scale`, `scaleTranspose`, `transpose`, `chord`,
+`voicing` (Strudel's dictionaries), signals (`sine`, `saw`, `tri`, `square`, `perlin`, `rand`) with `segment` and
+`range`, the random family (`?`, `|`, `degradeBy`, `sometimes`), and every control name Strudel has.
+
+Two things of ours:
+
+    use("lead", "obssynthct1", "Harmonic Scan Lead")    starts the instrument with that preset if it is not running
+    pattern.to("lead")                                  sends a pattern to it
+
+Changing the preset in the `use` line and running again replaces that instrument (the new one comes up, then the old
+one goes). `ccn(74).ccv(sine.segment(32))` sends controller changes (only when the 7-bit value changes).
+
+## What is not here
+
+The sounds of Strudel itself (samples, its synths, effects: they are stored in the events, a MIDI synth does not get
+them), Tone.js and Csound (the objects are accepted and ignored), `chop`/`loopAt` (accepted, no effect), visualisation.
+
+## Tests
+
+`cargo test -p carbonian-strudel` (unit tests) and `STRUDEL_JS=DIR sh devtools/strudel/diff.sh`: every program of
+`tests/exprs.txt` through this program and through the JavaScript engine of a Strudel checkout (DIR holds
+`node_modules` with `@strudel/*` linked to the checkout's packages), over three cycles; the events must be the same.
+97 programs agree. A panic (all sound off, all notes off, sustain up, on every channel and port) goes out when it
+stops and when the program ends: the notes still waiting in the sequencer's queue for their note-off are lost when
+the process ends, and a synth keeps the voice.
