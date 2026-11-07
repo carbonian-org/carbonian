@@ -13,7 +13,7 @@ while IFS= read -r expr; do
     [ -z "$expr" ] && continue
     n=$((n+1))
     a=$("$bin" query "$expr" 0 3 2>&1 | sort)
-    b=$(cd "$js" && node js-query.mjs "$expr" 0 3 2>/dev/null | grep -v "window\|loaded" | sort)
+    b=$(cd "$js" && node js-query.mjs "$expr" 0 3 2>/dev/null | grep -v "window\|loaded\|\[warn\]" | sort)
     if [ "$a" != "$b" ]; then
         fail=$((fail+1))
         echo "DIFF: $expr"

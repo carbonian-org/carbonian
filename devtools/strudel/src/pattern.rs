@@ -15,6 +15,8 @@ pub struct Hap {
     pub part: Span,
     pub value: Value,
     pub locs: Vec<(usize, usize)>,
+    /// The scale a `.scale(...)` put the note in, for `scaleTranspose` after it (a context, not a value).
+    pub scale: Option<Arc<str>>,
 }
 
 impl Hap {
@@ -30,7 +32,7 @@ impl Hap {
     }
 
     fn with_time(&self, f: &impl Fn(Frac) -> Frac) -> Hap {
-        Hap { whole: self.whole.map(|w| w.map(f)), part: self.part.map(f), value: self.value.clone(), locs: self.locs.clone() }
+        Hap { whole: self.whole.map(|w| w.map(f)), part: self.part.map(f), value: self.value.clone(), locs: self.locs.clone(), scale: self.scale.clone() }
     }
 }
 
@@ -72,7 +74,7 @@ impl Pattern {
     #[must_use]
     pub fn signal(f: impl Fn(Frac) -> f64 + Send + Sync + 'static) -> Pattern {
         Pattern::new(move |span| {
-            vec![Hap { whole: None, part: span, value: Value::Num(f(span.begin + (span.end - span.begin) / Frac::int(2))), locs: Vec::new() }]
+            vec![Hap { whole: None, part: span, value: Value::Num(f(span.begin + (span.end - span.begin) / Frac::int(2))), locs: Vec::new(), scale: None }]
         })
     }
 
@@ -100,7 +102,7 @@ impl Pattern {
                 .into_iter()
                 .map(|s| {
                     let sam = s.begin.sam();
-                    Hap { whole: Some(Span::new(sam, sam + Frac::ONE)), part: s, value: v.clone(), locs: locs.clone() }
+                    Hap { whole: Some(Span::new(sam, sam + Frac::ONE)), part: s, value: v.clone(), locs: locs.clone(), scale: None }
                 })
                 .collect()
         })
@@ -226,7 +228,7 @@ impl Pattern {
             let reflect = |s: Span| Span::new(cycle + (next - s.end), cycle + (next - s.begin));
             p.query(reflect(span))
                 .into_iter()
-                .map(|h| Hap { whole: h.whole.map(reflect), part: reflect(h.part), value: h.value, locs: h.locs })
+                .map(|h| Hap { whole: h.whole.map(reflect), part: reflect(h.part), value: h.value, locs: h.locs, scale: h.scale })
                 .collect()
         })
         .split_queries()
@@ -266,7 +268,7 @@ impl Pattern {
                     let whole = h.whole.map(|w| Span::new(part.begin - (b - w.begin) / factor, part.end + (w.end - e) / factor));
                     // only what falls in the asked span
                     let part = part.intersect(span)?;
-                    Some(Hap { whole, part, value: h.value, locs: h.locs })
+                    Some(Hap { whole, part, value: h.value, locs: h.locs, scale: h.scale })
                 })
                 .collect()
         })
@@ -319,7 +321,7 @@ impl Pattern {
                     if let Some(part) = lh.part.intersect(rh.part) {
                         let mut locs = lh.locs.clone();
                         locs.extend(rh.locs.iter().copied());
-                        out.push(Hap { whole: lh.whole, part, value: f(&lh.value, &rh.value), locs });
+                        out.push(Hap { whole: lh.whole, part, value: f(&lh.value, &rh.value), locs, scale: lh.scale.clone().or_else(|| rh.scale.clone()) });
                     }
                 }
             }
@@ -330,8 +332,35 @@ impl Pattern {
     /// `self` played where `bools` is true: Tidal's `struct`.
     #[must_use]
     pub fn struct_by(&self, bools: &Pattern) -> Pattern {
-        let kept = bools.filter_values(|v| matches!(v, Value::Bool(true)));
+        let kept = bools.filter_values(truthy);
         kept.app_left(self, |_, v| v.clone())
+    }
+
+    /// Events of `self` kept where `mask` is true; wholes stay as they are, parts are cut to the mask's.
+    #[must_use]
+    pub fn mask(&self, mask: &Pattern) -> Pattern {
+        let (l, m) = (self.clone(), mask.clone());
+        Pattern::new(move |span| {
+            let mut out = Vec::new();
+            for lh in l.query(span) {
+                for mh in m.query(lh.part) {
+                    if !truthy(&mh.value) {
+                        continue;
+                    }
+                    if let Some(part) = lh.part.intersect(mh.part) {
+                        out.push(Hap { part, ..lh.clone() });
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Every event through `f`, which may change it, drop it (None) or leave it as it is.
+    #[must_use]
+    pub fn map_haps(&self, f: impl Fn(Hap) -> Vec<Hap> + Send + Sync + 'static) -> Pattern {
+        let p = self.clone();
+        Pattern::new(move |span| p.query(span).into_iter().flat_map(&f).collect())
     }
 
     #[must_use]
@@ -355,6 +384,17 @@ impl Pattern {
         let steps: Vec<Pattern> =
             rotated.into_iter().map(|b| if b { Pattern::pure(Value::Bool(true), Vec::new()) } else { Pattern::silence() }).collect();
         self.struct_by(&Pattern::fastcat(steps))
+    }
+}
+
+/// What a boolean pattern's value means: `x` and 1 are on, 0, `false` and nothing are off.
+#[must_use]
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Num(n) => *n != 0.0 && !n.is_nan(),
+        Value::Str(s) => !s.is_empty() && &**s != "~",
+        Value::Map(_) => true,
     }
 }
 

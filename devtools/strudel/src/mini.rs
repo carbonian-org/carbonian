@@ -257,6 +257,10 @@ fn cat_steps(steps: Vec<Step>) -> Pattern {
     if steps.is_empty() {
         return Pattern::silence();
     }
+    if steps.len() == 1 {
+        // one step is the step itself (a cat of one would cut it at every cycle)
+        return steps.into_iter().next().map_or_else(Pattern::silence, |s| s.pat);
+    }
     if steps.iter().all(|s| s.weight == Frac::ONE) {
         Pattern::fastcat(steps.into_iter().map(|s| s.pat).collect())
     } else {

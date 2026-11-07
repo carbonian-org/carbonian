@@ -14,6 +14,7 @@ use crate::frac::Frac;
 use crate::mini;
 use crate::pattern::Pattern;
 use crate::rig::Instrument;
+use crate::tonal::{self, Scale};
 use crate::value::Value;
 use std::collections::HashMap;
 
@@ -43,6 +44,8 @@ enum Expr {
 struct Stmt {
     label: Option<String>,
     muted: bool,
+    /// `const name = ...` (or `let`): a name for the value, not a pattern to play.
+    define: Option<String>,
     expr: Expr,
 }
 
@@ -85,7 +88,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         } else if c == b'=' && b.get(i + 1) == Some(&b'>') {
             out.push((Tok::Arrow, i));
             i += 2;
-        } else if b"()[],.:;+-*/".contains(&c) {
+        } else if b"()[],.:;+-*/=".contains(&c) {
             out.push((Tok::P(c as char), i));
             i += 1;
         } else {
@@ -141,9 +144,17 @@ impl Parser {
             muted = name.starts_with('_');
             label = Some(name.trim_start_matches('_').to_owned());
         }
+        let mut define = None;
+        if let (Some(Tok::Ident(kw)), Some((Tok::Ident(name), _)), Some((Tok::P('='), _))) =
+            (self.peek().cloned(), self.t.get(self.i + 1).cloned(), self.t.get(self.i + 2).cloned())
+            && (kw == "const" || kw == "let" || kw == "var")
+        {
+            self.i += 3;
+            define = Some(name);
+        }
         let expr = self.expr()?;
         self.eat(';');
-        Ok(Stmt { label, muted, expr })
+        Ok(Stmt { label, muted, define, expr })
     }
 
     fn expr(&mut self) -> Result<Expr, String> {
@@ -264,7 +275,9 @@ enum Obj {
     Num(f64),
     Str(String, usize),
     List(Vec<Obj>),
-    Lambda(String, Box<Expr>),
+    Lambda(String, Box<Expr>, Env),
+    /// A method waiting for its pattern: `early(1/8)` is `x => x.early(1/8)`.
+    Partial(String, Vec<Obj>),
 }
 
 impl Obj {
@@ -274,7 +287,7 @@ impl Obj {
             Obj::Num(n) => Ok(Pattern::pure(Value::Num(*n), Vec::new())),
             Obj::Str(s, at) => mini::parse(s, *at),
             Obj::List(items) => Ok(Pattern::fastcat(items.iter().map(Obj::pattern).collect::<Result<_, _>>()?)),
-            Obj::Lambda(..) => Err("a function was given where a pattern was expected".into()),
+            Obj::Lambda(..) | Obj::Partial(..) => Err("a function was given where a pattern was expected".into()),
         }
     }
 
@@ -298,7 +311,7 @@ pub struct Program {
 const CONTROLS: &[&str] = &[
     "gain", "velocity", "vel", "legato", "clip", "midichan", "bank", "orbit", "pan", "room", "size", "cutoff", "lpf", "hpf", "resonance", "sustain",
     "release", "attack", "decay", "speed", "shape", "delay", "delaytime", "delayfeedback", "crush", "coarse", "accelerate", "unit", "cc", "ccn", "ccv",
-    "program", "chan", "to", "ccn", "ccv", "midibend",
+    "program", "chan", "to", "ccn", "ccv", "midibend", "color",
 ];
 
 /// Reads and runs a program.
@@ -309,6 +322,7 @@ pub fn run(src: &str) -> Result<Program, String> {
     let toks = lex(src)?;
     let stmts = Parser { t: toks, i: 0 }.program()?;
     let mut cps = None;
+    let mut env = Env::new();
     let mut instruments = Vec::new();
     let mut labelled = Vec::new();
     let mut last_plain = None;
@@ -317,7 +331,7 @@ pub fn run(src: &str) -> Result<Program, String> {
         if let Expr::Call(name, args) = &s.expr
             && (name == "setcps" || name == "setcpm")
         {
-            let v = args.first().map(|a| eval(a, &HashMap::new())).transpose()?.ok_or("setcps needs a number")?.number()?;
+            let v = args.first().map(|a| eval(a, &env)).transpose()?.ok_or("setcps needs a number")?.number()?;
             cps = Some(if name == "setcpm" { v / 60.0 } else { v });
             continue;
         }
@@ -333,7 +347,12 @@ pub fn run(src: &str) -> Result<Program, String> {
             instruments.push(Instrument { name: n, app, preset: text(2) });
             continue;
         }
-        let pat = eval(&s.expr, &HashMap::new())?.pattern()?;
+        if let Some(name) = &s.define {
+            let v = eval(&s.expr, &env)?;
+            env.insert(name.clone(), v);
+            continue;
+        }
+        let pat = eval(&s.expr, &env)?.pattern()?;
         if s.label.is_some() {
             if !s.muted {
                 labelled.push(pat);
@@ -348,12 +367,28 @@ pub fn run(src: &str) -> Result<Program, String> {
 
 type Env = HashMap<String, Obj>;
 
+/// Methods that can stand alone as a function of a pattern: `.every(2, early(1/8))`, `.apply(rev)`.
+const PARTIALS: &[&str] = &["fast", "slow", "early", "late", "rev", "add", "sub", "mul", "scale", "scaleTranspose", "struct", "mask", "segment", "range", "euclid"];
+
+/// A function (a lambda, or a method waiting for its pattern) applied to a pattern.
+fn apply(f: &Obj, x: Obj) -> Result<Obj, String> {
+    match f {
+        Obj::Lambda(param, body, captured) => {
+            let mut env = captured.clone();
+            env.insert(param.clone(), x);
+            eval(body, &env)
+        }
+        Obj::Partial(name, args) => method(&x, name, args),
+        _ => Err("a function was expected (x => x.rev())".into()),
+    }
+}
+
 fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
     match e {
         Expr::Num(n) => Ok(Obj::Num(*n)),
         Expr::Str(s, at) => Ok(Obj::Str(s.clone(), *at)),
         Expr::List(items) => Ok(Obj::List(items.iter().map(|i| eval(i, env)).collect::<Result<_, _>>()?)),
-        Expr::Lambda(p, body) => Ok(Obj::Lambda(p.clone(), body.clone())),
+        Expr::Lambda(p, body) => Ok(Obj::Lambda(p.clone(), body.clone(), env.clone())),
         Expr::Neg(x) => Ok(Obj::Num(-eval(x, env)?.number()?)),
         Expr::Bin(op, a, b) => {
             let (x, y) = (eval(a, env)?.number()?, eval(b, env)?.number()?);
@@ -367,6 +402,7 @@ fn eval(e: &Expr, env: &Env) -> Result<Obj, String> {
         Expr::Ident(name) => match env.get(name) {
             Some(o) => Ok(o.clone()),
             None if name == "silence" => Ok(Obj::Pat(Pattern::silence())),
+            None if PARTIALS.contains(&name.as_str()) => Ok(Obj::Partial(name.clone(), Vec::new())),
             None if signal(name).is_some() => Ok(Obj::Pat(signal(name).unwrap_or_else(Pattern::silence))),
             None => Err(format!("{name} is not defined")),
         },
@@ -400,6 +436,16 @@ fn signal(name: &str) -> Option<Pattern> {
     })
 }
 
+/// `[2, pattern], [4, pattern]`: weights and patterns.
+fn weighted(args: &[Obj]) -> Result<Vec<(f64, Pattern)>, String> {
+    args.iter()
+        .map(|a| match a {
+            Obj::List(items) if items.len() == 2 => Ok((items[0].number()?, items[1].pattern()?)),
+            _ => Err("expected [cycles, pattern]".to_owned()),
+        })
+        .collect()
+}
+
 fn pats(args: &[Obj]) -> Result<Vec<Pattern>, String> {
     // a single list argument is the list of patterns
     if let [Obj::List(items)] = args {
@@ -414,6 +460,17 @@ fn call(name: &str, args: &[Obj]) -> Result<Obj, String> {
         "stack" => Pattern::stack(pats(args)?),
         "cat" | "slowcat" => Pattern::slowcat(pats(args)?),
         "seq" | "fastcat" => Pattern::fastcat(pats(args)?),
+        "chord" => one()?.fmap(|v| Value::control("chord", v.clone())),
+        "arrange" => {
+            let total: f64 = weighted(args)?.iter().map(|(w, _)| *w).sum();
+            let steps = weighted(args)?
+                .into_iter()
+                .map(|(w, p)| (Frac::from_f64(w), p.fast(Frac::from_f64(w))))
+                .collect();
+            Pattern::timecat(steps).slow(Frac::from_f64(total))
+        }
+        "timecat" | "timeCat" | "stepcat" => Pattern::timecat(weighted(args)?.into_iter().map(|(w, p)| (Frac::from_f64(w), p)).collect()),
+        c if PARTIALS.contains(&c) => return Ok(Obj::Partial(name.to_owned(), args.to_vec())),
         "silence" => Pattern::silence(),
         "s" | "sound" => one()?.fmap(sound_control),
         "n" => one()?.fmap(|v| Value::control("n", v.clone())),
@@ -460,24 +517,70 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
         "range" => p.range(arg(0)?.number()?, arg(1)?.number()?),
         "every" => {
             let n = arg(0)?.number()? as i64;
-            let Obj::Lambda(param, body) = arg(1)? else { return Err(".every(n, f): f must be a function, x => x.rev()".into()) };
-            let (param, body) = (param.clone(), body.clone());
+            let f = arg(1)?.clone();
             let mut err = None;
-            let out = p.every(n, |x| {
-                let mut env = Env::new();
-                env.insert(param.clone(), Obj::Pat(x.clone()));
-                match eval(&body, &env).and_then(|o| o.pattern()) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        err = Some(e);
-                        x
-                    }
+            let out = p.every(n, |x| match apply(&f, Obj::Pat(x.clone())).and_then(|o| o.pattern()) {
+                Ok(r) => r,
+                Err(e) => {
+                    err = Some(e);
+                    x
                 }
             });
             if let Some(e) = err {
                 return Err(e);
             }
             out
+        }
+        "layer" => Pattern::stack(args.iter().map(|f| apply(f, Obj::Pat(p.clone())).and_then(|o| o.pattern())).collect::<Result<_, _>>()?),
+        "apply" => apply(arg(0)?, Obj::Pat(p.clone()))?.pattern()?,
+        "superimpose" => {
+            let mut all = vec![p.clone()];
+            for f in args {
+                all.push(apply(f, Obj::Pat(p.clone()))?.pattern()?);
+            }
+            Pattern::stack(all)
+        }
+        "off" => {
+            let f = arg(1)?.clone();
+            let shifted = patterned(arg(0)?, &p, Pattern::late)?;
+            Pattern::stack(vec![p.clone(), apply(&f, Obj::Pat(shifted))?.pattern()?])
+        }
+        "mask" => p.mask(&arg(0)?.pattern()?),
+        "struct" => p.struct_by(&arg(0)?.pattern()?),
+        "scale" => {
+            let spec = arg(0)?.pattern()?;
+            let src = p.clone();
+            Pattern::bind_inner(&spec, move |v| match v {
+                Value::Str(name) => in_scale(&src, name),
+                _ => src.clone(),
+            })
+        }
+        "scaleTranspose" | "scaleTrans" | "strans" => {
+            let by = arg(0)?;
+            let src = p.clone();
+            if let Obj::Num(n) = by {
+                scale_transpose(&src, *n as i32)
+            } else {
+                Pattern::bind_inner(&by.pattern()?, move |v| scale_transpose(&src, v.as_f64().unwrap_or(0.0) as i32))
+            }
+        }
+        "voicing" => p.map_haps(voice_chord),
+        "dict" => p.fmap({
+            let Obj::Str(d, _) = arg(0)?.clone() else { return Err(".dict(\"lefthand\"): a name".into()) };
+            move |v| v.union(&Value::control("dict", Value::Str(d.clone().into())))
+        }),
+        "pianoroll" | "scope" | "tscope" | "spectrum" | "spiral" | "punchcard" | "wordfall" | "viz" | "pitchwheel"
+        | "fscope" | "markcss" => p,
+        "anchor" | "mode" => {
+            let key = name.to_owned();
+            p.app_left(&arg(0)?.pattern()?, move |l, r| l.union(&Value::control(&key, r.clone())))
+        }
+        "note" | "n" if args.is_empty() => {
+            let key = name.to_owned();
+            p.fmap(move |v| match v {
+                Value::Map(_) => v.clone(),
+                other => Value::control(&key, other.clone()),
+            })
         }
         "euclid" => p.euclid(arg(0)?.number()? as i64, arg(1)?.number()? as i64, args.get(2).map_or(Ok(0.0), Obj::number)? as i64),
         "add" | "sub" | "mul" => {
@@ -495,6 +598,90 @@ fn method(recv: &Obj, name: &str, args: &[Obj]) -> Result<Obj, String> {
         }
         _ => return Err(format!(".{name}() is not a method I know")),
     }))
+}
+
+/// `.scale("C:minor")`: numbers are steps of the scale, notes are pulled to the nearest note of it; the hap remembers
+/// the scale for `scaleTranspose`.
+fn in_scale(pat: &Pattern, name: &str) -> Pattern {
+    let Some(scale) = Scale::parse(name) else { return pat.clone() };
+    let tag: std::sync::Arc<str> = name.into();
+    pat.map_haps(move |mut h| {
+        let (key, inner) = match &h.value {
+            Value::Map(m) => match ["note", "n", "value"].iter().find_map(|k| m.get(*k).map(|v| ((*k).to_owned(), v.clone()))) {
+                Some(kv) => kv,
+                None => return vec![h],
+            },
+            other => (String::new(), other.clone()),
+        };
+        let midi = match &inner {
+            Value::Num(x) if key == "note" => scale.nearest(*x),
+            Value::Num(x) => scale.step(*x),
+            Value::Str(s) => match note_number(s) {
+                Some(m) => scale.nearest(m),
+                None => match s.parse::<f64>() {
+                    Ok(x) => scale.step(x),
+                    Err(_) => return Vec::new(),
+                },
+            },
+            _ => return vec![h],
+        };
+        h.value = match &h.value {
+            Value::Map(m) => {
+                let mut out = (**m).clone();
+                for k in ["n", "value"] {
+                    out.remove(k);
+                }
+                out.insert("note".to_owned(), Value::Num(midi));
+                Value::Map(std::sync::Arc::new(out))
+            }
+            _ => Value::Num(midi),
+        };
+        h.scale = Some(tag.clone());
+        vec![h]
+    })
+}
+
+fn scale_transpose(pat: &Pattern, by: i32) -> Pattern {
+    pat.map_haps(move |mut h| {
+        let Some(scale) = h.scale.as_deref().and_then(Scale::parse) else { return vec![h] };
+        let moved = match &h.value {
+            Value::Num(x) => scale.offset(*x, by).map(Value::Num),
+            Value::Map(m) => m.get("note").and_then(Value::as_f64).and_then(|x| scale.offset(x, by)).map(|x| h.value.union(&Value::control("note", Value::Num(x)))),
+            _ => None,
+        };
+        if let Some(v) = moved {
+            h.value = v;
+        }
+        vec![h]
+    })
+}
+
+/// `chord("Cm7").voicing()`: each chord event becomes its notes.
+fn voice_chord(h: crate::pattern::Hap) -> Vec<crate::pattern::Hap> {
+    let sym = match &h.value {
+        Value::Map(m) => m.get("chord").cloned(),
+        Value::Str(s) => Some(Value::Str(s.clone())),
+        _ => None,
+    };
+    let Some(Value::Str(sym)) = sym else { return vec![h] };
+    let dict = h.value.get("dict").and_then(|d| if let Value::Str(s) = d { Some(s.to_string()) } else { None });
+    let text = |k: &str| h.value.get(k).and_then(|d| if let Value::Str(s) = d { Some(s.to_string()) } else { None });
+    let Some(notes) = tonal::voicing(&sym, dict.as_deref(), text("anchor").as_deref(), text("mode").as_deref()) else { return Vec::new() };
+    notes
+        .into_iter()
+        .map(|n| {
+            let mut out = crate::pattern::Hap { value: Value::control("note", Value::Num(n)), ..h.clone() };
+            if let Value::Map(m) = &h.value {
+                let mut all = (**m).clone();
+                all.remove("chord");
+                for k in ["dict", "anchor", "mode"] {
+                    all.remove(k);
+                }
+                out.value = Value::Map(std::sync::Arc::new(all)).union(&out.value);
+            }
+            out
+        })
+        .collect()
 }
 
 /// Note names to MIDI numbers: c3 is 48 (the middle of the keyboard is c4... as in Strudel c3 = 48), `eb4`, `f#2`.
@@ -540,6 +727,8 @@ fn op(name: &str, a: f64, b: f64) -> f64 {
 /// `.add(7)` on controls changes the pitch (`note`, `n`); between two numbers it is plain arithmetic.
 fn arith(name: &str, l: &Value, r: &Value) -> Value {
     match (l, r) {
+        // as in Strudel, a number added to a set of controls changes nothing (`n("0 1".add(7))` is the way)
+        (Value::Map(_), r) if !matches!(r, Value::Map(_)) => l.clone(),
         (Value::Map(m), _) => {
             let mut out = (**m).clone();
             for key in ["note", "n"] {
@@ -589,7 +778,8 @@ mod tests {
     fn methods_chain_and_take_patterns() {
         assert_eq!(out("n(\"0 1\").fast(2)", 1).len(), 4);
         assert_eq!(out("n(\"0\").fast(\"<1 2>\")", 2).len(), 3);
-        assert_eq!(out("n(\"0 1\").add(7)", 1), ["0-1/2 {\"n\":7}", "1/2-1 {\"n\":8}"]);
+        assert_eq!(out("n(\"0 1\".add(7))", 1), ["0-1/2 {\"n\":7}", "1/2-1 {\"n\":8}"]);
+        assert_eq!(out("n(\"0 1\").add(n(\"7\"))", 1), ["0-1/2 {\"n\":7}", "1/2-1 {\"n\":8}"]);
     }
 
     #[test]
