@@ -1,0 +1,103 @@
+#!/bin/sh
+# compo-run: run a demo or intro as a Linux compo machine would (Linux Mint 22.3, X11,
+# the proprietary NVIDIA driver), in a container on this machine.
+#
+#   compo-run [-t SECONDS] [-w WxH] [-f] [-g nvidia|intel] [-s] DIR PROGRAM [ARGS...]
+#   compo-run -i               an interactive shell in the image (DISPLAY set)
+#
+# DIR is mounted read-only at /demo and copied to a scratch /run/demo, the working
+# directory, so a demo that writes next to itself works and the download stays clean.
+# The X server is a rootful Xwayland, a window on this machine's Wayland compositor,
+# 1920x1080 (the projector's mode) unless -w; -f makes it fullscreen. A demo that asks for
+# fullscreen gets the X screen, which is that window: it cannot cover the desktop by itself. The NVIDIA user-space
+# libraries are this host's, mounted in: they must match the loaded kernel module, and
+# the image carries none. -s takes a screenshot (xwd) every 5 s, into DIR's sibling
+# compo-shots/. -g nvidia (the default) sends GL and Vulkan to the NVIDIA by
+# PRIME render offload, as on the compo machine; -g intel leaves them on the integrated GPU.
+# The exit status is the program's (124 when -t ended it).
+set -eu
+
+IMAGE=${COMPO_IMAGE:-compo-mint22.3}
+TIMEOUT=0
+SIZE=1920x1080
+SHOT=0
+INTERACTIVE=0
+GPU=nvidia
+FULL=
+while getopts t:w:g:fsi opt; do
+	case $opt in
+	t) TIMEOUT=$OPTARG ;;
+	w) SIZE=$OPTARG ;;
+	g) GPU=$OPTARG ;;
+	f) FULL=1 ;;
+	s) SHOT=1 ;;
+	i) INTERACTIVE=1 ;;
+	*) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;;
+	esac
+done
+shift $((OPTIND - 1))
+
+RT=${XDG_RUNTIME_DIR:?no XDG_RUNTIME_DIR}
+WL=${WAYLAND_DISPLAY:-wayland-0}
+LIB=/usr/lib/x86_64-linux-gnu
+
+set -- "$@"
+args="--rm --userns=keep-id -e GPU=$GPU --security-opt label=disable --ipc=host"
+args="$args --tmpfs /run/user/$(id -u):mode=0700,U"
+args="$args -e XDG_RUNTIME_DIR=/run/user/$(id -u) -e WAYLAND_DISPLAY=$WL"
+args="$args -v $RT/$WL:/run/user/$(id -u)/$WL"
+[ -S "$RT/pulse/native" ] && args="$args -v $RT/pulse/native:/run/user/$(id -u)/pulse/native -e PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native"
+[ -S "$RT/pipewire-0" ] && args="$args -v $RT/pipewire-0:/run/user/$(id -u)/pipewire-0"
+for d in /dev/dri /dev/nvidia0 /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/snd; do
+	[ -e "$d" ] && args="$args --device $d"
+done
+# The host's NVIDIA driver, file by file (versioned objects and their sonames).
+for f in "$LIB"/lib*nvidia*.so* "$LIB"/libcuda.so* "$LIB"/libnvcuvid.so* "$LIB"/libnvoptix.so* "$LIB"/gbm/nvidia-drm_gbm.so \
+	/usr/share/glvnd/egl_vendor.d/10_nvidia.json /usr/share/vulkan/icd.d/nvidia_icd.json \
+	/usr/share/egl/egl_external_platform.d/*nvidia*.json /etc/OpenCL/vendors/nvidia.icd; do
+	[ -e "$f" ] && args="$args -v $f:$f:ro"
+done
+[ -d /usr/lib/nvidia/xorg ] && args="$args -v /usr/lib/nvidia/xorg:/usr/lib/nvidia/xorg:ro"
+
+# Inside: start Xwayland, wait for it, run the program, take the shot, stop the server.
+inner='
+set -u
+Xwayland :7 -geometry "$SIZE" ${FULL:+-fullscreen} -nolisten tcp -noreset >/tmp/xwayland.log 2>&1 &
+xw=$!
+for i in $(seq 50); do [ -e /tmp/.X11-unix/X7 ] && break; sleep 0.1; done
+# What the program sees is an X11 session, as on the compo machine: a demo that also
+# speaks Wayland must not find the host compositor.
+unset WAYLAND_DISPLAY
+export DISPLAY=:7 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Cinnamon
+# A window manager, as the compo machine has one (the one of Cinnamon): intros look up EWMH atoms
+# such as _NET_WM_STATE_FULLSCREEN and fail with BadAtom when no manager made them.
+# Metacity is in the stock set; Cinnamon itself needs its whole session.
+dbus-run-session -- metacity --replace >/tmp/wm.log 2>&1 &
+for i in $(seq 50); do xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window && break; sleep 0.1; done
+if [ "$GPU" = nvidia ]; then
+	export __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only
+fi
+if [ "$INTERACTIVE" = 1 ]; then bash; kill $xw; exit 0; fi
+cp -a /demo/. /run/demo/ && cd /run/demo
+if [ "$SHOT" = 1 ] && [ "$TIMEOUT" -gt 0 ]; then
+	(n=0; while sleep 5; do n=$((n + 5)); xwd -root -silent >/shots/shot-$(printf %03d $n)s.xwd 2>/dev/null; done) &
+fi
+if [ "$TIMEOUT" -gt 0 ]; then timeout -k 3 "$TIMEOUT" "$@"; else "$@"; fi
+rc=$?
+kill $xw 2>/dev/null
+exit $rc
+'
+
+if [ "$INTERACTIVE" = 1 ]; then
+	# shellcheck disable=SC2086
+	exec podman run -it $args -e SIZE="$SIZE" -e FULL="$FULL" -e INTERACTIVE=1 -e SHOT=0 -e TIMEOUT=0 "$IMAGE" sh -c "$inner" sh
+fi
+
+[ $# -ge 2 ] || { echo "usage: compo-run [-t S] [-w WxH] [-s] DIR PROGRAM [ARGS...]" >&2; exit 2; }
+dir=$(realpath "$1"); shift
+shots="$(dirname "$dir")/compo-shots/$(basename "$dir")"
+mkdir -p "$shots"
+# shellcheck disable=SC2086
+exec podman run $args -v "$dir:/demo:ro" --tmpfs /run/demo:exec,mode=0755,U -v "$shots:/shots" \
+	-e SIZE="$SIZE" -e FULL="$FULL" -e INTERACTIVE=0 -e SHOT="$SHOT" -e TIMEOUT="$TIMEOUT" \
+	"$IMAGE" sh -c "$inner" sh "$@"

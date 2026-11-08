@@ -1,0 +1,24 @@
+# A stand-in for a demoparty's Linux compo machine (Revision 2026: Linux Mint 22.3
+# "Zena", Cinnamon, the default selection of packages, the proprietary NVIDIA driver).
+#
+# The default package set is mint-meta-cinnamon with its recommends, as the installer
+# lays it down. Xwayland is the only addition: the compo machine runs an X11 session,
+# and here the X server is a window on the host's Wayland compositor, so X11 stays
+# inside the container. The NVIDIA user-space driver is not installed: compo-run
+# mounts the host's libraries, which must match the host's kernel module.
+FROM docker.io/linuxmintd/mint22.3-amd64
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y mint-meta-cinnamon \
+ && apt-get install -y --no-install-recommends xwayland x11-xserver-utils \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# What the image has, to compare with a real install (dpkg-query on the compo machine).
+RUN dpkg-query -W -f '${Package} ${Version}\n' | sort > /etc/compo-packages.txt
+
+# Test tools, after the list above so it stays the stock set: screenshots and GL/Vulkan
+# reports. They add a few small X libraries a stock install may lack.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends x11-apps mesa-utils vulkan-tools \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
