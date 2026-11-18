@@ -3,11 +3,13 @@
 # names the keyring it is checked with, the one this package ships (the archive keys, old and new). Machines installed
 # from the early ISO have a one-line .list without signed-by and the Obsian key loose in /etc/apt/trusted.gpg.d (trusted
 # for every source): the line gets [signed-by=...] and that key goes, so the archive can sign with the Carbonian key
-# alone. Idempotent; a line or stanza that already names a keyring is left as it is. --dry-run prints, changes nothing.
+# alone; old copies in /var/backups/carbonian-apt. Idempotent; a line or stanza that already names a keyring is left as it is. --dry-run prints, changes nothing.
 set -e
 KR=/usr/share/keyrings/carbonian-archive-keyring.gpg
 dry=0; [ "${1:-}" = --dry-run ] && dry=1
 say() { echo "carbonian-release: $*"; }
+# the old copies go out of sources.list.d (apt notes every file there it does not read)
+BK=/var/backups/carbonian-apt
 
 # one-line format: "deb[-src] [opts] URI SUITE COMPONENTS"; the suite is the field after the URI
 for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
@@ -27,9 +29,9 @@ for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
     { print }' "$f")
   [ "$new" = "$(cat "$f")" ] && continue
   if [ $dry = 1 ]; then say "would rewrite $f:"; echo "$new"; continue; fi
-  cp -p "$f" "$f.before-signed-by"
+  mkdir -p $BK; cp -p "$f" "$BK/$(basename "$f").before-signed-by"
   printf '%s\n' "$new" > "$f"
-  say "$f names its keyring now (old copy: $f.before-signed-by)"
+  say "$f names its keyring now (old copy: $BK/$(basename "$f").before-signed-by)"
 done
 
 # deb822 format: a stanza whose Suites are Carbonian's and has no Signed-By gets one
@@ -44,9 +46,16 @@ for f in /etc/apt/sources.list.d/*.sources; do
     END { flush() }' "$f")
   [ "$new" = "$(cat "$f")" ] && continue
   if [ $dry = 1 ]; then say "would rewrite $f:"; echo "$new"; continue; fi
-  cp -p "$f" "$f.before-signed-by"
+  mkdir -p $BK; cp -p "$f" "$BK/$(basename "$f").before-signed-by"
   printf '%s\n' "$new" > "$f"
-  say "$f names its keyring now (old copy: $f.before-signed-by)"
+  say "$f names its keyring now (old copy: $BK/$(basename "$f").before-signed-by)"
+done
+
+# 13.0+carbonian37 left its copies in sources.list.d
+for o in /etc/apt/sources.list.d/*.before-signed-by; do
+  [ -f "$o" ] || continue
+  [ $dry = 1 ] && { say "would move $o to $BK"; continue; }
+  mkdir -p $BK; mv "$o" $BK/
 done
 
 # the Obsian key the early ISO left trusted for every source: only that exact file
