@@ -14,6 +14,8 @@ if [ "$arch" != armhf ]; then
   mkdir -p /etc/apt/preferences.d
   cp /usr/share/carbonian/apt/carbonian-release.pref /etc/apt/preferences.d/carbonian-release.pref
 fi
+# Every apt source of a Carbonian suite names the archive keyring; the Obsian key the early ISO left loose goes
+/usr/lib/carbonian/apt-source-migrate || true
 # Raspbian's IP.issue prints "::ffff:127.0.1.1"; fastfetch shows the address instead.
 # A diverted name without the .issue suffix is ignored by agetty.
 dpkg-divert --package carbonian-release --add --rename --divert /etc/issue.d/IP.issue.raspbian /etc/issue.d/IP.issue >/dev/null

@@ -1,0 +1,59 @@
+#!/bin/sh
+# carbonian-release's postinst: every apt source of a Carbonian suite (carbonian, carbonian-x86, carbonian-pi2...)
+# names the keyring it is checked with, the one this package ships (the archive keys, old and new). Machines installed
+# from the early ISO have a one-line .list without signed-by and the Obsian key loose in /etc/apt/trusted.gpg.d (trusted
+# for every source): the line gets [signed-by=...] and that key goes, so the archive can sign with the Carbonian key
+# alone. Idempotent; a line or stanza that already names a keyring is left as it is. --dry-run prints, changes nothing.
+set -e
+KR=/usr/share/keyrings/carbonian-archive-keyring.gpg
+dry=0; [ "${1:-}" = --dry-run ] && dry=1
+say() { echo "carbonian-release: $*"; }
+
+# one-line format: "deb[-src] [opts] URI SUITE COMPONENTS"; the suite is the field after the URI
+for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+  [ -f "$f" ] || continue
+  new=$(awk -v kr="$KR" '
+    /^[[:space:]]*deb(-src)?[[:space:]]/ {
+      line = $0; n = split($0, w, /[[:space:]]+/); i = 1; while (w[i] == "") i++
+      j = i + 1; opts = ""
+      if (substr(w[j], 1, 1) == "[") { while (j <= n && w[j] !~ /\]$/) { opts = opts " " w[j]; j++ } opts = opts " " w[j]; j++ }
+      suite = w[j + 1]
+      if (suite ~ /^carbonian(-[a-z0-9]+)?$/ && opts !~ /signed-by=/) {
+        if (opts == "") sub(/^[[:space:]]*deb(-src)?/, "& [signed-by=" kr "]", line)
+        else sub(/\[/, "[signed-by=" kr " ", line)
+      }
+      print line; next
+    }
+    { print }' "$f")
+  [ "$new" = "$(cat "$f")" ] && continue
+  if [ $dry = 1 ]; then say "would rewrite $f:"; echo "$new"; continue; fi
+  cp -p "$f" "$f.before-signed-by"
+  printf '%s\n' "$new" > "$f"
+  say "$f names its keyring now (old copy: $f.before-signed-by)"
+done
+
+# deb822 format: a stanza whose Suites are Carbonian's and has no Signed-By gets one
+for f in /etc/apt/sources.list.d/*.sources; do
+  [ -f "$f" ] || continue
+  new=$(awk -v kr="$KR" '
+    function flush() { if (st != "") { if (car && !sig) st = st "Signed-By: " kr "\n"; printf "%s", st } st = ""; car = 0; sig = 0 }
+    /^[[:space:]]*$/ { flush(); print; next }
+    { st = st $0 "\n"
+      if (tolower($1) == "suites:") for (k = 2; k <= NF; k++) if ($k ~ /^carbonian(-[a-z0-9]+)?$/) car = 1
+      if (tolower($1) == "signed-by:") sig = 1 }
+    END { flush() }' "$f")
+  [ "$new" = "$(cat "$f")" ] && continue
+  if [ $dry = 1 ]; then say "would rewrite $f:"; echo "$new"; continue; fi
+  cp -p "$f" "$f.before-signed-by"
+  printf '%s\n' "$new" > "$f"
+  say "$f names its keyring now (old copy: $f.before-signed-by)"
+done
+
+# the Obsian key the early ISO left trusted for every source: only that exact file
+OBSIAN=9ef5b60691183cd3087ff0a74e16f98f46852b7a474e9fec36b3fa7957054367
+for k in /etc/apt/trusted.gpg.d/carbonian.key.binary.asc /etc/apt/trusted.gpg.d/carbonian.key.chroot.asc; do
+  [ -f "$k" ] && [ "$(sha256sum "$k" | cut -d' ' -f1)" = $OBSIAN ] || continue
+  if [ $dry = 1 ]; then say "would remove $k (the Obsian archive key)"; continue; fi
+  rm -f "$k"
+  say "removed $k (the Obsian archive key, trusted for every source)"
+done
