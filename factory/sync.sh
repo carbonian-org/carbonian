@@ -243,4 +243,11 @@ if [ $DRY = 1 ]; then echo "=== dry run done"; exit 0; fi
 rm -f $st
 rsync -a $S/status.txt "$NAS_HOST:$NAS_DIR/status.txt" 2>/dev/null && cp $S/status.txt $S/published.status
 [ $did = 1 ] && rsync -a --delete $R/dists $R/pool "$NAS_HOST:$NAS_DIR/"
+# the public copy, R2 (deb.carbonian.org): whenever the indexes changed since the last upload, whoever published them
+# (this sync, publish-port.sh, a hand publish); factory/r2-publish.sh, log in logs/r2.log
+if [ ! -f $S/r2.stamp ] || [ -n "$(find $R/dists -newer $S/r2.stamp -print -quit)" ]; then
+	touch $S/r2.stamp.new
+	if sh $C/factory/r2-publish.sh $R >> $B/logs/r2.log 2>&1; then mv $S/r2.stamp.new $S/r2.stamp
+	else echo "FAIL r2-publish (logs/r2.log)"; rm -f $S/r2.stamp.new; fi
+fi
 echo "=== $(date -Is) sync done (did=$did)"
