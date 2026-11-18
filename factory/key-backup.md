@@ -11,8 +11,8 @@ The archive cannot be rebuilt without two things that live only in WSL on the PC
 
 | Key | Fingerprint (public) | Use |
 |---|---|---|
-| Obsian Archive Signing Key `<obsian@localhost>`, ed25519, expires 2029-10-12 | `A511 9AE1 5236 83EB 51CD  68DC 5A07 FDF0 9908 A748` | signs every suite, together with the Carbonian key, since 18/11/2026 (`SignWith` in `conf/distributions`); to be dropped |
-| Carbonian Archive Signing Key `<archive@carbonian.org>`, ed25519, expires 2029-10-17 | `85D2 8FA9 931C 3664 9E7D  EF0A F994 7024 C67A BBA6` | made at the rename; signs every suite since 18/11/2026 (both keys sign during the transition) |
+| Obsian Archive Signing Key `<obsian@localhost>`, ed25519, expires 2029-10-12 | `A511 9AE1 5236 83EB 51CD  68DC 5A07 FDF0 9908 A748` | retired: signed every suite until 18/11/2026; still in carbonian-archive-keyring.gpg (to be dropped) |
+| Carbonian Archive Signing Key `<archive@carbonian.org>`, ed25519, expires 2029-10-17 | `85D2 8FA9 931C 3664 9E7D  EF0A F994 7024 C67A BBA6` | **signs every suite alone since 18/11/2026** (`SignWith` in `conf/distributions`) |
 
 Both are backed up, with their revocation certificates. Check the fingerprints of a restored key
 against this table.
@@ -115,11 +115,12 @@ passphrase fails). The real secret export has not been run by Claude: it waits f
 
 ## Still open (H3)
 
-- The signing-key transition, in progress. Done: carbonian-release 36 ships both keys in
-  carbonian-archive-keyring.gpg (the PC, the Dell and the Pi have it); since 18/11/2026 every suite is signed by both
-  (`SignWith: A511... 85D2...`; InRelease verified with each key alone; apt update clean on the three machines).
-  Left: the ISO and the G15's USB stick carry the new keyring (rebuild them), then `SignWith` the Carbonian key only, then
-  the Obsian key out of the keyring in a later carbonian-release.
+- The signing-key transition, done on 18/11/2026: the archive signs with the Carbonian key alone. carbonian-release 38
+  (`/usr/lib/carbonian/apt-source-migrate`, in its postinst) gave every Carbonian apt source the keyring and removed the
+  Obsian key the early ISO had left in /etc/apt/trusted.gpg.d (the Dell had it); apt update clean on the PC, the Dell and the Pi.
+  Left: `live/build.sh` still writes the old one-line source and key (an ISO install migrates at its first carbonian-release
+  upgrade, but cannot fetch it with an ISO older than the Carbonian key: rebuild the ISO); the Obsian key out of the keyring
+  in a later carbonian-release, once no machine is left on an old one.
 - The first real export: done by the user on 03/11/2026 (PC Carbonian) to the NAS, `carbonian-nas:carbonian/backup/keys`
   (secret keys, revocation certificates and the Android release key encrypted, public keys, ownertrust, reprepro state;
   SHA256SUMS checked). Still to do: a copy on an offline USB stick.
