@@ -2,7 +2,7 @@
 # A carbonian-palette hook: VS Code takes the new palette's colour theme. "$1" is the palette's name (also in CARBONIAN_PALETTE).
 # It follows what the user chose: only a settings.json that already names a Carbonian theme ("workbench.colorTheme": "Carbonian ...", which
 # carbonian-vscode --apply sets) gets the new one, by a one-line edit that leaves the comments and the rest of the file alone. It knows VS Code's own
-# (~/.config/Code, extensions in ~/.vscode), VSCodium's, and the profile of the vscode-work function (~/.vscode-work); more:
+# (~/.config/Code, extensions in ~/.vscode), VSCodium's, and every portable profile ~/.vscode-<name>/data (code --user-data-dir); more:
 # CARBONIAN_VSCODE_PROFILES="SETTINGS_FILE:EXTENSIONS_DIR ...". In each of these profiles the theme extension is installed (copied) if it is missing.
 # Installed by the package carbonian-vscode as /etc/carbonian/palette.d/50-vscode; by hand: cp palette-hook.sh ~/.config/carbonian/palette.d/50-vscode
 pal=${1:-$CARBONIAN_PALETTE}
@@ -12,7 +12,8 @@ SRC=/usr/share/carbonian/vscode
 name="Carbonian $(printf '%s' "$pal" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "$pal" | cut -c2-)"
 for prof in "$HOME/.config/Code/User/settings.json:$HOME/.vscode/extensions" \
             "$HOME/.config/VSCodium/User/settings.json:$HOME/.vscode-oss/extensions" \
-            "$HOME/.vscode-work/data/User/settings.json:$HOME/.vscode-work/extensions" $CARBONIAN_VSCODE_PROFILES; do
+            $(for d in "$HOME"/.vscode-*/data; do [ -d "$d" ] && printf '%s ' "$d/User/settings.json:${d%/data}/extensions"; done) \
+            $CARBONIAN_VSCODE_PROFILES; do
     f=${prof%%:*}; ext=${prof#*:}
     [ -f "$f" ] || continue
     python3 - "$f" "$name" "$ext" "$SRC" <<'PY'

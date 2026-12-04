@@ -130,5 +130,5 @@ the mock-up does not draw); one of a diff.
 `branding/carbonian-vscode` (13.0+carbonian1): the themes, the extension manifest and the preset in `/usr/share/carbonian/vscode`, `carbonian-vscode`
 (apply.sh) in `/usr/bin`, the palette hook as the conffile `/etc/carbonian/palette.d/50-vscode`, a man page. The package holds copies of `vscode/themes`
 and the other files of this folder (refresh them when the generator runs again: `vscode/gen-vscode-theme.py`, then copy `themes/`). The hook follows only
-profiles that already name a Carbonian theme, and installs the extension in them (VS Code's, VSCodium's, the vscode-work profile).
+profiles that already name a Carbonian theme, and installs the extension in them (VS Code's, VSCodium's, portable ~/.vscode-<name> profiles).
 `branding/carbonian-dbeaver` is the same idea for DBeaver (devtools/dbeaver/README.md).

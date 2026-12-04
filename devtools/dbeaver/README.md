@@ -26,4 +26,4 @@ grid, SQL editor, ER diagram, preferences) are copied into the bundle with the s
 `palette-hook.sh` is a carbonian-palette hook (install as `~/.config/carbonian/palette.d/70-dbeaver`): at each `carbonian-palette set` it makes the bundle again
 for the new palette (the launcher would do it at the next start anyway) and, if DBeaver is open, sends a notification asking for a restart: an open DBeaver
 keeps the colours it started with. `vscode/palette-hook.sh` (as `50-vscode`) sets the Carbonian theme of the new palette in every VS Code settings.json it
-finds (Code, VSCodium, the vscode-work profile) by a one-line edit that keeps the comments, and leaves alone a file whose theme is not a Carbonian one.
+finds (Code, VSCodium, portable ~/.vscode-<name> profiles) by a one-line edit that keeps the comments, and leaves alone a file whose theme is not a Carbonian one.
