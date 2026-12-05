@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/carbonian-crystal.svg" width="110" alt="The Carbonian crystal"></p>
 
+<p align="center"><img src="docs/carbonian.gif" width="860" alt="Carbonian's live image: the login screen, the desktop, and the palette changing from forest to ocean, wine, lilac and back"></p>
+
 # Carbonian
 
 **The terminal is the desktop.** Carbonian is a Debian-based distribution built around the
