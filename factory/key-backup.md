@@ -118,9 +118,10 @@ passphrase fails). The real secret export has not been run by Claude: it waits f
 - The signing-key transition, done on 18/11/2026: the archive signs with the Carbonian key alone. carbonian-release 38
   (`/usr/lib/carbonian/apt-source-migrate`, in its postinst) gave every Carbonian apt source the keyring and removed the
   Obsian key the early ISO had left in /etc/apt/trusted.gpg.d (the Dell had it); apt update clean on the PC, the Dell and the Pi.
-  Left: `live/build.sh` still writes the old one-line source and key (an ISO install migrates at its first carbonian-release
-  upgrade, but cannot fetch it with an ISO older than the Carbonian key: rebuild the ISO); the Obsian key out of the keyring
-  in a later carbonian-release, once no machine is left on an old one.
+  The ISO: rebuilt 04/12 (cdimage.carbonian.org/13/). live-build still writes the one-line source and the loose key (its
+  installer stage needs them), and the live system fixes both at every boot (live/config/includes.chroot/usr/lib/live/
+  config/1200-carbonian-apt). Left: the Obsian key out of the keyring in a later carbonian-release, once no machine is
+  left on an old one.
 - The first real export: done by the user on 03/11/2026 (PC Carbonian) to the NAS, `carbonian-nas:carbonian/backup/keys`
   (secret keys, revocation certificates and the Android release key encrypted, public keys, ownertrust, reprepro state;
   SHA256SUMS checked). Still to do: a copy on an offline USB stick.
