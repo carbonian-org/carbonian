@@ -1,3 +1,10 @@
+carbonian-devtools (0.6.4) unstable; urgency=medium
+
+  * The source as it is now: the dbeaver README names no VS Code profile but the portable
+    ~/.vscode-<name> ones (no code change).
+
+ -- Carbonian authors <authors@carbonian.org>  Fri, 04 Dec 2026 21:29:23 -0300
+
 carbonian-devtools (0.6.3) unstable; urgency=medium
 
   * carbonian-dev-restart: end the session and restart the login typer from a system unit
