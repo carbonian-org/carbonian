@@ -7,20 +7,20 @@
 # The image always points at https://deb.carbonian.org (public since 18/11/2026), so it upgrades from
 # anywhere.
 #
-# The archive key: the build needs it loose (config/archives/*.key.chroot, in trusted.gpg.d while the
-# chroot is made: carbonian-release, which ships the keyring, is not there yet). The image does not:
-# its source names the keyring carbonian-release installs (signed-by), and no *.key.binary is written,
-# so no key in the image is trusted for every source.
+# The archive key: live-build wants it loose (config/archives/*.key.*, into trusted.gpg.d), for the build
+# and for the image's source too: its installer stage runs apt on the image's sources inside a copy of
+# the bare bootstrap, where carbonian-release (and its keyring) is not, so a signed-by source fails
+# there (04/12: "Failed to parse keyring"). The live system fixes itself at every boot instead
+# (config/includes.chroot/usr/lib/live/config/1200-carbonian-apt): signed-by, and the loose key gone.
 set -e
 cd "$(dirname "$0")"
 [ -f local.env ] && . ./local.env
 PUBLIC=https://deb.carbonian.org
 URL=${CARBONIAN_ARCHIVE:-$PUBLIC}
-KR=/usr/share/keyrings/carbonian-archive-keyring.gpg
 curl -fsSL "$URL/carbonian.asc" -o config/archives/carbonian.key.chroot
-rm -f config/archives/carbonian.key.binary
+cp config/archives/carbonian.key.chroot config/archives/carbonian.key.binary
 echo "deb $URL carbonian-x86 main" > config/archives/carbonian.list.chroot
-echo "deb [signed-by=$KR] $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
+echo "deb $PUBLIC carbonian-x86 main" > config/archives/carbonian.list.binary
 # what the private-archive days left behind: a login has no place in an image handed out
 rm -f config/archives/carbonian.auth.chroot config/archives/carbonian.auth.binary \
 	config/includes.chroot/etc/apt/auth.conf.d/carbonian.conf \

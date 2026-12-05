@@ -1,0 +1,11 @@
+#!/bin/sh
+# live-config, at every live boot: the image's apt source names its keyring and no key is trusted for
+# every source. live-build writes the image's source (config/archives/carbonian.list.binary) and its
+# key (carbonian.key.binary, into /etc/apt/trusted.gpg.d) after every hook, and its installer stage
+# needs both in the plain form (a copy of the bare bootstrap: no carbonian-release, no keyring there).
+# So the image is fixed here: carbonian-release's migration adds signed-by, then the loose key goes.
+KR=/usr/share/keyrings/carbonian-archive-keyring.gpg
+[ -x /usr/lib/carbonian/apt-source-migrate ] && /usr/lib/carbonian/apt-source-migrate >/dev/null 2>&1 || true
+if [ -s "$KR" ] && grep -qs "signed-by=$KR" /etc/apt/sources.list.d/carbonian.list; then
+	rm -f /etc/apt/trusted.gpg.d/carbonian.key.binary.asc /etc/apt/trusted.gpg.d/carbonian.key.chroot.asc
+fi
