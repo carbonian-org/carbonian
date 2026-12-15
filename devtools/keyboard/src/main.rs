@@ -1,7 +1,7 @@
 //! carbonian-keyboard: Carbonian's RGB keyboard. It puts a Corsair K68 RGB in software mode, paints every key
 //! in the palette's colour (keyboard.conf(5)) and does what the keyboard leaves to the software there: the
 //! brightness key steps 100%, 66%, 33%, off, and the padlock locks the Windows key (the system stops seeing it;
-//! the key turns `lock-color`). A palette change, or an edit of keyboard.conf, repaints it within a second.
+//! the key turns `lock-color`, and carbonian-shell shows a toast: locking, unlocking, and a session that starts locked). A palette change, or an edit of keyboard.conf, repaints it within a second.
 //! It drives the keyboard through /dev/hidraw alone: started by udev when the keyboard is plugged in
 //! (carbonian-keyboard.service, a user unit), it exits when it is unplugged.
 //!
@@ -10,6 +10,7 @@
 
 mod conf;
 mod device;
+mod notice;
 mod sys;
 
 use std::process::exit;
@@ -130,6 +131,8 @@ fn main() {
 
     let mut held: Vec<usize> = Vec::new();
     let mut stamp = conf::stamp();
+    // started locked (the lock is kept across reboots): said once the shell is there to say it, for a minute at most
+    let mut tell_locked = if state.windows_locked && !notice::windows_lock(true) { 60 } else { 0 };
     loop {
         match sys::wait(kb.keys_fd(), 1000) {
             Err(e) => fail("waiting", &e),
@@ -154,6 +157,9 @@ fn main() {
                     if let Err(e) = kb.lock_windows(state.windows_locked) {
                         fail("locking", &e);
                     }
+                    eprintln!("carbonian-keyboard: Windows key {}", if state.windows_locked { "locked" } else { "unlocked" });
+                    notice::windows_lock(state.windows_locked);
+                    tell_locked = 0;
                 }
                 state.save();
                 if let Err(e) = kb.paint(&colors(&conf, &palette, state)) {
@@ -161,6 +167,9 @@ fn main() {
                 }
             }
             Ok(Ready::Timeout) => {
+                if tell_locked > 0 {
+                    tell_locked = if notice::windows_lock(true) { 0 } else { tell_locked - 1 };
+                }
                 let now = conf::stamp();
                 if now != stamp {
                     stamp = now;
