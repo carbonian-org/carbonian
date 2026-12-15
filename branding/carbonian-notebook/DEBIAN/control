@@ -1,9 +1,9 @@
 Package: carbonian-notebook
-Version: 13.0+carbonian32
+Version: 13.0+carbonian33
 Architecture: all
 Maintainer: Carbonian Build <carbonian@localhost>
 Depends: python3, python3-matplotlib, python3-numpy, python3-pil, ipython3, libopenblas0-pthread | libblas3
-Recommends: carbonian-sixel, glow, jupyter-console, python3-ipykernel, libsixel-bin
+Recommends: carbonian-sixel, glow, librsvg2-bin, jupyter-console, python3-ipykernel, libsixel-bin
 Suggests: r-cran-ggplot2, r-cran-ragg, julia
 Section: science
 Priority: optional
@@ -22,5 +22,6 @@ Description: Python with plots drawn in the terminal, in the palette's colours
  one core without vector instructions. On an i7-13650HX OpenBLAS takes R's 2000x2000 matrix product
  from 3.4 s to 0.06 s and a 2000x2000 SVD from 11.9 s to 1.2 s.
  .
- carbonian-view FILE... shows images (png, jpg, gif, webp, bmp, tiff) and Markdown files in the terminal, the text
- drawn by glow and each local image of the Markdown on a page of its own, all fitted to the window.
+ carbonian-view FILE... shows images (png, jpg, gif, webp, bmp, tiff, svg) and Markdown files in the terminal, the text
+ drawn by glow and each local image of the Markdown on a page of its own, all fitted to the window; a folder is
+ its images and Markdown files, a page each, in the order of their names. An SVG is drawn by rsvg-convert.

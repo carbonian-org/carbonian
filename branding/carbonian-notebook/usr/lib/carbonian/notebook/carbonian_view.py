@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """carbonian-view: images and Markdown in the terminal, drawn with sixel (foot, tmux 3.8).
 
-    carbonian-view FILE [FILE...]
+    carbonian-view FILE|FOLDER [FILE|FOLDER...]
 
-An image (png, jpg, gif, webp, bmp, tiff) is one page, fitted to the window keeping its proportion. A Markdown file is
+An image (png, jpg, gif, webp, bmp, tiff, svg) is one page, fitted to the window keeping its proportion. A folder is its
+images and Markdown files, each a page, in the order of their names (numbers counted as numbers; not the folders in it).
+An SVG is drawn by rsvg-convert at the window's size, on white, as it would be on a page. A Markdown file is
 a run of pages: the text drawn by glow in the palette's colours, and each local image of the file (`![alt](path)`) on a
 page of its own, where it would be. The pages are shown on the alternate screen, like `less`, so nothing enters tmux's
 scrollback; the page is drawn again when the pane is resized.
@@ -19,7 +21,7 @@ The picture is drawn again at each new view; each frame has the full size and re
 
 Keys: Right, n: next page; Left, p: previous; Down, j / Up, k: a line of text; Space, PgDn / b, PgUp: a screen of
 text (Space goes on to the next page at the end); g, G: first, last; q, Esc: leave.
-Needs python3-pil and python3-numpy; glow for Markdown (without it the text is shown as it is).
+Needs python3-pil and python3-numpy; glow for Markdown (without it the text is shown as it is); rsvg-convert (librsvg2-bin) for SVG.
 """
 import io
 import os
@@ -42,7 +44,8 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from carbonian_sixel import encode_sixel, pane_pixels, quantize, tmux_wrap, to_sixel, tty_fd, write_all  # noqa: E402
 
-IMAGE_EXT = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff')
+IMAGE_EXT = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.svg', '.svgz')
+MD_EXT = ('.md', '.markdown')
 IMG_MD = re.compile(r'!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)')
 KEYS = 'left/right: page   j/k, space/b: text   g/G: first/last   q: leave'
 GRAB_KEYS = '3D  arrows: turn   mouse drag: turn   wheel, +/-: zoom   r: reset   a: spin   Esc, Enter: let go   q: leave'
@@ -182,13 +185,34 @@ def md_pages(path):
     return pages
 
 
+def name_key(name):
+    """Names in the order a person counts them: img2 before img10, capitals or not."""
+    return [(0, int(t), '') if t.isdigit() else (1, 0, t.lower()) for t in re.split(r'(\d+)', name)]
+
+
+def folder_files(d):
+    """The images and Markdown files of a folder (not of the folders in it, nor the hidden ones), by name."""
+    try:
+        names = os.listdir(d)
+    except OSError as e:
+        sys.stderr.write('carbonian-view: %s: %s\n' % (d, e.strerror))
+        return []
+    return [os.path.join(d, n) for n in sorted(names, key=name_key)
+            if not n.startswith('.') and n.lower().endswith(IMAGE_EXT + MD_EXT) and os.path.isfile(os.path.join(d, n))]
+
+
 def pages_of(files):
     pages = []
     for f in files:
         low = f.lower()
         if is_remote(f):
             pages.append(Page('remote', f, url=f))
-        elif low.endswith(('.md', '.markdown')):
+        elif os.path.isdir(f):
+            inner = folder_files(f)
+            if not inner:
+                sys.stderr.write('carbonian-view: no image or Markdown file in %s\n' % f)
+            pages += pages_of(inner)
+        elif low.endswith(MD_EXT):
             pages += md_pages(f)
         elif low.endswith(IMAGE_EXT):
             pages.append(Page('image', os.path.basename(f), path=f, fig3d=fig3d_of(f)))
@@ -213,8 +237,12 @@ def image_sixel(path, box):
     """The image fitted to box (w, h) pixels keeping its proportion (it also enlarges, up to 4x). Returns (sixel, (w, h),
     info text)."""
     from PIL import Image
-    im = Image.open(io.BytesIO(path) if isinstance(path, bytes) else path)
-    fmt, size0 = im.format, im.size
+    if is_svg(path):
+        im, size0 = svg_image(path, box), None
+        fmt = 'SVG'
+    else:
+        im = Image.open(io.BytesIO(path) if isinstance(path, bytes) else path)
+        fmt, size0 = im.format, im.size
     if im.mode in ('RGBA', 'LA', 'P'):
         im = im.convert('RGBA')
         bg = Image.new('RGBA', im.size, (0, 0, 0, 255))
@@ -226,7 +254,35 @@ def image_sixel(path, box):
         im = im.resize((w, h), Image.LANCZOS)
     data = to_sixel(np.asarray(im), int(os.environ.get('CARBONIAN_MPLSIXEL_COLORS', '256')))
     kb = (len(path) if isinstance(path, bytes) else os.path.getsize(path)) / 1024.0
+    if size0 is None:   # a drawing has no size in pixels: it is drawn at the size shown
+        return data, (w, h), '%s  %.0f KB  drawn at %dx%d' % (fmt, kb, w, h)
     return data, (w, h), '%s  %dx%d px  %.0f KB  shown at %dx%d' % (fmt, size0[0], size0[1], kb, w, h)
+
+
+def is_svg(path):
+    """An SVG: by its name, or (a picture fetched from the web) by its first bytes."""
+    if isinstance(path, bytes):
+        head = path[:512].lstrip()
+        return head.startswith(b'\x1f\x8b') or head.startswith(b'<') and b'<svg' in path[:4096]
+    return path.lower().endswith(('.svg', '.svgz'))
+
+
+def svg_image(path, box):
+    """An SVG drawn by rsvg-convert to fit box (w, h) keeping its proportion, on white (a drawing is made for a page; on the
+    terminal's black its black lines would not be seen). Returns a PIL image."""
+    from PIL import Image
+    cmd = ['rsvg-convert', '--keep-aspect-ratio', '-w', str(max(int(box[0]), 1)), '-h', str(max(int(box[1]), 1)),
+           '-b', 'white', '-f', 'png']
+    try:
+        r = subprocess.run(cmd + ['-' if isinstance(path, bytes) else path], input=path if isinstance(path, bytes) else None,
+                           capture_output=True, timeout=30)
+    except FileNotFoundError:
+        raise RuntimeError('rsvg-convert is needed for SVG (apt install librsvg2-bin)')
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('rsvg-convert took more than 30 s')
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError('rsvg-convert: ' + (r.stderr.decode(errors='replace').strip().splitlines() or ['failed'])[-1])
+    return Image.open(io.BytesIO(r.stdout))
 
 
 class Grab3D:
