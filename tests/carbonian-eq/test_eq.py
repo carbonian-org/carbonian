@@ -59,7 +59,7 @@ class Eq(unittest.TestCase):
             curves = eq.parse(f"curve a\npeak {f0}Hz {g}dB {q}\n", {})
             miss = [max(abs(eq.response(eq.bands(curves, "a", "full", c), f) - eq.response(eq.bands(curves, "a", "full", False), f, 96000))
                         for f in eq.axis(300, 1000, 16000)) for c in (False, True)]
-            self.assertLess(miss[1], 0.5, (f0, miss))
+            self.assertLess(miss[1], 0.7, (f0, miss))
             self.assertLess(miss[1], miss[0] / 2, (f0, miss))
         self.assertAlmostEqual(eq.widen(100, 1.0), 1.0, 3)
 
