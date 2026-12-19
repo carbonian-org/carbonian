@@ -1,0 +1,14 @@
+Package: carbonian-eq
+Version: 13.0+carbonian1
+Architecture: all
+Maintainer: Carbonian Build <carbonian@localhost>
+Depends: python3, pipewire (>= 1.2), pipewire-bin, wireplumber (>= 0.5)
+Section: sound
+Priority: optional
+Description: a parametric equalizer for everything the machine plays
+ carbonian-eq puts a PipeWire filter in front of the default output, whichever it is, and changes
+ its curve while the sound plays: from a terminal screen that draws the response and compares with
+ and without, or from the command line. A curve has up to twelve peaking bands and two shelves, with the
+ preamp that keeps it from clipping worked out from its response; the curves are in
+ /etc/carbonian/eq.conf and ~/.config/carbonian/eq.conf (eq.conf(5)). PipeWire's own filters do the
+ work: no daemon of its own. Nothing changes until it is run.

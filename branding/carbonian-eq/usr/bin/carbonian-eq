@@ -1,0 +1,413 @@
+#!/usr/bin/python3
+"""carbonian-eq: a parametric equalizer in front of the default output (man carbonian-eq).
+
+usage: carbonian-eq                     the screen
+       carbonian-eq set NAME            use a curve ("flat": none)
+       carbonian-eq mode difference|full
+       carbonian-eq list | status | apply | enable | disable
+"""
+import cmath
+import curses
+import json
+import locale
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config"
+STATE = (os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state") + "/carbonian/eq"
+FILES = ["/etc/carbonian/eq.conf", CONFIG + "/carbonian/eq.conf"]
+FILTER = CONFIG + "/pipewire/filter-chain.conf.d/carbonian-eq.conf"
+NODE = "carbonian-eq"
+PEAKS = 12
+SHELF, IDLE = (100.0, 0.0, 0.7), (1000.0, 0.0, 1.0)
+MODES = {"difference": "any headphone (the difference only)", "full": "the curves' own headphone (the whole curve)"}
+KINDS = {"low-shelf": "ls", "peak": "pk", "high-shelf": "hs"}
+
+
+# --- the curves -----------------------------------------------------------------------------------
+
+def new_curve(name):
+    return {"label": name, "about": "", "reference": None, "preamp": None, "ls": [], "pk": [], "hs": []}
+
+
+def number(text, unit):
+    m = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)(?:%s)?" % unit, text, re.I)
+    if not m:
+        raise ValueError(text)
+    return float(m[1])
+
+
+def parse(text, curves, warn=lambda n, line: None):
+    """Read an eq.conf into curves; a bad line is skipped (warn is told), never fatal."""
+    cur = None
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = re.sub(r"(^|\s)#.*", "", raw).strip()
+        if not line:
+            continue
+        key, _, value = line.partition(" ")
+        value = value.strip()
+        try:
+            if key == "curve":
+                cur = None
+                if not re.fullmatch(r"[\w.-]+", value) or value == "flat":
+                    raise ValueError(value)
+                cur = curves[value] = new_curve(value)
+            elif cur is None or not value:
+                raise ValueError(key)
+            elif key in ("label", "about", "reference"):
+                cur[key] = value
+            elif key == "preamp":
+                cur[key] = None if value == "auto" else min(0.0, number(value, "dB"))
+            else:
+                kind = KINDS[key]
+                f, g, q = value.split()
+                band = number(f, "Hz"), number(g, "dB"), number(q, "")
+                if not (10 <= band[0] <= 20000 and abs(band[1]) <= 30 and 0.05 <= band[2] <= 30):
+                    raise ValueError(value)
+                if len(cur[kind]) >= (PEAKS if kind == "pk" else 1):
+                    raise ValueError("too many")
+                cur[kind].append(band)
+        except (KeyError, ValueError):
+            warn(n, raw.strip())
+    return curves
+
+
+def load():
+    curves = {}
+    for path in FILES:
+        try:
+            with open(path, encoding="utf-8") as f:
+                parse(f.read(), curves, lambda n, l: print(f"{path}:{n}: ignored: {l}", file=sys.stderr))
+        except OSError:
+            pass
+    return curves
+
+
+def reference(curves, name, mode):
+    ref = curves[name]["reference"] if name in curves else None
+    return curves.get(ref) if mode == "difference" else None
+
+
+def bands(curves, name, mode):
+    """[(slot, (Hz, dB, Q))] for every slot of the filter."""
+    c = curves.get(name) or new_curve("flat")
+    ref = reference(curves, name, mode) or new_curve("flat")
+    out = []
+    # a band with its gain's sign changed is the exact inverse of it, shelves too
+    for prefix, src, sign in (("", c, 1), ("ref-", ref, -1)):
+        pk = src["pk"] + [IDLE] * (PEAKS - len(src["pk"]))
+        for slot, (f, g, q) in [("ls", (src["ls"] or [SHELF])[0])] + [(f"p{i}", b) for i, b in enumerate(pk)] \
+                + [("hs", (src["hs"] or [SHELF])[0])]:
+            out.append((prefix + slot, (f, sign * g, q)))
+    return out
+
+
+def response(bs, f, fs=48000.0):
+    """The bands' gain at f, in dB (the Audio EQ Cookbook's filters, as PipeWire has them)."""
+    z = cmath.exp(-2j * math.pi * f / fs)
+    h = 1
+    for slot, (f0, g, q) in bs:
+        if not g:
+            continue
+        A, w = 10 ** (g / 40), 2 * math.pi * f0 / fs
+        al, co = math.sin(w) / (2 * q), math.cos(w)
+        if slot.endswith("s"):
+            s = 2 * math.sqrt(A) * al
+            co = -co if slot.endswith("hs") else co
+            b = A * (A + 1 - (A - 1) * co + s), 2 * A * (A - 1 - (A + 1) * co), A * (A + 1 - (A - 1) * co - s)
+            a = A + 1 + (A - 1) * co + s, -2 * (A - 1 + (A + 1) * co), A + 1 + (A - 1) * co - s
+            if slot.endswith("hs"):
+                b, a = (b[0], -b[1], b[2]), (a[0], -a[1], a[2])
+        else:
+            b, a = (1 + al * A, -2 * co, 1 - al * A), (1 + al / A, -2 * co, 1 - al / A)
+        h *= (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
+    return 20 * math.log10(abs(h))
+
+
+def axis(n, lo=20.0, hi=20000.0):
+    return [lo * (hi / lo) ** (i / (n - 1)) for i in range(n)]
+
+
+def resolve(curves, name, mode):
+    """(preamp dB, bands): the preamp is the curve's own, or what keeps its highest point at 0 dB."""
+    bs = bands(curves, name, mode)
+    c = curves.get(name)
+    if c and c["preamp"] is not None and not reference(curves, name, mode):
+        return c["preamp"], bs
+    top = max(response(bs, f) for f in axis(400))
+    return min(0.0, -math.ceil(top * 10 - 1e-6) / 10), bs
+
+
+# --- the filter in PipeWire -----------------------------------------------------------------------
+
+def controls(pre, bs, bypass=False):
+    """Every control of the graph; bypass keeps the preamp, so that both sides of A/B are as loud as they can be compared."""
+    out = {"pre": {"Mult": 10 ** (pre / 20)}}
+    for slot, (f, g, q) in bs:
+        out[slot] = {"Freq": f, "Q": q, "Gain": 0.0 if bypass else g}
+    return out
+
+
+def filter_conf(ctl, node=NODE, sink=None, out="node.passive = true"):
+    label = lambda s: "linear" if s == "pre" else \
+        "bq_lowshelf" if s.endswith("ls") else "bq_highshelf" if s.endswith("hs") else "bq_peaking"
+    nodes = "\n".join('          { type = builtin name = "%s" label = %s control = { %s } }' % (
+        s, label(s), " ".join(f'"{k}" = {v:.6f}' for k, v in c.items())) for s, c in ctl.items())
+    names = list(ctl)
+    links = "\n".join(f'          {{ output = "{a}:Out" input = "{b}:In" }}' for a, b in zip(names, names[1:]))
+    sink = sink or f'media.class = Audio/Sink filter.smart = true filter.smart.name = "{node}"'
+    return f"""# Written by carbonian-eq: the curve in use, for the next login. "carbonian-eq disable" removes it.
+context.modules = [
+  {{ name = libpipewire-module-filter-chain
+    args = {{
+      node.description = "Equalizer"
+      media.name = "Equalizer"
+      audio.channels = 2
+      audio.position = [ FL FR ]
+      filter.graph = {{
+        nodes = [
+{nodes}
+        ]
+        links = [
+{links}
+        ]
+      }}
+      capture.props = {{ node.name = "{node}" {sink} }}
+      playback.props = {{ node.name = "{node}-out" {out} }}
+    }}
+  }}
+]
+"""
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def find_node(name=NODE):
+    r = run("pw-dump")
+    try:
+        objects = json.loads(r.stdout) if r else []
+    except ValueError:
+        return None
+    for o in objects:
+        if o["type"].endswith(":Node") and (o.get("info") or {}).get("props", {}).get("node.name") == name:
+            return o["id"]
+    return None
+
+
+def send(ctl, name=NODE):
+    node = find_node(name)
+    if node is None:
+        return False
+    params = " ".join(f'"{s}:{k}" {v:.6f}' for s, c in ctl.items() for k, v in c.items())
+    r = run("pw-cli", "set-param", str(node), "Props", "{ params = [ " + params + " ] }")
+    return bool(r) and r.returncode == 0 and "Error" not in r.stderr
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def read_state(curves):
+    st = {"curve": "flat", "mode": "difference"}
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            st.update(l.split(None, 1) for l in f.read().splitlines() if len(l.split(None, 1)) == 2)
+    except OSError:
+        pass
+    if st["curve"] not in curves:
+        st["curve"] = "flat"
+    if st["mode"] not in MODES:
+        st["mode"] = "difference"
+    return st
+
+
+def apply(curves, st, bypass=False):
+    pre, bs = resolve(curves, st["curve"], st["mode"])
+    if not bypass:
+        write(STATE, f"curve {st['curve']}\nmode {st['mode']}\n")
+        if os.path.exists(FILTER):
+            write(FILTER, filter_conf(controls(pre, bs)))
+    return send(controls(pre, bs, bypass))
+
+
+def restart():
+    r = run("systemctl", "--user", "restart", "filter-chain.service")
+    return bool(r) and r.returncode == 0
+
+
+def enable(curves, st):
+    write(FILTER, filter_conf(controls(*resolve(curves, st["curve"], st["mode"]))))
+    if not restart():
+        return False
+    for _ in range(20):
+        if find_node() is not None:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def disable():
+    if os.path.exists(FILTER):
+        os.remove(FILTER)
+        return restart()
+    return True
+
+
+# --- the screen -----------------------------------------------------------------------------------
+
+TOP, BOTTOM = 12.0, -18.0
+
+
+def plot(pre, bs, width, height):
+    """The response in Braille characters, TOP to BOTTOM dB."""
+    cells = [[0] * width for _ in range(height)]
+    dots = ((1, 2, 4, 64), (8, 16, 32, 128))
+    last = None
+    for x, f in enumerate(axis(width * 2)):
+        y = round((TOP - pre - response(bs, f)) / (TOP - BOTTOM) * (height * 4 - 1))
+        y = min(height * 4 - 1, max(0, y))
+        for yy in range(min(y, y if last is None else last), max(y, y if last is None else last) + 1):
+            cells[yy // 4][x // 2] |= dots[x % 2][yy % 4]
+        last = y
+    return ["".join(chr(0x2800 + c) if c else " " for c in row) for row in cells]
+
+
+def extremes(pre, bs):
+    pts = [(pre + response(bs, f), f) for f in axis(400)]
+    hz = lambda f: f"{f / 1000:.1f} kHz" if f >= 1000 else f"{f:.0f} Hz"
+    (lo, flo), (hi, fhi) = min(pts), max(pts)
+    return f"highest {hi:+.1f} dB at {hz(fhi)}, lowest {lo:+.1f} dB at {hz(flo)}"
+
+
+def screen(win, curves, st):
+    curses.curs_set(0)
+    curses.use_default_colors()
+    curses.init_pair(1, curses.COLOR_MAGENTA, -1)   # the palette's accent
+    curses.init_pair(2, curses.COLOR_YELLOW, -1)
+    names = ["flat"] + list(curves)
+    on, bypass = apply(curves, st), False
+
+    def put(y, x, text, attr=0):
+        h, w = win.getmaxyx()
+        if 0 <= y < h and 0 <= x < w - 1:
+            win.addnstr(y, x, text, w - 1 - x, attr)
+
+    while True:
+        win.erase()
+        h, w = win.getmaxyx()
+        pre, bs = resolve(curves, st["curve"], st["mode"])
+        cur = curves.get(st["curve"])
+        put(0, 1, "Equalizer", curses.A_BOLD)
+        if cur and cur["reference"] in curves:
+            put(0, 13, "for " + MODES[st["mode"]])
+        rows = max(1, h - 5)
+        first = max(0, names.index(st["curve"]) - rows + 1)
+        for i, n in enumerate(names[first:first + rows]):
+            put(2 + i, 1, (" > " if n == st["curve"] else "   ") + (curves[n]["label"] if n in curves else "Flat").ljust(20)[:20],
+                curses.A_REVERSE if n == st["curve"] else 0)
+        x0, gw, gh = 33, min(90, w - 35), min(16, h - 10)
+        if gw >= 15 and gh >= 4:
+            zero = round(TOP / (TOP - BOTTOM) * (gh * 4 - 1)) // 4
+            put(2 + zero, x0, "·" * gw, curses.A_DIM)
+            for y, t in ((0, "+12"), (zero, "0 dB"), (gh - 1, "-18")):
+                put(2 + y, x0 - 1 - len(t), t, curses.A_DIM)
+            for y, row in enumerate(plot(pre, bs, gw, gh)):
+                for x, ch in enumerate(row):
+                    if ch != " ":
+                        put(2 + y, x0 + x, ch, curses.color_pair(1))
+            for f, t in ((20, "20"), (100, "100"), (1000, "1k"), (5000, "5k"), (10000, "10k")):
+                put(2 + gh, x0 + int(math.log(f / 20) / math.log(1000) * (gw - 1)), t, curses.A_DIM)
+            if cur:
+                put(4 + gh, x0, cur["about"])
+                put(5 + gh, x0, extremes(pre, bs))
+                put(6 + gh, x0, f"preamp {pre:+.1f} dB, counted in the line above", curses.A_DIM)
+        if not on:
+            put(h - 2, 1, "the filter is not running: press e to enable it", curses.color_pair(2))
+        elif bypass:
+            put(h - 2, 1, "A/B: without the curve, the same preamp", curses.color_pair(2))
+        put(h - 1, 1, "arrows curve   space A/B   m headphone   0 flat   q quit", curses.A_DIM)
+        win.refresh()
+
+        k = win.getch()
+        i = names.index(st["curve"])
+        if k in (ord("q"), 27):
+            if bypass:
+                apply(curves, st)
+            return
+        if k in (curses.KEY_UP, ord("k")):
+            st["curve"] = names[(i - 1) % len(names)]
+        elif k in (curses.KEY_DOWN, ord("j")):
+            st["curve"] = names[(i + 1) % len(names)]
+        elif k == ord("0"):
+            st["curve"] = "flat"
+        elif k == ord("m"):
+            st["mode"] = "full" if st["mode"] == "difference" else "difference"
+        elif k == ord("e") and not on:
+            on = enable(curves, st)
+            continue
+        elif k == ord(" "):
+            bypass = not bypass
+            on = apply(curves, st, bypass)
+            continue
+        else:
+            continue
+        bypass = False
+        on = apply(curves, st)
+
+
+NOT_RUNNING = "carbonian-eq: the filter is not running (carbonian-eq enable)"
+
+
+def main(args):
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return None
+    curves = load()
+    st = read_state(curves)
+    if not args:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return "carbonian-eq: the screen needs a terminal (carbonian-eq --help)"
+        if not os.path.exists(FILTER):
+            enable(curves, st)
+        locale.setlocale(locale.LC_ALL, "")
+        os.environ.setdefault("ESCDELAY", "25")
+        return curses.wrapper(screen, curves, st)
+    if args == ["list"]:
+        for n, c in [("flat", {"label": "Flat", "about": "no equalizer"})] + list(curves.items()):
+            print(f"{'*' if n == st['curve'] else ' '} {n:16} {c['label']}: {c['about']}".rstrip(": "))
+        return None
+    if args == ["status"]:
+        pre, bs = resolve(curves, st["curve"], st["mode"])
+        print(f"curve {st['curve']}\nmode {st['mode']}\npreamp {pre:+.1f}dB\nfilter {'on' if find_node() is not None else 'off'}")
+        return None
+    if args == ["enable"]:
+        return None if enable(curves, st) else "carbonian-eq: the filter did not start (systemctl --user status filter-chain)"
+    if args == ["disable"]:
+        return None if disable() else "carbonian-eq: filter-chain.service did not restart"
+    if len(args) == 2 and args[0] == "set":
+        if args[1] != "flat" and args[1] not in curves:
+            return f"carbonian-eq: no curve {args[1]} (carbonian-eq list)"
+        st["curve"] = args[1]
+    elif len(args) == 2 and args[0] == "mode" and args[1] in MODES:
+        st["mode"] = args[1]
+    elif args != ["apply"]:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    return None if apply(curves, st) else NOT_RUNNING
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

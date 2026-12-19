@@ -1,0 +1,88 @@
+.TH CARBONIAN-EQ 1 "December 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+carbonian-eq \- a parametric equalizer for everything the machine plays
+.SH SYNOPSIS
+.B carbonian\-eq
+.br
+.B carbonian\-eq set
+.I NAME
+.br
+.B carbonian\-eq mode difference\fR|\fBfull
+.br
+.B carbonian\-eq list\fR|\fBstatus\fR|\fBapply\fR|\fBenable\fR|\fBdisable
+.SH DESCRIPTION
+A PipeWire filter in front of the default output, whichever it is: when the default changes, the equalizer goes with it.
+The curves come from
+.BR eq.conf (5).
+The one in use is kept for the next login.
+.PP
+With no arguments it opens a screen with the curves and the response of the chosen one, which is heard at once.
+The first time, it enables the filter, with no curve: the sound stops for an instant and is the same after.
+.PP
+A curve that raises a part of the sound lowers the whole by as much (the preamp), so that it does not clip.
+It sounds quieter for that: A/B keeps the preamp on both sides, so that loudness does not decide.
+Turn the volume down before going back to flat if you had raised it.
+.SH KEYS
+.TP
+.B Up\fR, \fBDown
+The curve.
+.TP
+.B Space
+A/B: without the curve and with it, the same preamp.
+.TP
+.B m
+The mode, for curves that have a reference.
+.TP
+.B 0
+Flat.
+.TP
+.B e
+Enable the filter, when it is not running.
+.TP
+.B q
+Quit; the curve stays.
+.SH COMMANDS
+.TP
+.BI set " NAME"
+Use a curve; \fBflat\fR is none.
+.TP
+.B mode difference
+For curves with a \fBreference\fR: only what the curve changes from its reference, for any headphone.
+The default.
+.TP
+.B mode full
+The whole curve, for the headphone it was made for.
+.TP
+.B list
+The curves; \fB*\fR marks the one in use.
+.TP
+.B status
+The curve, the mode, the preamp, and whether the filter is running.
+.TP
+.B apply
+Read the files again and apply the curve in use, after an edit.
+.TP
+.B enable\fR, \fBdisable
+Put the filter in PipeWire, or take it out.
+Both restart the user's filter\-chain.service.
+.SH EXIT STATUS
+0, 1 if it could not be done, 2 for a wrong command line.
+.SH FILES
+.I /etc/carbonian/eq.conf
+.br
+.I ~/.config/carbonian/eq.conf
+.RS
+The curves.
+.RE
+.I ~/.local/state/carbonian/eq
+.RS
+The curve in use and the mode.
+.RE
+.I ~/.config/pipewire/filter\-chain.conf.d/carbonian\-eq.conf
+.RS
+The filter, written by carbonian\-eq.
+.RE
+.SH SEE ALSO
+.BR eq.conf (5),
+.BR wpctl (1),
+.BR carbonian (7)

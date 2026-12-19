@@ -1,0 +1,63 @@
+.TH EQ.CONF 5 "December 2026" "Carbonian" "Carbonian Manual"
+.SH NAME
+eq.conf \- the equalizer's curves
+.SH DESCRIPTION
+One \fBkey value\fR per line; \fB#\fR starts a comment.
+/etc/carbonian/eq.conf is read first, then ~/.config/carbonian/eq.conf, whose curves add to it; one with the same name takes the first's place.
+Read when
+.BR carbonian\-eq (1)
+starts; \fBcarbonian\-eq apply\fR after an edit.
+A bad line is ignored, with a message, never fatal.
+.SH KEYS
+.TP
+.BI curve " NAME"
+Starts a curve: the lines after it are its own, up to the next \fBcurve\fR.
+Letters, digits, \fB.\fR, \fB\-\fR and \fB_\fR; \fBflat\fR is taken.
+.TP
+.B label \fINAME
+The name on the screen.
+Default: the curve's name.
+.TP
+.B about \fITEXT
+A line about it.
+.TP
+.BI reference " NAME"
+Another curve, which this one is a difference from.
+A curve made for one headphone corrects that headphone too, and is wrong on another.
+With the reference (the same headphone's ordinary curve), \fBcarbonian\-eq mode difference\fR applies only what differs between the two.
+.TP
+.B preamp auto
+\fBauto\fR lowers the sound by the curve's highest point; or a value, \fB\-3dB\fR (never above 0).
+In the difference mode it is always auto.
+.TP
+.B low\-shelf 100Hz +3dB 0.7
+Everything below a frequency: the frequency, the gain and the Q.
+One per curve.
+.TP
+.B peak 1000Hz \-2dB 1.0
+Around a frequency; a higher Q is narrower.
+Up to twelve.
+.TP
+.B high\-shelf 8000Hz +2dB 0.7
+Everything above a frequency.
+One per curve.
+.PP
+Frequencies go from 10Hz to 20000Hz, gains to 30dB either way, the Q from 0.05 to 30.
+The filters are those of the Audio EQ Cookbook, so parametric settings made for most other equalizers can be written here as they are.
+.SH FILES
+.I /etc/carbonian/eq.conf
+.br
+.I ~/.config/carbonian/eq.conf
+.SH EXAMPLES
+.nf
+.RS
+curve evening
+  label Evening
+  about Quiet bass, no sharp edges
+  low\-shelf 80Hz \-4dB 0.7
+  peak 3500Hz \-2dB 1.2
+.RE
+.fi
+.SH SEE ALSO
+.BR carbonian\-eq (1),
+.BR carbonian (7)
