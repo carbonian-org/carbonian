@@ -93,8 +93,17 @@ def reference(curves, name, mode):
     return curves.get(ref) if mode == "difference" else None
 
 
-def bands(curves, name, mode):
-    """[(slot, (Hz, dB, Q))] for every slot of the filter."""
+def widen(f, q, fs=48000.0, like=96000.0):
+    """The Q that gives a band at fs the width it has at a higher rate.
+
+    Filters at 48 kHz get narrower as they near 24 kHz (the bilinear transform squeezes the top octave): a band at
+    10 kHz misses by up to 2 dB on its sides. The slope of the warping at f is w / sin w; the Q takes it back."""
+    k = lambda rate: 2 * math.pi * f / rate / math.sin(2 * math.pi * f / rate)
+    return q * k(like) / k(fs)
+
+
+def bands(curves, name, mode, corrected=True):
+    """[(slot, (Hz, dB, Q))] for every slot of the filter, the Q corrected for 48 kHz."""
     c = curves.get(name) or new_curve("flat")
     ref = reference(curves, name, mode) or new_curve("flat")
     out = []
@@ -103,7 +112,7 @@ def bands(curves, name, mode):
         pk = src["pk"] + [IDLE] * (PEAKS - len(src["pk"]))
         for slot, (f, g, q) in [("ls", (src["ls"] or [SHELF])[0])] + [(f"p{i}", b) for i, b in enumerate(pk)] \
                 + [("hs", (src["hs"] or [SHELF])[0])]:
-            out.append((prefix + slot, (f, sign * g, q)))
+            out.append((prefix + slot, (f, sign * g, widen(f, q) if corrected else q)))
     return out
 
 

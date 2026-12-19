@@ -54,6 +54,15 @@ class Eq(unittest.TestCase):
             self.assertAlmostEqual(eq.response(bs, f), 0, 9)
         self.assertLess(eq.response(eq.resolve(curves, "s", "full")[1], 2000), -7)
 
+    def test_treble_as_at_96k(self):
+        for f0, g, q in ((7000, -10, 3), (8900, 8, 3), (11000, -10, 3), (12400, -8, 2)):
+            curves = eq.parse(f"curve a\npeak {f0}Hz {g}dB {q}\n", {})
+            miss = [max(abs(eq.response(eq.bands(curves, "a", "full", c), f) - eq.response(eq.bands(curves, "a", "full", False), f, 96000))
+                        for f in eq.axis(300, 1000, 16000)) for c in (False, True)]
+            self.assertLess(miss[1], 0.5, (f0, miss))
+            self.assertLess(miss[1], miss[0] / 2, (f0, miss))
+        self.assertAlmostEqual(eq.widen(100, 1.0), 1.0, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
